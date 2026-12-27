@@ -3,10 +3,16 @@
 //   LEGAL_CONTROLLER_NAME       quem responde pelos dados pessoais (/privacidade e /termos)
 //   LEGAL_CONTROLLER_DOCUMENT   CNPJ de quem responde, opcional
 //   LEGAL_CONTACT_EMAIL         canal de atendimento de quem quer exercer seus direitos
+//   LEGAL_CONTACT_PHONE         celular com WhatsApp do mesmo canal, opcional
+// Variável LEGAL_ vazia fica com o valor do "define" de angular.json, que vale também no "ng serve".
+import { readFileSync } from 'node:fs';
+
 export const SITE_URL_PLACEHOLDER = 'https://example.invalid';
 
 const MAX_LENGTH = 200;
 const EMAIL = /^[^\s@,;<>"']+@[^\s@,;<>"']+\.[^\s@,;<>"'.]{2,}$/u;
+// Celular com DDD: 9 dígitos começados por 9.
+const MOBILE = /^\(?([1-9]\d)\)? ?(9\d{4})[- ]?(\d{4})$/;
 // O CNPJ pode ter letras desde julho de 2026.
 const CNPJ = /^([\dA-Z]{2})\.?([\dA-Z]{3})\.?([\dA-Z]{3})\/?([\dA-Z]{4})-?(\d{2})$/;
 
@@ -22,8 +28,13 @@ function readSiteUrl() {
   return url.origin;
 }
 
+const { projects } = JSON.parse(readFileSync(new URL('../angular.json', import.meta.url), 'utf8'));
+const [project] = Object.values(projects);
+/** Cada valor do `define` é uma expressão JavaScript: um texto entre aspas simples. */
+const defaults = project.architect.build.options.define;
+
 function readLine(name) {
-  const value = (process.env[name] ?? '').trim();
+  const value = (process.env[name] ?? '').trim() || defaults[name].slice(1, -1);
   if (value.length > MAX_LENGTH || /[\p{Cc}<>]/u.test(value)) {
     throw new Error(`${name} deve ter uma linha só, sem "<" nem ">", e até ${MAX_LENGTH} letras.`);
   }
@@ -51,6 +62,16 @@ function readCnpj(name) {
   return `${root1}.${root2}.${root3}/${branch}-${digits}`;
 }
 
+function readMobile(name) {
+  const value = readLine(name);
+  if (!value) return '';
+  const [, area, prefix, suffix] = MOBILE.exec(value) ?? [];
+  if (!area) {
+    throw new Error(`${name} deve ser um celular com DDD, como (21) 91234-5678.`);
+  }
+  return `(${area}) ${prefix}-${suffix}`;
+}
+
 export const siteUrl = readSiteUrl();
 
 /** Constantes gravadas no JavaScript pelo `define` do Angular. Vazio = falta preencher. */
@@ -58,6 +79,7 @@ export const legal = {
   LEGAL_CONTROLLER_NAME: readLine('LEGAL_CONTROLLER_NAME'),
   LEGAL_CONTROLLER_DOCUMENT: readCnpj('LEGAL_CONTROLLER_DOCUMENT'),
   LEGAL_CONTACT_EMAIL: readEmail('LEGAL_CONTACT_EMAIL'),
+  LEGAL_CONTACT_PHONE: readMobile('LEGAL_CONTACT_PHONE'),
 };
 
 const REQUIRED = ['LEGAL_CONTROLLER_NAME', 'LEGAL_CONTACT_EMAIL'];

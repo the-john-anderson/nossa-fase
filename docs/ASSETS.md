@@ -13,7 +13,7 @@ Os caminhos são de `frontend/src/app/`.
 | O quê | Onde | Aparece em |
 | --- | --- | --- |
 | John e Laila | `shared/art/couple-sprites.json` | História, PRESS START, pagamento confirmado e prévia do WhatsApp |
-| Os 15 produtos | `shared/art/items/`, reunidos em `shared/art/item-sprites.ts` | Lojinha, Mochila e mural |
+| Os 27 produtos | `shared/art/items/`, reunidos em `shared/art/item-sprites.ts` | Lojinha, Mochila e mural |
 | Cores da cidade | `shared/art/world-palette.ts` | História e PRESS START |
 | As três fases da história | `features/scroll-world/` | Página inicial |
 | Tela de título | `features/press-start/title-scene*` | PRESS START |

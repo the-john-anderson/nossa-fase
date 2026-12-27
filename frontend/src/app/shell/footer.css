@@ -59,7 +59,48 @@ footer {
   text-underline-offset: 0.25em;
 }
 
+/* Selo de duas metades, como os que os projetos de código aberto põem na primeira página. */
+.open-source {
+  --icon-size: 1rem;
+  display: inline-flex;
+  align-items: stretch;
+  min-height: var(--pm-touch);
+  overflow: hidden;
+  border: 2px solid var(--pm-ink);
+  border-radius: var(--shape-chip);
+  box-shadow: var(--elevation-1);
+  font-family: var(--font-display);
+  font-size: 1.0625rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.open-source > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding-inline: 0.75rem;
+}
+
+.love {
+  background: var(--pm-ink);
+  color: var(--md-on-surface);
+}
+
+.love pm-icon {
+  color: var(--md-tertiary);
+}
+
+.code {
+  background: var(--md-secondary);
+  color: var(--pm-ink);
+}
+
 @media (hover: hover) {
+  .open-source:hover .code {
+    background: var(--md-primary);
+  }
+
   .legal a:hover {
     color: var(--md-primary);
   }

@@ -12,7 +12,7 @@ const ORDER = {
   immortal_tier: 'none',
   message: null,
   nickname: null,
-  privacy_version: '2026-12-24',
+  privacy_version: '2026-12-27',
   lines: [{ item_id: 'ima-de-geladeira', amount: '30.00' }],
   payer: { full_name: 'Maria de Teste', cpf: '52998224725', email: 'maria@example.com' },
   payment: { method: 'pix' },

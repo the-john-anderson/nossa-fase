@@ -202,7 +202,7 @@ async def test_admin_totals_and_orders(client: httpx.AsyncClient, world: World) 
     orders = await client.get("/api/admin/orders", headers=ADMIN, params={"limit": 1})
     assert "Ainda não pagou" in orders.text
     assert '"percent":"10.00"' in orders.text
-    assert '"privacy_version":"2026-12-24"' in orders.text
+    assert '"privacy_version":"2026-12-27"' in orders.text
     assert '"privacy_accepted_at":null' not in orders.text
     assert '"anonymized_at":null' in orders.text
     assert '"next_before":null' not in orders.text

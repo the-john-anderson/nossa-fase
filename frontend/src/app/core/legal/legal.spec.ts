@@ -31,12 +31,15 @@ describe('Dados legais', () => {
         name: ' Fulana de Tal ',
         document: '12.345.678/0001-90',
         contactEmail: ' privacidade@example.com ',
+        contactPhone: ' (11) 91234-5678 ',
       }),
     ).toEqual({
       name: 'Fulana de Tal',
       document: '12.345.678/0001-90',
       contactEmail: 'privacidade@example.com',
       contactHref: 'mailto:privacidade@example.com',
+      contactPhone: '(11) 91234-5678',
+      whatsappHref: 'https://wa.me/5511912345678',
       missingFields: [],
     });
   });
@@ -46,18 +49,22 @@ describe('Dados legais', () => {
       name: 'Fulana de Tal',
       document: ' ',
       contactEmail: '',
+      contactPhone: '',
     });
     expect(controller.name).toBe('Fulana de Tal');
     expect(controller.document).toBeNull();
     expect(controller.contactEmail).toBe('[PREENCHER LEGAL_CONTACT_EMAIL]');
     expect(controller.contactHref).toBeNull();
+    expect(controller.contactPhone).toBeNull();
+    expect(controller.whatsappHref).toBeNull();
     expect(controller.missingFields).toEqual(['LEGAL_CONTACT_EMAIL']);
   });
 
-  it('sai com os marcadores quando o build não recebe os dados', () => {
-    expect(TestBed.inject(LEGAL_CONTROLLER).missingFields).toEqual([
-      'LEGAL_CONTROLLER_NAME',
-      'LEGAL_CONTACT_EMAIL',
-    ]);
+  it('sem nada no ambiente, vale quem responde pelo site em angular.json', () => {
+    const controller = TestBed.inject(LEGAL_CONTROLLER);
+    expect(controller.missingFields).toEqual([]);
+    expect(controller.name).toBe('John Anderson Ferreira Pereira');
+    expect(controller.contactHref).toBe('mailto:john.anderson06@hotmail.com');
+    expect(controller.whatsappHref).toBe('https://wa.me/5521965378493');
   });
 });

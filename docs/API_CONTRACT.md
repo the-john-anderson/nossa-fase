@@ -69,7 +69,7 @@ mudar um desses campos ainda conta como o mesmo pedido. O pedido fica com a vers
   "immortal_tier": "common",                    // none | common | gold | legendary
   "message": "Felicidades!",                    // 1–280, sem links; null quando o nível é none
   "nickname": "Tia do Pavê",                    // até 40; null ou em branco: o mural mostra "Anônimo"
-  "privacy_version": "2026-12-24",              // versão dos Termos e da Política que o convidado aceitou
+  "privacy_version": "2026-12-27",              // versão dos Termos e da Política que o convidado aceitou
   "expected_total": "321.00",                   // opcional: o total que a tela mostrou, com o recado
   "lines": [{ "item_id": "sofa-soneca", "amount": "320.00" }],  // 1–20, item_id único, amount >= 0.01
   "payer": { "full_name": "...", "cpf": "00000000000", "email": "..." },  // fiscal, nunca público

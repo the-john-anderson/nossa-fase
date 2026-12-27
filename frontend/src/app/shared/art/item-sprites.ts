@@ -1,4 +1,7 @@
 import { KITCHEN_SPRITES } from './items/cozinha';
+import { UNDERWEAR_SPRITES } from './items/cha-de-cueca';
+import { LINGERIE_SPRITES } from './items/cha-de-lingerie';
+import { KITCHEN_SHOWER_SPRITES } from './items/cha-de-panela';
 import { CLEANING_SPRITES } from './items/faxina';
 import { HONEYMOON_SPRITES } from './items/lua-de-mel';
 import { HOME_OFFICE_SPRITES } from './items/office';
@@ -15,6 +18,9 @@ export const ITEM_SPRITES: Readonly<Record<string, PixelRows>> = {
   ...HOME_OFFICE_SPRITES,
   ...CLEANING_SPRITES,
   ...HONEYMOON_SPRITES,
+  ...KITCHEN_SHOWER_SPRITES,
+  ...LINGERIE_SPRITES,
+  ...UNDERWEAR_SPRITES,
 };
 
 /** O mesmo produto aparece no cartão, na ficha, na Mochila e no mural: a conta é feita uma vez só. */
@@ -23,7 +29,7 @@ const cache = new Map<string, readonly PixelLayer[]>();
 /**
  * Desenho de um produto pelo `sprite` do catálogo, ou `null` se ele ainda não tem desenho.
  *
- * Importe este arquivo só com `import()`: ele traz os 15 desenhos, que ficam fora do bundle inicial.
+ * Importe este arquivo só com `import()`: ele traz os 27 desenhos, que ficam fora do bundle inicial.
  */
 export function itemSprite(name: string): readonly PixelLayer[] | null {
   const cached = cache.get(name);

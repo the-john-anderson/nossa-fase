@@ -38,6 +38,7 @@ services:
         LEGAL_CONTROLLER_NAME: ${LEGAL_CONTROLLER_NAME:?defina LEGAL_CONTROLLER_NAME no .env}
         LEGAL_CONTROLLER_DOCUMENT: ${LEGAL_CONTROLLER_DOCUMENT:-}
         LEGAL_CONTACT_EMAIL: ${LEGAL_CONTACT_EMAIL:?defina LEGAL_CONTACT_EMAIL no .env}
+        LEGAL_CONTACT_PHONE: ${LEGAL_CONTACT_PHONE:-}
     # Nenhuma porta no servidor: só o cloudflared chega aqui.
     ports: !reset []
     networks: !override [internal, tunnel]

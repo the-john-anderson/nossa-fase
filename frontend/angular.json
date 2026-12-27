@@ -22,9 +22,10 @@
             "styles": ["src/styles.css"],
             "allowedCommonJsDependencies": ["automation-events"],
             "define": {
-              "LEGAL_CONTROLLER_NAME": "''",
+              "LEGAL_CONTROLLER_NAME": "'John Anderson Ferreira Pereira'",
               "LEGAL_CONTROLLER_DOCUMENT": "''",
-              "LEGAL_CONTACT_EMAIL": "''"
+              "LEGAL_CONTACT_EMAIL": "'john.anderson06@hotmail.com'",
+              "LEGAL_CONTACT_PHONE": "'(21) 96537-8493'"
             }
           },
           "configurations": {

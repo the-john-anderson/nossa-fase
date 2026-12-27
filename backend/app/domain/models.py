@@ -27,7 +27,7 @@ MuralEntryId = NewType("MuralEntryId", UUID)
 OutboxId = NewType("OutboxId", UUID)
 
 # Versão vigente dos Termos de Uso e da Política de Privacidade. Muda junto com a do frontend (core/legal/legal.ts).
-PRIVACY_VERSION: Final = "2026-12-24"
+PRIVACY_VERSION: Final = "2026-12-27"
 # Assina o recado de quem não informou apelido. O nome civil do pagador nunca entra no lugar.
 ANONYMOUS_NICKNAME: Final = "Anônimo"
 # O Asaas aceita até 21 parcelas em Visa e Mastercard e até 12 nas outras bandeiras.
@@ -35,8 +35,8 @@ MAX_INSTALLMENTS: Final = 21
 MAX_INSTALLMENTS_OTHER_BRANDS: Final = 12
 # Teto do texto cru, antes da normalização; o limite real (280/40) é contado depois dela.
 _RAW_TEXT_MAX: Final = 2000
-_CATALOG_SIZE: Final = range(12, 17)
-_CATEGORY_COUNT: Final = 6
+_CATALOG_SIZE: Final = range(12, 33)
+_CATEGORY_COUNT: Final = 9
 _UPSELL_MIN: Final = Decimal("30.00")
 _UPSELL_MAX: Final = Decimal("50.00")
 
@@ -159,8 +159,8 @@ class Catalog(DomainModel):
         problems = [
             message
             for failed, message in (
-                (len(self.categories) != _CATEGORY_COUNT, "o catálogo precisa de 6 categorias"),
-                (len(self.items) not in _CATALOG_SIZE, "o catálogo precisa de 12 a 16 itens"),
+                (len(self.categories) != _CATEGORY_COUNT, "o catálogo precisa de 9 categorias"),
+                (len(self.items) not in _CATALOG_SIZE, "o catálogo precisa de 12 a 32 itens"),
                 (_has_duplicates([category.id for category in self.categories]), "categoria repetida"),
                 (_has_duplicates([item.id for item in self.items]), "item repetido"),
                 (_has_duplicates([chip.id for chip in self.chips]), "chip repetido"),

@@ -5,8 +5,8 @@ import { InjectionToken } from '@angular/core';
  * O pedido guarda a que o convidado aceitou. Mude junto com `PRIVACY_VERSION` do backend
  * (app/domain/models.py): o servidor recusa qualquer outra com `privacy-outdated`.
  */
-export const PRIVACY_VERSION = '2026-12-24';
-export const PRIVACY_VERSION_DATE = '24 de dezembro de 2026';
+export const PRIVACY_VERSION = '2026-12-27';
+export const PRIVACY_VERSION_DATE = '27 de dezembro de 2026';
 export const WEDDING_DATE = '29 de maio de 2027';
 /** Prazo de guarda no site. Mude junto com `RETENTION_DEADLINE` de scripts/lgpd_purge.py. */
 export const RETENTION_DEADLINE = '25 de novembro de 2027';
@@ -15,12 +15,13 @@ export const RETENTION_DAYS_AFTER_WEDDING = 180;
 export const BACKUP_RETENTION_DAYS = 30;
 
 /**
- * Constantes que o `define` do Angular grava no JavaScript (scripts/ng-build.mjs). Vazias em
- * desenvolvimento. O `typeof` cobre os testes que rodam sem o build.
+ * Constantes que o `define` do Angular grava no JavaScript (scripts/ng-build.mjs), com
+ * os valores padrão em angular.json. O `typeof` cobre os testes que rodam sem o build.
  */
 declare const LEGAL_CONTROLLER_NAME: string | undefined;
 declare const LEGAL_CONTROLLER_DOCUMENT: string | undefined;
 declare const LEGAL_CONTACT_EMAIL: string | undefined;
+declare const LEGAL_CONTACT_PHONE: string | undefined;
 
 export type RequiredLegalField = 'LEGAL_CONTROLLER_NAME' | 'LEGAL_CONTACT_EMAIL';
 
@@ -33,6 +34,9 @@ export interface LegalController {
   readonly contactEmail: string;
   /** `null` enquanto faltar o e-mail. */
   readonly contactHref: string | null;
+  /** Celular com WhatsApp do canal de atendimento, opcional. */
+  readonly contactPhone: string | null;
+  readonly whatsappHref: string | null;
   readonly missingFields: readonly RequiredLegalField[];
 }
 
@@ -40,6 +44,7 @@ export function resolveLegalController(raw: {
   readonly name: string;
   readonly document: string;
   readonly contactEmail: string;
+  readonly contactPhone: string;
 }): LegalController {
   const missingFields: RequiredLegalField[] = [];
   const orMarker = (value: string, field: RequiredLegalField): string => {
@@ -50,11 +55,14 @@ export function resolveLegalController(raw: {
     return `[PREENCHER ${field}]`;
   };
   const email = raw.contactEmail.trim();
+  const phone = raw.contactPhone.trim();
   return {
     name: orMarker(raw.name.trim(), 'LEGAL_CONTROLLER_NAME'),
     document: raw.document.trim() || null,
     contactEmail: orMarker(email, 'LEGAL_CONTACT_EMAIL'),
     contactHref: email ? `mailto:${email}` : null,
+    contactPhone: phone || null,
+    whatsappHref: phone ? `https://wa.me/55${phone.replace(/\D/g, '')}` : null,
     missingFields,
   };
 }
@@ -66,5 +74,6 @@ export const LEGAL_CONTROLLER = new InjectionToken<LegalController>('LEGAL_CONTR
       name: typeof LEGAL_CONTROLLER_NAME === 'string' ? LEGAL_CONTROLLER_NAME : '',
       document: typeof LEGAL_CONTROLLER_DOCUMENT === 'string' ? LEGAL_CONTROLLER_DOCUMENT : '',
       contactEmail: typeof LEGAL_CONTACT_EMAIL === 'string' ? LEGAL_CONTACT_EMAIL : '',
+      contactPhone: typeof LEGAL_CONTACT_PHONE === 'string' ? LEGAL_CONTACT_PHONE : '',
     }),
 });

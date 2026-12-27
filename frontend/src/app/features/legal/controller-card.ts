@@ -26,6 +26,14 @@ import { ContactLink } from './contact-link';
         <dt>Canal de atendimento</dt>
         <dd><app-contact-link /></dd>
       </div>
+      @if (controller.whatsappHref; as href) {
+        <div>
+          <dt>Telefone e WhatsApp</dt>
+          <dd>
+            <a [href]="href" rel="noopener noreferrer">{{ controller.contactPhone }}</a>
+          </dd>
+        </div>
+      }
     </dl>
   `,
   styles: `
@@ -49,6 +57,11 @@ import { ContactLink } from './contact-link';
     dd {
       font-weight: 700;
       overflow-wrap: anywhere;
+    }
+    a {
+      color: var(--md-primary);
+      text-decoration: underline;
+      text-underline-offset: 0.2em;
     }
     .missing {
       color: var(--md-error);
