@@ -77,6 +77,15 @@ describe('componentes compartilhados', () => {
     return findAs(selector, HTMLElement);
   }
 
+  /**
+   * O jsdom agenda os quadros com o mesmo `setTimeout`: um quadro marcado no relógio falso nunca chega, e todos os
+   * seguintes ficam presos atrás dele. Com um já marcado no relógio de verdade, os do teste entram nele.
+   */
+  function fakeTimers(): void {
+    requestAnimationFrame(() => undefined);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  }
+
   beforeEach(async () => {
     // O jsdom não implementa <dialog> modal.
     HTMLDialogElement.prototype.showModal = function (): void {
@@ -205,7 +214,7 @@ describe('componentes compartilhados', () => {
   });
 
   it('snackbar: anuncia na região certa, roda a ação e some sozinho', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    fakeTimers();
     const snackbar = TestBed.inject(Snackbar);
     const run = vi.fn();
     snackbar.show('Foi para a Mochila!', { action: { label: 'Desfazer', run } });
@@ -226,7 +235,7 @@ describe('componentes compartilhados', () => {
   });
 
   it('snackbar: espera enquanto o convidado está nele e devolve o foco ao sair', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    fakeTimers();
     // O jsdom esconde o popover, que não sabe abrir, e o que está escondido não recebe foco.
     find('.region').removeAttribute('popover');
     const snackbar = TestBed.inject(Snackbar);
