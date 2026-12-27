@@ -64,3 +64,7 @@ do `git add`.
 - [docs/LGPD_COMPLIANCE.md](docs/LGPD_COMPLIANCE.md): dados pessoais, prazos, pedidos de titulares e o que conferir antes de abrir.
 - [docs/API_CONTRACT.md](docs/API_CONTRACT.md): contrato entre o site e a API.
 - [AGENTS.md](AGENTS.md): regras para quem altera o código, pessoa ou IA.
+
+## Licença
+
+[MIT](LICENSE): use, copie e adapte à vontade, mantendo o aviso de direitos autorais.
