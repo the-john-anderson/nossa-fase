@@ -3,7 +3,6 @@ import { type FieldTree, FormField } from '@angular/forms/signals';
 
 import { type MessageTierId } from '../../core/api/models';
 import { AudioService } from '../../core/audio/audio-service';
-import { RETENTION_DEADLINE } from '../../core/legal/legal';
 import { BrlPipe } from '../../core/money/brl.pipe';
 import { ZERO } from '../../core/money/money';
 import { CatalogStore } from '../../core/state/catalog.store';
@@ -71,7 +70,7 @@ import { TierPicker } from './tier-picker';
           />
           <pm-text-field
             label="Seu recado"
-            [hint]="messageHint"
+            hint="Fica público no mural quando o pagamento for confirmado."
             multiline
             [rows]="3"
             data-testid="message"
@@ -92,7 +91,6 @@ export class MessageStep {
   private readonly audio = inject(AudioService);
 
   protected readonly free = ZERO;
-  protected readonly messageHint = `Fica público no mural quando o pagamento for confirmado, até ${RETENTION_DEADLINE}. Você pode pedir a retirada antes. Só texto, sem links.`;
   protected readonly cheapest = computed(
     () =>
       this.catalog

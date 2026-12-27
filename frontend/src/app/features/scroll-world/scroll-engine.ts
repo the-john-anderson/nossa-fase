@@ -7,10 +7,10 @@ import { type Scene, type SceneSize } from './world/scene';
 const PARTICLE_INTERVAL = 22;
 /** Maior salto do relógio das partículas. Sem isso as nuvens pulariam depois de uma pausa. */
 const MAX_STEP = 100;
-/** Duração do deslize cinematográfico entre dois balões da história, em ms. */
-const GLIDE_MIN_MS = 620;
-const GLIDE_MAX_MS = 1250;
-const GLIDE_MS_PER_PROGRESS = 5600;
+/** Duração do deslize cinematográfico entre dois balões da história, em ms: dá tempo de ver a cena. */
+const GLIDE_MIN_MS = 1600;
+const GLIDE_MAX_MS = 3200;
+const GLIDE_MS_PER_PROGRESS = 14_000;
 
 function easeInOutCubic(t: number): number {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;

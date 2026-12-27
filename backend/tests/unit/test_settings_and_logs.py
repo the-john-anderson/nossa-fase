@@ -207,7 +207,7 @@ def test_split_uses_exactly_one_value() -> None:
     ],
 )
 def test_catalog_refuses_inconsistent_files(tmp_path: Path, catalog: Catalog, old: str, new: str) -> None:
-    assert len(catalog.items) in range(12, 17)
+    assert len(catalog.items) in range(12, 33)
     original = Settings().catalog_path.read_text(encoding="utf-8")
     assert old in original
     path = tmp_path / "catalog.json"

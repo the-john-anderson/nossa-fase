@@ -66,9 +66,9 @@ test('o cartaz promete 21x sem juros e não fala em bandeira', async ({ page }) 
   await expectNoSideScroll(page);
 });
 
-test('os 15 produtos têm preço e desenho próprio em SVG, sem piada proibida', async ({ page }) => {
+test('os 27 produtos têm preço e desenho próprio em SVG, sem piada proibida', async ({ page }) => {
   const { items } = await readCatalog(page);
-  expect(items).toHaveLength(15);
+  expect(items).toHaveLength(27);
   await enter(page, '/lojinha');
   const cards = page.locator('app-item-card');
   await expect(cards).toHaveCount(items.length);

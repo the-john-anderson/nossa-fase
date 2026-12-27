@@ -380,7 +380,13 @@ describe('ScrollEngine', () => {
     expect(lastMoment()?.progress).toBeLessThan(0.18);
     expect(done).not.toHaveBeenCalled();
 
-    frame(900);
+    // A cena precisa de tempo para ser vista: com 1,5 s ela ainda está no caminho.
+    frame(1100);
+    frame(16);
+    expect(lastMoment()?.progress).toBeLessThan(0.17);
+    expect(done).not.toHaveBeenCalled();
+
+    frame(1100);
     frame(16);
     expect(lastMoment()?.progress).toBeCloseTo(0.18, 2);
     expect(done).toHaveBeenCalledOnce();

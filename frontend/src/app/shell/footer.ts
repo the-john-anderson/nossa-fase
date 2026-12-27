@@ -3,6 +3,9 @@ import { RouterLink } from '@angular/router';
 
 import { Icon } from '../shared';
 
+/** Código do site, aberto para quem quiser ver, copiar a ideia ou apontar um erro. */
+const REPOSITORY_URL = 'https://github.com/the-john-anderson/site-casamento';
+
 @Component({
   selector: 'app-footer',
   imports: [Icon, RouterLink],
@@ -20,9 +23,23 @@ import { Icon } from '../shared';
           <a routerLink="/privacidade">Política de Privacidade</a>
           <a routerLink="/termos">Termos de Uso</a>
         </nav>
+        <a
+          class="open-source"
+          data-testid="open-source"
+          [href]="repository"
+          rel="noopener noreferrer"
+        >
+          <span class="love"> Eu <pm-icon name="heart" /><span class="sr-only">amo</span> </span
+          >&ngsp;
+          <span class="code"
+            >código aberto<span class="sr-only">: veja o deste site no GitHub</span></span
+          >
+        </a>
       </div>
     </footer>
   `,
   styleUrl: './footer.css',
 })
-export class Footer {}
+export class Footer {
+  protected readonly repository = REPOSITORY_URL;
+}

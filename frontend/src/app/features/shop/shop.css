@@ -272,6 +272,21 @@
   --sign: var(--md-primary);
 }
 
+.aisle[data-category='cha-de-panela'] {
+  --shelf: #a8443f;
+  --sign: #ffb3a1;
+}
+
+.aisle[data-category='cha-de-lingerie'] {
+  --shelf: #8c3f86;
+  --sign: #f3b4ee;
+}
+
+.aisle[data-category='cha-de-cueca'] {
+  --shelf: #2f62a8;
+  --sign: #a9cbff;
+}
+
 .sign {
   margin-bottom: 1.25rem;
 }

@@ -29,6 +29,21 @@
       "id": "lua-de-mel",
       "name": "Lua de Mel & Missões Especiais",
       "tagline": "Side quests que ninguém vai querer pular."
+    },
+    {
+      "id": "cha-de-panela",
+      "name": "Chá de Panela",
+      "tagline": "Só utensílio de cozinha. O talento culinário não acompanha o produto."
+    },
+    {
+      "id": "cha-de-lingerie",
+      "name": "Chá de Lingerie",
+      "tagline": "Equipamento leve: defesa zero, charme no máximo."
+    },
+    {
+      "id": "cha-de-cueca",
+      "name": "Chá de Cueca Nova",
+      "tagline": "Aposentadoria digna para as cuecas com mais furo que enredo."
     }
   ],
   "items": [
@@ -511,6 +526,390 @@
       ],
       "overkill_caption": "Modo Patrão: agora precisamos de outra geladeira só para os ímãs.",
       "upsell": true
+    },
+    {
+      "id": "jogo-de-panelas",
+      "category_id": "cha-de-panela",
+      "name": "Jogo de Panelas Party Completa",
+      "description": "Cinco panelas entram no grupo. Quatro ficam no armário e uma faz tudo.",
+      "price": "480.00",
+      "sprite": "jogo-de-panelas",
+      "captions": [
+        {
+          "min_percent": 1,
+          "text": "Você pagou o parafuso do cabo. O que sempre afrouxa."
+        },
+        {
+          "min_percent": 15,
+          "text": "Uma tampa é sua. Não serve em nenhuma das panelas."
+        },
+        {
+          "min_percent": 40,
+          "text": "Meio jogo: dá para o arroz ou para o feijão. Escolha."
+        },
+        {
+          "min_percent": 75,
+          "text": "Quase tudo! Só faltou a panelinha de derreter manteiga."
+        },
+        {
+          "min_percent": 100,
+          "text": "Jogo completo! O primeiro arroz queimado será em sua homenagem."
+        }
+      ],
+      "overkill_caption": "Overkill! Compramos panela até para a comida que a gente só vê em vídeo.",
+      "upsell": false
+    },
+    {
+      "id": "frigideira-antiaderente",
+      "category_id": "cha-de-panela",
+      "name": "Frigideira Que Não Gruda (Até Segunda)",
+      "description": "Imune a ovo frito. Fraqueza: garfo de metal e esponja errada.",
+      "price": "160.00",
+      "sprite": "frigideira-antiaderente",
+      "captions": [
+        {
+          "min_percent": 1,
+          "text": "Você fritou meia gema. A outra metade escorreu."
+        },
+        {
+          "min_percent": 15,
+          "text": "O cabo é seu. Esquenta junto com o resto, cuidado."
+        },
+        {
+          "min_percent": 40,
+          "text": "Meia frigideira: a panqueca já nasce dobrada."
+        },
+        {
+          "min_percent": 75,
+          "text": "Quase lá! Só gruda no meio, onde fica a comida."
+        },
+        {
+          "min_percent": 100,
+          "text": "Frigideira completa! O ovo desliza igual a disco de hóquei."
+        }
+      ],
+      "overkill_caption": "Modo Patrão: nada mais gruda nela. Nem o preço.",
+      "upsell": false
+    },
+    {
+      "id": "colher-de-pau",
+      "category_id": "cha-de-panela",
+      "name": "Colher de Pau +1 de Ataque",
+      "description": "Arma inicial de toda cozinha. Mexe panela, prova molho e aponta culpados.",
+      "price": "35.00",
+      "sprite": "colher-de-pau",
+      "captions": [
+        {
+          "min_percent": 1,
+          "text": "Você garantiu uma farpa. Ela vai achar o nosso dedo."
+        },
+        {
+          "min_percent": 15,
+          "text": "O cabo é seu. O resto a gente mexe com fé."
+        },
+        {
+          "min_percent": 40,
+          "text": "Meia colher: agora é uma espátula com história."
+        },
+        {
+          "min_percent": 75,
+          "text": "Só faltou a marca de queimado que dá personalidade."
+        },
+        {
+          "min_percent": 100,
+          "text": "Colher completa! O molho já foi provado oito vezes."
+        }
+      ],
+      "overkill_caption": "Overkill! Ela evoluiu para Colher de Pau Lendária e agora mexe sozinha.",
+      "upsell": false
+    },
+    {
+      "id": "escorredor-de-macarrao",
+      "category_id": "cha-de-panela",
+      "name": "Escorredor Capacete de Batalha",
+      "description": "Escorre o macarrão e protege a cabeça. Nunca ao mesmo tempo, por favor.",
+      "price": "70.00",
+      "sprite": "escorredor-de-macarrao",
+      "captions": [
+        {
+          "min_percent": 1,
+          "text": "Você pagou um furo. Um furo muito bem feito."
+        },
+        {
+          "min_percent": 15,
+          "text": "Uma alcinha é sua. É a que solta primeiro."
+        },
+        {
+          "min_percent": 40,
+          "text": "Meio escorredor: metade do macarrão foi para a pia."
+        },
+        {
+          "min_percent": 75,
+          "text": "Quase tudo! Só o espaguete mais fino ainda foge."
+        },
+        {
+          "min_percent": 100,
+          "text": "Escorredor completo! Defesa +5 contra água fervendo."
+        }
+      ],
+      "overkill_caption": "Modo Patrão: agora ele escorre macarrão até de restaurante chique.",
+      "upsell": false
+    },
+    {
+      "id": "potes-com-tampa",
+      "category_id": "cha-de-panela",
+      "name": "Potes Com Todas as Tampas (Item Mítico)",
+      "description": "Dizem que existe um jogo em que cada pote acha a sua tampa. É este.",
+      "price": "120.00",
+      "sprite": "potes-com-tampa",
+      "captions": [
+        {
+          "min_percent": 1,
+          "text": "Você pagou uma tampa. O pote dela já sumiu."
+        },
+        {
+          "min_percent": 15,
+          "text": "Um potinho é seu. Vai virar pote de botão."
+        },
+        {
+          "min_percent": 40,
+          "text": "Metade dos potes, nenhuma das tampas. Clássico."
+        },
+        {
+          "min_percent": 75,
+          "text": "Quase completo! O que falta foi com a marmita para o trabalho."
+        },
+        {
+          "min_percent": 100,
+          "text": "Todos os potes e todas as tampas! Tirem foto, isso não dura."
+        }
+      ],
+      "overkill_caption": "Overkill! Sobrou pote até para mandar bolo para você depois da festa.",
+      "upsell": false
+    },
+    {
+      "id": "ralador-perigoso",
+      "category_id": "cha-de-panela",
+      "name": "Ralador de Queijo e de Dedo",
+      "description": "Quatro lados afiados. A gente só usa um e tem medo dos outros três.",
+      "price": "45.00",
+      "sprite": "ralador-perigoso",
+      "captions": [
+        {
+          "min_percent": 1,
+          "text": "Você ralou uma lasquinha de queijo. O chão comeu."
+        },
+        {
+          "min_percent": 15,
+          "text": "Um dos lados é seu. Ninguém sabe para que serve."
+        },
+        {
+          "min_percent": 40,
+          "text": "Meio ralador: o parmesão resiste bravamente."
+        },
+        {
+          "min_percent": 75,
+          "text": "Quase lá! Só faltou o curativo que vem depois."
+        },
+        {
+          "min_percent": 100,
+          "text": "Ralador completo! Chuva de queijo liberada na casa toda."
+        }
+      ],
+      "overkill_caption": "Modo Patrão: junto veio o queijo inteiro. O macarrão virou figurante.",
+      "upsell": false
+    },
+    {
+      "id": "camisola-de-seda",
+      "category_id": "cha-de-lingerie",
+      "name": "Camisola de Seda +10 de Charme",
+      "description": "Escorrega da cama, do cabide e do orçamento. Atributo principal: brilho.",
+      "price": "220.00",
+      "sprite": "camisola-de-seda",
+      "captions": [
+        {
+          "min_percent": 1,
+          "text": "Você pagou a etiqueta. É a parte que coça."
+        },
+        {
+          "min_percent": 15,
+          "text": "Uma alcinha é sua. Ela cai do ombro sozinha, é o charme."
+        },
+        {
+          "min_percent": 40,
+          "text": "Meia camisola: virou uma blusa muito elegante."
+        },
+        {
+          "min_percent": 75,
+          "text": "Quase lá! Só faltou o lacinho que não serve para nada."
+        },
+        {
+          "min_percent": 100,
+          "text": "Camisola completa! O pijama de camiseta de campanha pediu demissão."
+        }
+      ],
+      "overkill_caption": "Overkill! É tanta seda que o bicho-da-seda mandou um cartão.",
+      "upsell": false
+    },
+    {
+      "id": "robe-de-rica",
+      "category_id": "cha-de-lingerie",
+      "name": "Robe de Rica Tomando Café",
+      "description": "Transforma qualquer pão na chapa em café da manhã de novela.",
+      "price": "180.00",
+      "sprite": "robe-de-rica",
+      "captions": [
+        {
+          "min_percent": 1,
+          "text": "Você garantiu a pontinha do cinto. A que mergulha no café."
+        },
+        {
+          "min_percent": 15,
+          "text": "Um bolso é seu. Já tem um grampo dentro."
+        },
+        {
+          "min_percent": 40,
+          "text": "Meio robe: metade rica, metade atrasada para o trabalho."
+        },
+        {
+          "min_percent": 75,
+          "text": "Quase tudo! Só faltou a escadaria para descer devagar."
+        },
+        {
+          "min_percent": 100,
+          "text": "Robe completo! Laila agora atende o entregador em câmera lenta."
+        }
+      ],
+      "overkill_caption": "Modo Patrão: o robe ganhou plumas e uma opinião sobre tudo.",
+      "upsell": false
+    },
+    {
+      "id": "conjunto-de-renda",
+      "category_id": "cha-de-lingerie",
+      "name": "Conjunto de Renda Edição Limitada",
+      "description": "Mais furinho que o escorredor de macarrão, e custa o triplo. É arte.",
+      "price": "250.00",
+      "sprite": "conjunto-de-renda",
+      "captions": [
+        {
+          "min_percent": 1,
+          "text": "Você pagou um furinho da renda. O mais charmoso."
+        },
+        {
+          "min_percent": 15,
+          "text": "O lacinho é seu. Pequeno, mas líder da equipe."
+        },
+        {
+          "min_percent": 40,
+          "text": "Meio conjunto: a outra metade é bege e bem confortável."
+        },
+        {
+          "min_percent": 75,
+          "text": "Quase lá! Só faltou a coragem de lavar à mão."
+        },
+        {
+          "min_percent": 100,
+          "text": "Conjunto completo! Guardado na gaveta das ocasiões especiais."
+        }
+      ],
+      "overkill_caption": "Overkill! Vem com um cabide próprio, que agora se acha.",
+      "upsell": false
+    },
+    {
+      "id": "kit-cuecas-semana",
+      "category_id": "cha-de-cueca",
+      "name": "Kit Sete Cuecas, Uma Por Dia",
+      "description": "Uma para cada dia da semana. Sim, a ideia é trocar todo dia.",
+      "price": "150.00",
+      "sprite": "kit-cuecas-semana",
+      "captions": [
+        {
+          "min_percent": 1,
+          "text": "Você pagou o elástico de terça-feira. Terça agradece."
+        },
+        {
+          "min_percent": 15,
+          "text": "Uma cueca é sua. Quer dizer, é do John, mas com a sua bênção."
+        },
+        {
+          "min_percent": 40,
+          "text": "Meia semana coberta. De quinta em diante, só fé."
+        },
+        {
+          "min_percent": 75,
+          "text": "Só faltou o domingo, que é dia de descanso mesmo."
+        },
+        {
+          "min_percent": 100,
+          "text": "Semana completa! A máquina de lavar bateu palmas."
+        }
+      ],
+      "overkill_caption": "Modo Patrão: agora tem cueca até para o dia 29 de fevereiro.",
+      "upsell": false
+    },
+    {
+      "id": "cueca-da-sorte",
+      "category_id": "cha-de-cueca",
+      "name": "Cueca da Sorte (Agora Sem Furo)",
+      "description": "Substitui a antiga, em serviço desde 2014 e sustentada por um único fio.",
+      "price": "40.00",
+      "sprite": "cueca-da-sorte",
+      "captions": [
+        {
+          "min_percent": 1,
+          "text": "Você pagou a costura que faltava na velha. Tarde demais."
+        },
+        {
+          "min_percent": 15,
+          "text": "O elástico é seu. Ainda estica, veja só que luxo."
+        },
+        {
+          "min_percent": 40,
+          "text": "Meia cueca: tecnicamente, igual à anterior."
+        },
+        {
+          "min_percent": 75,
+          "text": "Quase lá! Só falta convencer o John a jogar a velha fora."
+        },
+        {
+          "min_percent": 100,
+          "text": "Cueca completa! Sorte +7, ventilação -10."
+        }
+      ],
+      "overkill_caption": "Overkill! A cueca velha vai ganhar um quadro na sala. A Laila não sabe.",
+      "upsell": false
+    },
+    {
+      "id": "samba-cancao",
+      "category_id": "cha-de-cueca",
+      "name": "Samba-Canção de Chefão Final",
+      "description": "Traje oficial de quem abre a geladeira às duas da manhã sem objetivo.",
+      "price": "80.00",
+      "sprite": "samba-cancao",
+      "captions": [
+        {
+          "min_percent": 1,
+          "text": "Você pagou um coraçãozinho da estampa. O da costura."
+        },
+        {
+          "min_percent": 15,
+          "text": "Uma perna é sua. A outra está em negociação."
+        },
+        {
+          "min_percent": 40,
+          "text": "Meia samba-canção: só samba, sem canção."
+        },
+        {
+          "min_percent": 75,
+          "text": "Quase lá! Só faltou o botão, que ninguém usa."
+        },
+        {
+          "min_percent": 100,
+          "text": "Samba-canção completa! O John já quer ir assim à padaria."
+        }
+      ],
+      "overkill_caption": "Modo Patrão: agora é traje de gala. Só falta a gravata combinando.",
+      "upsell": false
     }
   ],
   "chips": [

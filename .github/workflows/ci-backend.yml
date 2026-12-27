@@ -113,7 +113,8 @@ jobs:
       - name: ShellCheck
         run: |
           docker run --rm --network none -v "${GITHUB_WORKSPACE}:/mnt:ro" "${SHELLCHECK_IMAGE}" -x \
-            scripts/sqlite_backup.sh scripts/tests/sqlite_backup_test.sh scripts/tests/nginx_hardening_test.sh
+            scripts/sqlite_backup.sh scripts/ci_local.sh scripts/tests/sqlite_backup_test.sh \
+            scripts/tests/nginx_hardening_test.sh
       - name: Teste do backup
         run: |
           docker run --rm -v "${GITHUB_WORKSPACE}/scripts:/scripts:ro" "${ALPINE_IMAGE}" \

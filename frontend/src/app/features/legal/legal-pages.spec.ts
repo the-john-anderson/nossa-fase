@@ -10,8 +10,9 @@ const FILLED = {
   name: 'Fulana de Tal & Cia.',
   document: '12.345.678/0001-90',
   contactEmail: 'privacidade@example.com',
+  contactPhone: '(11) 91234-5678',
 };
-const BLANK = { name: '', document: '', contactEmail: '' };
+const BLANK = { name: '', document: '', contactEmail: '', contactPhone: '' };
 
 async function render(page: Type<unknown>, controller = FILLED): Promise<HTMLElement> {
   TestBed.configureTestingModule({
@@ -46,13 +47,16 @@ describe.each([
     expect(root.dataset['testid']).toBe(testId);
     expect(textOf(root.querySelector('h1'))).toBe(heading);
     expect(textOf(root.querySelector('[data-testid="legal-version"]'))).toBe(
-      `Versão ${PRIVACY_VERSION}, em vigor desde 24 de dezembro de 2026`,
+      `Versão ${PRIVACY_VERSION}, em vigor desde 27 de dezembro de 2026`,
     );
     const card = root.querySelector('[data-testid="controller-info"]');
     expect(textOf(card)).toContain('Fulana de Tal & Cia.');
     expect(textOf(card)).toContain('12.345.678/0001-90');
     expect(textOf(card?.querySelector('a[href="mailto:privacidade@example.com"]') ?? null)).toBe(
       'privacidade@example.com',
+    );
+    expect(textOf(card?.querySelector('a[href="https://wa.me/5511912345678"]') ?? null)).toBe(
+      '(11) 91234-5678',
     );
     expect(root.querySelector('[data-testid="legal-config-warning"]')).toBeNull();
     expect(root.textContent).not.toContain('PREENCHER');
@@ -67,6 +71,7 @@ describe.each([
     expect(root.textContent).toContain('[PREENCHER LEGAL_CONTACT_EMAIL]');
     expect(root.querySelector('a[href^="mailto:"]')).toBeNull();
     expect(root.textContent).not.toContain('CNPJ');
+    expect(root.querySelector('a[href^="https://wa.me/"]')).toBeNull();
   });
 
   it('aponta só o campo que falta', async () => {

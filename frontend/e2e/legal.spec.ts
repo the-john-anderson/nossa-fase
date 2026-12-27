@@ -118,8 +118,10 @@ test('o botão voltar devolve o lugar da página, logo depois de um link do índ
   const scrollY = (): Promise<number> => page.evaluate(() => window.scrollY);
   await page.goto('/privacidade');
   const link = page.getByRole('navigation', { name: 'Índice' }).getByRole('link').nth(3);
-  // O índice fica abaixo da dobra: é depois de rolar até ele que o convidado sai do lugar.
-  await link.scrollIntoViewIfNeeded();
+  // Põe o link no alto da tela: ele pode já estar à vista, e sem rolar não haveria lugar a devolver.
+  await link.evaluate((element) => {
+    element.scrollIntoView({ block: 'start', behavior: 'instant' });
+  });
   const start = await scrollY();
   expect(start).toBeGreaterThan(100);
   await link.click();

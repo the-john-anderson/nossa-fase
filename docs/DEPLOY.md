@@ -108,11 +108,12 @@ openssl rand -hex 32   # POKEMART_ASAAS_WEBHOOK_TOKEN
 3. No site onde o domínio foi registrado, troque os **nameservers** pelos dois que a Cloudflare mostrar. A ativação pode
    levar algumas horas.
 4. No `.env`: `SITE_URL='https://seu-dominio.com'`, sem barra no final.
-5. Ainda no `.env`, diga quem responde pelos dados pessoais. Os três valores aparecem em `/privacidade` e `/termos`, e sem
-   os dois obrigatórios o Compose não sobe:
+5. Ainda no `.env`, diga quem responde pelos dados pessoais. Os valores aparecem em `/privacidade` e `/termos`, e sem
+   os dois obrigatórios o Compose não sobe. Os opcionais em branco ficam com o padrão de `frontend/angular.json`:
    - `LEGAL_CONTROLLER_NAME`: nome completo de quem responde, ou a razão social;
    - `LEGAL_CONTACT_EMAIL`: o e-mail que recebe pedidos sobre dados pessoais e estorno. Precisa ser uma caixa de entrada
      que vocês leem, porque o Resend só envia. Há 15 dias para responder;
+   - `LEGAL_CONTACT_PHONE`: opcional, celular com DDD que atende no WhatsApp, como `(21) 91234-5678`;
    - `LEGAL_CONTROLLER_DOCUMENT`: opcional, só CNPJ. Fica público no site: nunca coloque CPF.
 
 `SITE_URL` e `LEGAL_CONTACT_EMAIL` vão também para o recibo que o convidado recebe: o Compose os repassa à API como

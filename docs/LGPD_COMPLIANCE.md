@@ -9,11 +9,11 @@ pessoais, por quê, e o que vocês precisam fazer com as próprias mãos.
 
 | Referência | Valor |
 | --- | --- |
-| Versão da Política e dos Termos | `2026-12-24` |
+| Versão da Política e dos Termos | `2026-12-27` |
 | Dados pessoais no site | até **25/11/2027**, 180 dias depois da festa |
 | Pedido que não foi pago | apagado por inteiro em 30 dias; o código Pix, assim que o pedido é pago, recusado ou vence |
 | Backups | 30 dias, no servidor e fora dele |
-| Quem responde (controlador) | `LEGAL_CONTROLLER_NAME`, `LEGAL_CONTACT_EMAIL` e, se houver, `LEGAL_CONTROLLER_DOCUMENT` no `.env` |
+| Quem responde (controlador) | John Anderson Ferreira Pereira, por e-mail e WhatsApp. O padrão fica no `define` de `frontend/angular.json`; `LEGAL_CONTROLLER_NAME`, `LEGAL_CONTACT_EMAIL`, `LEGAL_CONTACT_PHONE` e `LEGAL_CONTROLLER_DOCUMENT` no `.env` têm prioridade |
 
 Mudou o que o site coleta, para quem envia ou por quanto tempo guarda? No mesmo PR, mude `/privacidade`, este
 documento e a versão (`frontend/src/app/core/legal/legal.ts` e `backend/app/domain/models.py`).

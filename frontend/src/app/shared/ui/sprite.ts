@@ -18,7 +18,7 @@ interface ItemArtModule {
 
 /**
  * Os desenhos ficam em um pedaço à parte. `pm-sprite` vai no bundle inicial, junto com o `shared`
- * inteiro, e levaria os 15 produtos com ele.
+ * inteiro, e levaria os 27 produtos com ele.
  */
 export const ITEM_ART_LOADER = new InjectionToken<() => Promise<ItemArtModule>>('ITEM_ART_LOADER', {
   factory: () => () => import('../art/item-sprites'),

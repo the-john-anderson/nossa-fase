@@ -17,4 +17,15 @@ describe('Footer', () => {
       ['Termos de Uso', '/termos'],
     ]);
   });
+
+  it('declara amor ao código aberto e leva ao repositório do site', () => {
+    TestBed.configureTestingModule({ providers: [provideRouter([])] });
+    const fixture = TestBed.createComponent(Footer);
+    fixture.detectChanges();
+    const badge = (fixture.nativeElement as HTMLElement).querySelector('a.open-source');
+    expect(badge?.getAttribute('href')).toBe('https://github.com/the-john-anderson/site-casamento');
+    expect(badge?.textContent.replace(/\s+/g, ' ').trim()).toBe(
+      'Eu amo código aberto: veja o deste site no GitHub',
+    );
+  });
 });

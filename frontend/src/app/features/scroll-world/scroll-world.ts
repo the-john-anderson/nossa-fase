@@ -27,8 +27,8 @@ import { Scene } from './world/scene';
 
 /** Zoom de 400%: não cabe fala por cima da cena. A mesma condição está em scroll-world.css. */
 const TINY_SCREEN = '(height < 20rem) and (width < 35rem)';
-/** Velocidade da máquina de escrever RPG nos balões da história (~62 caracteres por segundo). */
-const TYPEWRITER_MS = 16;
+/** Velocidade da máquina de escrever RPG nos balões da história (~36 caracteres por segundo). */
+const TYPEWRITER_MS = 28;
 
 interface StoryBeat {
   readonly line: number;

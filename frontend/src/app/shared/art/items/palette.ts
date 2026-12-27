@@ -1,7 +1,7 @@
 import { type Palette } from '../pixel-art';
 
 /**
- * Paleta mestra dos 15 produtos. Em cada material, a letra maiúscula é a luz (que vem de cima, à
+ * Paleta mestra dos 27 produtos. Em cada material, a letra maiúscula é a luz (que vem de cima, à
  * esquerda), a minúscula é o tom do meio e o número ou a terceira letra é a sombra.
  */
 export const ITEM_PALETTE: Palette = {
