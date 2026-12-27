@@ -37,13 +37,23 @@ O `npm ci` instala os hooks do Git. Eles checam só os arquivos do commit e cham
 | `frontend/`, com o Compose no ar | `npm run e2e` |
 | `scripts/` | `uv run ruff check .` · `uv run ruff format --check .` · `uv run basedpyright` · `uv run pytest` |
 
+Para rodar tudo de uma vez, com as mesmas 13 checagens do GitHub Actions, inclusive as de ponta a ponta:
+
+```bash
+./scripts/ci_local.sh
+```
+
+Precisa de Docker, uv, Node e Google Chrome. O site de teste sobe à parte, na porta 8099, e é removido no fim. Para
+repetir só uma checagem, passe o nome: `./scripts/ci_local.sh e2e`. Arquivo novo só entra no Semgrep e no Trivy depois
+do `git add`.
+
 ## Onde fica cada coisa
 
 | Caminho | Conteúdo |
 | --- | --- |
 | `backend/` | API em Python 3.15 e FastAPI, com SQLite. O catálogo é `backend/data/catalog.json` |
 | `frontend/` | Site em Angular 22, estático, servido pelo nginx (`frontend/nginx/`) |
-| `scripts/` | Prévia do WhatsApp, backup do banco e expurgo de dados pessoais |
+| `scripts/` | Prévia do WhatsApp, backup do banco, expurgo de dados pessoais e as checagens do CI na sua máquina |
 | `docker-compose.yml` | Ambiente local, com mocks |
 | `docker-compose.prod.yml` | Camada de produção: Cloudflare Tunnel, Asaas e Resend |
 

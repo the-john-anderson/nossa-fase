@@ -126,7 +126,10 @@ test('a rolagem conta as três fases no canvas, com céu próprio, e termina no 
   await expect(canvas).toHaveAttribute('aria-hidden', 'true');
   await expect(world).toHaveAttribute('data-phase', '1');
   await expect(stage(page)).toHaveAttribute('data-line', '0');
-  await expect(page.getByText('Dois jogadores, uma praça')).toBeInViewport();
+  // Pelo balão: durante a digitação, a mesma frase está também no texto que vai aparecendo.
+  await expect(
+    page.locator('.dialogue').filter({ hasText: 'Dois jogadores, uma praça' }),
+  ).toBeInViewport();
 
   const skies: number[][] = [];
   for (const { phase, ratio, title, line } of PHASES) {
