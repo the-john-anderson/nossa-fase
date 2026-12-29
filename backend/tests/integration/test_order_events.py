@@ -125,7 +125,7 @@ async def test_final_orders_get_one_event(world: World) -> None:
 async def test_stream_needs_the_cookie(world: World) -> None:
     placed = await _place(world)
     async with _open(world.app, placed, token="errado") as stream:
-        assert '"type":"urn:pokemart:error:not-found"' in await stream.next()
+        assert '"type":"urn:nossafase:error:not-found"' in await stream.next()
     assert stream.start["status"] == 404
 
 
@@ -158,7 +158,7 @@ async def test_disconnect_frees_the_slot(world: World) -> None:
     async with _open(world.app, placed) as first, _open(world.app, placed) as second:
         assert await first.next() == await second.next() == PENDING
         async with _open(world.app, placed) as refused:
-            assert '"type":"urn:pokemart:error:rate-limited"' in await refused.next()
+            assert '"type":"urn:nossafase:error:rate-limited"' in await refused.next()
         assert refused.start["status"] == 429
         assert refused.headers["retry-after"]
     async with _open(world.app, placed) as again:

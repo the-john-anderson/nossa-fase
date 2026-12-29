@@ -4,26 +4,32 @@ from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
     from contextlib import AbstractAsyncContextManager
-    from datetime import datetime
+    from datetime import date, datetime
     from uuid import UUID
 
     from app.domain.models import (
         AdminMuralEntry,
         Charge,
         ChargeState,
+        DueRefund,
         EmailKind,
         EmailMessage,
+        InstallmentStatus,
         MuralEntry,
         MuralEntryId,
         NewOrder,
         Order,
         OrderId,
+        OrderInstallment,
         OrderStatus,
         OutboxEmail,
         OutboxId,
         PaymentCapabilities,
         PaymentEvent,
+        PaymentEventKind,
+        PixAutoAuthStatus,
         PlaceOrder,
+        RefundRequest,
         Reservation,
         SalesSummary,
         UnconfirmedOrder,
@@ -35,7 +41,7 @@ class PaymentGateway(Protocol):
     def capabilities(self) -> PaymentCapabilities: ...
 
     async def create_charge(self, order: Order, command: PlaceOrder, *, client_ip: str) -> Charge:
-        """Cria a cobrança uma única vez.
+        """Cria a cobrança uma única vez. Com dois cartões, só reserva os valores: quem cobra é `capture_cards`.
 
         Levanta `PaymentDeclinedError` (`PayerRejectedError` se a recusa foi dos dados do pagador, antes da cobrança),
         `PaymentUnavailableError` ou `PaymentAmbiguousError`.
@@ -44,6 +50,53 @@ class PaymentGateway(Protocol):
 
     async def find_charge(self, order: Order) -> Charge | None:
         """Procura uma cobrança já criada para o pedido, sem nunca criar outra."""
+        ...
+
+    async def capture_cards(self, order: Order) -> bool:
+        """Cobra as duas reservas de um pedido com dois cartões. Repetir é seguro: parte do que o gateway já fez.
+
+        `True` quando os dois foram cobrados; `False` quando um não vai mais ser cobrado, e então falta `undo_cards`.
+        Enquanto não der para afirmar um dos dois, levanta `PaymentUnavailableError`.
+        """
+        ...
+
+    async def undo_cards(self, order: Order) -> None:
+        """Devolve o que `capture_cards` cobrou e solta o que segue reservado. Repetir é seguro.
+
+        Levanta `PaymentUnavailableError` enquanto não terminar.
+        """
+        ...
+
+    async def release_cards(self, order: Order) -> None:
+        """Solta as reservas que sobraram de uma tentativa com dois cartões. Só vale antes de cobrar.
+
+        Levanta `PaymentUnavailableError` se vale tentar depois.
+        """
+        ...
+
+    async def refund(self, order: Order) -> None:
+        """Pede o estorno do valor inteiro. Repetir é seguro: um estorno já pedido conta como aceito.
+
+        Levanta `RefundRefusedError` se não vai adiantar repetir ou `PaymentUnavailableError` se vale tentar depois.
+        """
+        ...
+
+    async def create_pix_automatic_installment(self, order: Order, installment: OrderInstallment) -> str:
+        """Cria (ou reencontra) no gateway a cobrança de uma parcela recorrente do Pix Automático.
+
+        Levanta `PaymentUnavailableError`; com `charge_possible=False`, o gateway recusou e nada foi criado.
+        """
+        ...
+
+    async def cancel_pix_automatic(self, authorization_id: str) -> None:
+        """Cancela a autorização recorrente do Pix Automático no gateway. Repetir é seguro."""
+        ...
+
+    async def find_installment_outcome(self, payment_id: str) -> PaymentEventKind | None:
+        """O desfecho da cobrança de uma parcela: `PAID`, `REFUNDED` ou `EXPIRED`. `None` se ainda não há.
+
+        Levanta `PaymentUnavailableError` se o gateway não responder.
+        """
         ...
 
 
@@ -61,6 +114,46 @@ class PaymentEventTransaction(Protocol):
         ...
 
     async def find_order(self, event: PaymentEvent) -> Order | None: ...
+
+    async def mark_card_returned(self, order_id: OrderId, position: int, *, at: datetime) -> bool:
+        """Anota que o valor de um dos dois cartões voltou. Devolve se os dois já voltaram."""
+        ...
+
+    async def set_pix_automatic_status(
+        self, order_id: OrderId, status: PixAutoAuthStatus, *, reason: str | None = None
+    ) -> None: ...
+
+    async def link_authorization(
+        self, order_id: OrderId, *, authorization_id: str, conciliation_id: str | None, customer_id: str | None
+    ) -> None:
+        """Guarda os códigos da autorização que valem para o pedido, no lugar dos que houver."""
+        ...
+
+    async def mark_installment_paid(
+        self, order_id: OrderId, number: int, *, payment_id: str | None, at: datetime
+    ) -> None: ...
+
+    async def mark_installment_status(
+        self,
+        order_id: OrderId,
+        number: int,
+        status: InstallmentStatus,
+        *,
+        payment_id: str | None = None,
+        instruction_id: str | None = None,
+    ) -> None: ...
+
+    async def mark_installment_returned(
+        self, order_id: OrderId, number: int, *, payment_id: str | None, at: datetime
+    ) -> bool:
+        """Anota que uma parcela paga foi devolvida. Devolve se todas as parcelas pagas já voltaram."""
+        ...
+
+    async def cancel_scheduled_installments(self, order_id: OrderId) -> None: ...
+
+    async def reschedule_installments(self, order_id: OrderId) -> None:
+        """Desfaz `cancel_scheduled_installments`: a autorização vale, afinal."""
+        ...
 
     async def set_status(self, order_id: OrderId, status: OrderStatus, *, paid_at: datetime | None) -> None: ...
 
@@ -90,11 +183,21 @@ class OrderRepository(Protocol):
         """Passa de `not_charged` para `in_flight`; `False` se outra requisição já passou."""
         ...
 
-    async def save_charge(self, order_id: OrderId, charge: Charge) -> None: ...
+    async def save_charge(self, order_id: OrderId, charge: Charge) -> None:
+        """Guarda a cobrança. Se ela traz um boleto, põe na fila o e-mail que o leva ao convidado, dentro do teto."""
+        ...
+
+    async def reserved_orders(self, *, limit: int) -> tuple[Order, ...]:
+        """Pendentes com os dois cartões reservados, à espera da cobrança ou do fim da devolução."""
+        ...
+
+    async def mark_undoing(self, order_id: OrderId) -> None:
+        """Grava que a cobrança dos dois cartões será desfeita. Não tem volta."""
+        ...
 
     async def set_charge_state(self, order_id: OrderId, state: ChargeState) -> None: ...
 
-    async def mark_declined(self, order_id: OrderId) -> None: ...
+    async def mark_declined(self, order_id: OrderId, *, email: EmailKind | None = None) -> None: ...
 
     async def unconfirmed_orders(self, *, attempted_before: datetime, limit: int) -> tuple[UnconfirmedOrder, ...]:
         """Pendentes sem cobrança registrada cuja última tentativa de cobrança é anterior ao prazo."""
@@ -108,7 +211,69 @@ class OrderRepository(Protocol):
         """Expira só se o pedido segue pendente, sem cobrança registrada nem tentativa nova; `False` se algo mudou."""
         ...
 
+    async def due_pix_automatic_installments(
+        self, *, due_on_or_before: date, now: datetime, limit: int
+    ) -> tuple[tuple[Order, OrderInstallment], ...]:
+        """Parcelas agendadas de pedidos pagos com autorização ativa cujo vencimento já entrou na janela de envio."""
+        ...
+
+    async def mark_installment_created(self, order_id: OrderId, number: int, *, payment_id: str) -> None: ...
+
+    async def unsettled_installments(
+        self, *, due_on_or_before: date, now: datetime, limit: int
+    ) -> tuple[tuple[Order, OrderInstallment], ...]:
+        """Parcelas já cobradas e vencidas de que nenhum aviso contou o desfecho."""
+        ...
+
+    async def alert_stuck_installment(self, order_id: OrderId, number: int, *, at: datetime) -> bool:
+        """Avisa o casal, uma vez só, de que o prazo chegou e a cobrança ainda não pôde ser criada."""
+        ...
+
+    async def postpone_installment(self, order_id: OrderId, number: int, *, next_attempt_at: datetime) -> None: ...
+
+    async def refuse_installment(self, order_id: OrderId, number: int, *, at: datetime) -> bool:
+        """Desiste de uma parcela ainda não criada e avisa o casal; `False` se algo mudou nesse meio-tempo."""
+        ...
+
+    async def unsettled_authorizations(self, *, before: datetime, limit: int) -> tuple[Order, ...]:
+        """Autorizações sem desfecho muito depois do pagamento ou do fim do QR Code: o aviso não chegou."""
+        ...
+
+    async def refunded_with_live_authorization(self, *, limit: int) -> tuple[Order, ...]:
+        """Pedidos devolvidos cuja autorização ainda permitiria novos débitos."""
+        ...
+
+    async def cancel_pix_automatic_order(self, order_id: OrderId, *, reason: str, at: datetime) -> Order | None: ...
+
     def payment_event_transaction(self) -> AbstractAsyncContextManager[PaymentEventTransaction]: ...
+
+
+class RefundRepository(Protocol):
+    async def open(self, order_id: OrderId, request: RefundRequest) -> bool:
+        """Registra e põe os dois avisos na fila; `False` se já havia um ou se o pedido não está pago."""
+        ...
+
+    async def due(self, *, now: datetime, limit: int) -> tuple[DueRefund, ...]:
+        """Estornos automáticos por pedir e os pedidos há tempo demais sem confirmação."""
+        ...
+
+    async def mark_requested(self, order_id: OrderId, *, check_at: datetime) -> None: ...
+
+    async def schedule_retry(self, order_id: OrderId, *, next_attempt_at: datetime) -> None: ...
+
+    async def hand_over(self, order_id: OrderId, *, at: datetime) -> bool:
+        """Passa o caso ao casal e põe o aviso na fila; `False` se o estorno já foi confirmado."""
+        ...
+
+    async def set_closed(self, order_id: OrderId, *, closed_at: datetime | None) -> None:
+        """Encerra, ou reabre com `None`, só o que está com o casal."""
+        ...
+
+    async def open_orders(self) -> tuple[Order, ...]:
+        """Os mais antigos primeiro: são os que vencem antes."""
+        ...
+
+    async def finished_orders(self, *, limit: int) -> tuple[Order, ...]: ...
 
 
 class MuralRepository(Protocol):
@@ -167,12 +332,12 @@ class Wakeable(Protocol):
 class CardBrake(Protocol):
     """Pausa o cartão no site inteiro depois de muitas recusas em pouco tempo."""
 
-    def start(self, client_ip: str) -> int | None:
-        """Reserva a vaga de uma cobrança. Devolve os segundos de espera se o cartão está pausado, sem reservar."""
+    def start(self, client_ip: str, *, cards: int) -> int | None:
+        """Reserva uma vaga por cartão. Devolve os segundos de espera se o cartão está pausado, sem reservar."""
         ...
 
-    def finish(self, client_ip: str, *, declined: bool) -> bool:
-        """Devolve a vaga e conta a recusa. `True` se foi ela que acionou a pausa."""
+    def finish(self, client_ip: str, *, cards: int, declined: bool) -> bool:
+        """Devolve as vagas e conta uma recusa por cartão. `True` se foi isso que acionou a pausa."""
         ...
 
 

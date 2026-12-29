@@ -1,6 +1,6 @@
 """Objetos de valor, entidades e comandos. Tudo imutável, estrito e sem campos extras."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from enum import StrEnum
 from itertools import pairwise
@@ -20,19 +20,20 @@ from pydantic import (
 from pydantic_core import PydanticCustomError
 
 from app.domain.documents import is_card_expired, is_valid_card_number, is_valid_cpf
-from app.domain.money import Money
+from app.domain.money import ZERO, Money
 
 OrderId = NewType("OrderId", UUID)
 MuralEntryId = NewType("MuralEntryId", UUID)
 OutboxId = NewType("OutboxId", UUID)
 
 # Versão vigente dos Termos de Uso e da Política de Privacidade. Muda junto com a do frontend (core/legal/legal.ts).
-PRIVACY_VERSION: Final = "2026-12-27"
+PRIVACY_VERSION: Final = "2026-12-28"
 # Assina o recado de quem não informou apelido. O nome civil do pagador nunca entra no lugar.
 ANONYMOUS_NICKNAME: Final = "Anônimo"
 # O Asaas aceita até 21 parcelas em Visa e Mastercard e até 12 nas outras bandeiras.
 MAX_INSTALLMENTS: Final = 21
 MAX_INSTALLMENTS_OTHER_BRANDS: Final = 12
+MAX_PIX_AUTOMATIC_INSTALLMENTS: Final = 12
 # Teto do texto cru, antes da normalização; o limite real (280/40) é contado depois dela.
 _RAW_TEXT_MAX: Final = 2000
 _CATALOG_SIZE: Final = range(12, 33)
@@ -62,6 +63,35 @@ FINAL_STATUSES: Final = frozenset({OrderStatus.PAID, OrderStatus.DECLINED, Order
 class PaymentMethod(StrEnum):
     PIX = "pix"
     CREDIT_CARD = "credit_card"
+    BOLETO = "boleto"
+    # Um pedido dividido entre dois cartões de crédito.
+    TWO_CARDS = "two_cards"
+    # Presente parcelado em débito mensal via Pix Automático (Jornada 3).
+    PIX_AUTOMATIC = "pix_automatic"
+
+
+CARD_METHODS: Final = frozenset({PaymentMethod.CREDIT_CARD, PaymentMethod.TWO_CARDS})
+
+
+class PixAutoAuthStatus(StrEnum):
+    """Situação da autorização recorrente do Pix Automático."""
+
+    CREATED = "created"
+    ACTIVE = "active"
+    CANCELLED = "cancelled"
+    REFUSED = "refused"
+    EXPIRED = "expired"
+
+
+class InstallmentStatus(StrEnum):
+    """Situação de cada parcela do Pix Automático."""
+
+    SCHEDULED = "scheduled"
+    CREATED = "created"
+    PAID = "paid"
+    REFUSED = "refused"
+    CANCELLED = "cancelled"
+    REFUNDED = "refunded"
 
 
 class ImmortalTier(StrEnum):
@@ -87,12 +117,66 @@ class PaymentEventKind(StrEnum):
     EXPIRED = "expired"
     DECLINED = "declined"
     REFUNDED = "refunded"
+    # Contestação no cartão: o dinheiro também sai, mas quem devolveu foi a operadora.
+    DISPUTED = "disputed"
+    PIX_AUTO_ACTIVATED = "pix_auto_activated"
+    PIX_AUTO_CANCELLED = "pix_auto_cancelled"
+    PIX_AUTO_EXPIRED = "pix_auto_expired"
+    PIX_AUTO_REFUSED = "pix_auto_refused"
+    PIX_AUTO_INSTRUCTION_SCHEDULED = "pix_auto_instruction_scheduled"
+    PIX_AUTO_INSTRUCTION_REFUSED = "pix_auto_instruction_refused"
+    PIX_AUTO_INSTRUCTION_CANCELLED = "pix_auto_instruction_cancelled"
     IGNORED = "ignored"
 
 
 class EmailKind(StrEnum):
     COUPLE_ALERT = "couple_alert"
     GUEST_RECEIPT = "guest_receipt"
+    # Sai quando o boleto é gerado: ele pode ser pago dias depois, longe da página do pedido.
+    BOLETO_ISSUED = "boleto_issued"
+    # Os dois cartões foram aprovados, mas a cobrança falhou depois e tudo foi desfeito.
+    PAYMENT_UNDONE = "payment_undone"
+    # A autorização do Pix Automático foi recusada depois da 1ª parcela ou cancelada no meio do caminho.
+    PIX_AUTO_STOPPED = "pix_auto_stopped"
+    # Aviso ao casal quando a autorização cai depois da 1ª parcela ou quando uma parcela recorrente é recusada.
+    PIX_AUTO_ALERT = "pix_auto_alert"
+    REFUND_ALERT = "refund_alert"
+    REFUND_RECEIVED = "refund_received"
+    REFUND_FAILED = "refund_failed"
+    REFUND_DONE = "refund_done"
+
+
+# Os dois que saem quando o pagamento cai.
+PAYMENT_EMAILS: Final = (EmailKind.COUPLE_ALERT, EmailKind.GUEST_RECEIPT)
+
+
+class RefundReason(StrEnum):
+    DUPLICATE = "duplicate"
+    WRONG_AMOUNT = "wrong_amount"
+    SITE_FAILURE = "site_failure"
+    UNRECOGNIZED = "unrecognized"
+    CHANGED_MIND = "changed_mind"
+    OTHER = "other"
+
+
+class RefundState(StrEnum):
+    """De quem é a vez. Não há "concluído": isso quem diz é o status do pedido."""
+
+    AWAITING_COUPLE = "awaiting_couple"
+    # Na fila para o site pedir o estorno ao gateway.
+    QUEUED = "queued"
+    # O gateway aceitou; falta o webhook confirmar.
+    REQUESTED = "requested"
+    CLOSED = "closed"
+
+
+class RefundProgress(StrEnum):
+    """Como a devolução aparece para o convidado e no painel."""
+
+    AWAITING_COUPLE = "awaiting_couple"
+    IN_PROGRESS = "in_progress"
+    CLOSED = "closed"
+    DONE = "done"
 
 
 # --- Catálogo -----------------------------------------------------------------------------------------------------
@@ -296,6 +380,41 @@ class CardPayment(DomainModel):
     billing: Billing
 
 
+class BoletoPayment(DomainModel):
+    method: Literal["boleto"]
+
+
+class CardShare(DomainModel):
+    """A parte do pedido que vai em um dos dois cartões."""
+
+    amount: Annotated[Money, Field(ge=Decimal("0.01"))]
+    installments: Annotated[int, Field(ge=1, le=MAX_INSTALLMENTS)] = 1
+    card: Card
+
+
+class TwoCardsPayment(DomainModel):
+    method: Literal["two_cards"]
+    cards: tuple[CardShare, CardShare]
+    billing: Billing
+
+    @field_validator("cards")
+    @classmethod
+    def _check_distinct(cls, value: tuple[CardShare, CardShare]) -> tuple[CardShare, CardShare]:
+        first, second = (share.card.number.get_secret_value() for share in value)
+        if first == second:
+            code = "same_card"
+            raise PydanticCustomError(code, "Use dois cartões diferentes.")
+        return value
+
+
+class PixAutomaticPayment(DomainModel):
+    method: Literal["pix_automatic"]
+    installments: Annotated[int, Field(ge=2, le=MAX_PIX_AUTOMATIC_INSTALLMENTS)]
+
+
+type Payment = PixPayment | CardPayment | BoletoPayment | TwoCardsPayment | PixAutomaticPayment
+
+
 class PlaceOrder(DomainModel):
     immortal_tier: ImmortalTier = ImmortalTier.NONE
     message: RawText | None = None
@@ -306,7 +425,9 @@ class PlaceOrder(DomainModel):
     expected_total: Money | None = None
     lines: Annotated[tuple[LineInput, ...], Field(min_length=1, max_length=100)]
     payer: Payer
-    payment: Annotated[PixPayment | CardPayment, Field(discriminator="method")]
+    payment: Annotated[
+        PixPayment | CardPayment | BoletoPayment | TwoCardsPayment | PixAutomaticPayment, Field(discriminator="method")
+    ]
 
     @field_validator("lines")
     @classmethod
@@ -322,7 +443,15 @@ class PlaceOrder(DomainModel):
 
     @property
     def installments(self) -> int:
-        return self.payment.installments if isinstance(self.payment, CardPayment) else 1
+        return self.payment.installments if isinstance(self.payment, CardPayment | PixAutomaticPayment) else 1
+
+
+class AskRefund(DomainModel):
+    order_id: UUID
+    # O do pagamento: junto com o código do pedido, é o que identifica quem pede.
+    email: Email
+    reason: RefundReason
+    comment: RawText | None = None
 
 
 # --- Entidades ----------------------------------------------------------------------------------------------------
@@ -345,6 +474,131 @@ class PixCode(DomainModel):
     expires_at: datetime
 
 
+class Boleto(DomainModel):
+    digitable_line: Annotated[str, StringConstraints(pattern=r"^[0-9]{47,48}$")]
+    barcode: Annotated[str, StringConstraints(pattern=r"^[0-9]{44}$")]
+    due_date: date
+
+
+class OrderCard(DomainModel):
+    """Um dos dois cartões do pedido. Os identificadores só existem depois da reserva."""
+
+    position: Annotated[int, Field(ge=1, le=2)]
+    amount: Money
+    installments: int
+    payment_id: str | None = None
+    installment_id: str | None = None
+
+    @property
+    def charge_id(self) -> str | None:
+        return self.installment_id or self.payment_id
+
+
+class OrderInstallment(DomainModel):
+    """Uma parcela do Pix Automático."""
+
+    number: Annotated[int, Field(ge=1, le=MAX_PIX_AUTOMATIC_INSTALLMENTS)]
+    amount: Money
+    due_date: date
+    status: InstallmentStatus
+    payment_id: str | None = None
+    instruction_id: str | None = None
+    paid_at: datetime | None = None
+    returned_at: datetime | None = None
+    # Tentativas sem resultado: criar a cobrança, antes do vencimento, ou saber o desfecho dela, depois.
+    attempts: int = 0
+    # O casal já soube que o prazo chegou sem que o site conseguisse criar a cobrança.
+    stuck_alert_at: datetime | None = None
+
+
+class PixAutomaticPlan(DomainModel):
+    """Autorização recorrente e cronograma de parcelas do Pix Automático."""
+
+    authorization_id: str | None = None
+    status: PixAutoAuthStatus = PixAutoAuthStatus.CREATED
+    conciliation_id: str | None = None
+    customer_id: str | None = None
+    cancellation_reason: str | None = None
+    start_date: date
+    finish_date: date
+    first_amount: Money
+    installment_amount: Money
+    installments: tuple[OrderInstallment, ...] = ()
+
+    @property
+    def paid_count(self) -> int:
+        return sum(inst.status is InstallmentStatus.PAID for inst in self.installments)
+
+    @property
+    def paid_amount(self) -> Decimal:
+        return sum((inst.amount for inst in self.installments if inst.status is InstallmentStatus.PAID), ZERO)
+
+    @property
+    def returned_amount(self) -> Decimal:
+        return sum((inst.amount for inst in self.installments if inst.status is InstallmentStatus.REFUNDED), ZERO)
+
+    @property
+    def stuck(self) -> tuple[OrderInstallment, ...]:
+        """As parcelas que o site ainda não conseguiu criar no gateway, com o prazo já no fim."""
+        return tuple(
+            inst
+            for inst in self.installments
+            if inst.status is InstallmentStatus.SCHEDULED and inst.stuck_alert_at is not None
+        )
+
+    @property
+    def missed(self) -> tuple[OrderInstallment, ...]:
+        """As parcelas que não foram e não serão pagas."""
+        lost = {InstallmentStatus.REFUSED, InstallmentStatus.CANCELLED}
+        return tuple(inst for inst in self.installments if inst.status in lost)
+
+    @property
+    def next_due_date(self) -> date | None:
+        if self.status is not PixAutoAuthStatus.ACTIVE:
+            return None
+        upcoming = (
+            inst.due_date
+            for inst in self.installments
+            if inst.status in {InstallmentStatus.SCHEDULED, InstallmentStatus.CREATED}
+        )
+        return min(upcoming, default=None)
+
+
+class PixAutomaticCharge(DomainModel):
+    """Dados da autorização devolvidos pelo gateway ao criar o Pix Automático."""
+
+    authorization_id: str
+    conciliation_id: str | None = None
+    customer_id: str | None = None
+    start_date: date
+    finish_date: date
+    status: PixAutoAuthStatus = PixAutoAuthStatus.CREATED
+
+
+_REFUND_PROGRESS: Final = {
+    RefundState.AWAITING_COUPLE: RefundProgress.AWAITING_COUPLE,
+    RefundState.QUEUED: RefundProgress.IN_PROGRESS,
+    RefundState.REQUESTED: RefundProgress.IN_PROGRESS,
+    RefundState.CLOSED: RefundProgress.CLOSED,
+}
+
+
+class RefundRequest(DomainModel):
+    state: RefundState
+    # O motivo e o comentário somem na anonimização.
+    reason: RefundReason | None
+    comment: str | None
+    requested_at: datetime
+    closed_at: datetime | None = None
+
+
+class DueRefund(DomainModel):
+    order_id: OrderId
+    state: RefundState
+    attempts: int
+    requested_at: datetime
+
+
 class Order(DomainModel):
     id: OrderId
     status: OrderStatus
@@ -363,16 +617,36 @@ class Order(DomainModel):
     gateway_payment_id: str | None = None
     gateway_installment_id: str | None = None
     pix: PixCode | None = None
+    boleto: Boleto | None = None
+    # Só no pagamento com dois cartões, e então são sempre os dois.
+    cards: tuple[OrderCard, ...] = ()
+    pix_automatic: PixAutomaticPlan | None = None
+    # Um dos dois cartões falhou na cobrança. Daqui em diante só se devolve, nunca se cobra.
+    undoing_at: datetime | None = None
     created_at: datetime
     paid_at: datetime | None = None
     # Nulos nos pedidos anteriores ao aceite dos Termos e da Política.
     privacy_version: str | None = None
     privacy_accepted_at: datetime | None = None
     anonymized_at: datetime | None = None
+    refund: RefundRequest | None = None
+
+    @property
+    def refund_progress(self) -> RefundProgress | None:
+        if self.refund is None:
+            return None
+        if self.status is OrderStatus.REFUNDED:
+            return RefundProgress.DONE
+        return _REFUND_PROGRESS[self.refund.state]
 
     @property
     def total(self) -> Decimal:
         return self.gifts_total + self.immortal_total
+
+    @property
+    def paid_amount(self) -> Decimal:
+        """O que já saiu da conta de quem pagou. Só no Pix Automático difere do total."""
+        return self.total if self.pix_automatic is None else self.pix_automatic.paid_amount
 
     @property
     def is_known_uncharged(self) -> bool:
@@ -381,14 +655,26 @@ class Order(DomainModel):
         return self.charge_state is ChargeState.NOT_CHARGED and not contradicted
 
     @property
-    def lacks_pix_code(self) -> bool:
-        """Falta o QR Code de uma cobrança Pix que existe ou pode existir."""
-        return (
-            self.method is PaymentMethod.PIX
-            and self.pix is None
-            and self.status is OrderStatus.PENDING
-            and self.charge_state is not ChargeState.NOT_CHARGED
+    def charge_ids(self) -> tuple[str, ...]:
+        """Os códigos para achar o pedido no painel do gateway."""
+        if self.cards:
+            return tuple(card.charge_id for card in self.cards if card.charge_id is not None)
+        if self.pix_automatic is not None:
+            raw = (
+                self.pix_automatic.authorization_id or self.gateway_payment_id,
+                *(inst.payment_id for inst in self.pix_automatic.installments),
+            )
+            return tuple(dict.fromkeys(code for code in raw if code is not None))
+        code = self.gateway_installment_id or self.gateway_payment_id
+        return () if code is None else (code,)
+
+    @property
+    def lacks_payment_code(self) -> bool:
+        """Falta o QR Code do Pix ou a linha do boleto de uma cobrança que existe ou pode existir."""
+        has_no_code = (self.method in {PaymentMethod.PIX, PaymentMethod.PIX_AUTOMATIC} and self.pix is None) or (
+            self.method is PaymentMethod.BOLETO and self.boleto is None
         )
+        return has_no_code and self.status is OrderStatus.PENDING and self.charge_state is not ChargeState.NOT_CHARGED
 
 
 class NewOrder(DomainModel):
@@ -417,6 +703,10 @@ class Charge(DomainModel):
     payment_id: str
     installment_id: str | None = None
     pix: PixCode | None = None
+    boleto: Boleto | None = None
+    # As duas reservas do pagamento com dois cartões. Nenhuma foi cobrada ainda.
+    cards: tuple[OrderCard, ...] = ()
+    pix_automatic: PixAutomaticCharge | None = None
 
 
 class PaymentCapabilities(DomainModel):
@@ -425,6 +715,9 @@ class PaymentCapabilities(DomainModel):
     min_installment: Money
     max_installments: Annotated[int, Field(ge=1, le=MAX_INSTALLMENTS)]
     max_installments_other_brands: Annotated[int, Field(ge=1, le=MAX_INSTALLMENTS_OTHER_BRANDS)]
+    pix_automatic_max_installments: Annotated[int, Field(ge=2, le=MAX_PIX_AUTOMATIC_INSTALLMENTS)] = (
+        MAX_PIX_AUTOMATIC_INSTALLMENTS
+    )
     sandbox: bool
 
 
@@ -435,7 +728,17 @@ class PaymentEvent(DomainModel):
     payment_id: str | None = None
     installment_id: str | None = None
     order_id: OrderId | None = None
+    # Qual dos dois cartões, quando o aviso é de uma das cobranças de um pedido dividido.
+    card_position: int | None = None
     value: Decimal | None = None
+    installment_number: int | None = None
+    # O vencimento da parcela: às vezes é só por ele que se sabe de qual se trata.
+    due_date: date | None = None
+    authorization_id: str | None = None
+    conciliation_id: str | None = None
+    customer_id: str | None = None
+    instruction_id: str | None = None
+    cancellation_reason: str | None = None
 
 
 class MuralEntry(DomainModel):
@@ -461,11 +764,14 @@ class ItemTotal(DomainModel):
 
 class SalesSummary(DomainModel):
     paid_total: Money
+    received_total: Money
     gifts_total: Money
     immortal_total: Money
     paid_orders: int
     pending_orders: int
     refunded_orders: int
+    # Só os que esperam uma decisão do casal.
+    open_refunds: int
     items: tuple[ItemTotal, ...]
 
 

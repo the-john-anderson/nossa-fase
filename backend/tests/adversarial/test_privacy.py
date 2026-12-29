@@ -177,7 +177,7 @@ async def _release_canaries(tmp_path: Path, capsys: pytest.CaptureFixture[str]) 
         ]
         assert '"nickname":"Tia do Pavê"' in public[3].text
         files = _raw_files(tmp_path)
-        assert files["pokemart.db-wal"]
+        assert files["nossafase.db-wal"]
 
     logs = capsys.readouterr().out
     assert "asaas_request_failed" in logs
@@ -198,7 +198,7 @@ async def _release_canaries(tmp_path: Path, capsys: pytest.CaptureFixture[str]) 
     for name, raw in (*files.items(), *_raw_files(tmp_path).items()):
         for needle in (*NUMBERS, *BILLING_AND_IP, HOLDER, *secrets, "ccv", "cvv"):
             assert needle.encode() not in raw, f"{needle!r} em {name}"
-    _assert_no_cell_has_the_cvv(tmp_path / "pokemart.db")
+    _assert_no_cell_has_the_cvv(tmp_path / "nossafase.db")
 
 
 def _raw_files(folder: Path) -> dict[str, bytes]:
@@ -282,7 +282,7 @@ async def test_anonymization_erases_personal_bytes_from_db_and_wal(
             assert erased.status_code == 200, erased.text
 
             while_open = _raw_files(tmp_path)
-            assert while_open.get("pokemart.db-wal", b"") == b""
+            assert while_open.get("nossafase.db-wal", b"") == b""
             for filename, raw in while_open.items():
                 for needle in needles:
                     assert needle.encode() not in raw, f"{needle!r} ainda nos bytes de {filename} (aberto)"

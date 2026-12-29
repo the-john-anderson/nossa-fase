@@ -5,6 +5,7 @@ plano_de_implementa_o_*.md
 .env
 .env.*
 !.env.example
+!.env.sandbox.example
 
 # Python
 __pycache__/

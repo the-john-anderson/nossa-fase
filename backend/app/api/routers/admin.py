@@ -6,7 +6,12 @@ from pydantic import TypeAdapter
 
 from app.api.body import read_json
 from app.api.openapi import ADMIN, problems, requires
-from app.api.schemas import AdminMuralView, AdminOrdersView, AdminOrderView, HideEntry
+from app.api.schemas import (
+    AdminMuralView,
+    AdminOrdersView,
+    AdminOrderView,
+    HideEntry,
+)
 from app.api.services import Services
 from app.domain.models import AdminMuralEntry, OrderId, SalesSummary
 from app.infra.request_context import current_request_context
@@ -17,7 +22,9 @@ Before = Annotated[UUID | None, Query()]
 Limit = Annotated[int, Query(ge=1, le=100)]
 
 
-def build_admin_router(services: Services) -> APIRouter:
+def new_admin_router(services: Services) -> APIRouter:
+    """Router vazio com o login do painel: toda rota posta nele já nasce protegida."""
+
     async def require_admin(
         cf_access_jwt_assertion: Annotated[str | None, Header(include_in_schema=False)] = None,
     ) -> None:
@@ -26,11 +33,15 @@ def build_admin_router(services: Services) -> APIRouter:
         if context is not None:
             context.admin_email = email
 
-    router = APIRouter(
+    return APIRouter(
         prefix="/admin",
         dependencies=[Depends(require_admin)],
         responses=problems("unauthorized", "forbidden", "rate-limited"),
     )
+
+
+def build_admin_router(services: Services) -> APIRouter:
+    router = new_admin_router(services)
     secured = requires(ADMIN)
 
     @router.get("/summary", openapi_extra=secured)
@@ -48,6 +59,14 @@ def build_admin_router(services: Services) -> APIRouter:
     )
     async def anonymize(order_id: UUID) -> AdminOrderView:
         return AdminOrderView.build(await services.admin.anonymize(OrderId(order_id)))
+
+    @router.delete(
+        "/orders/{order_id}/pix-automatic",
+        openapi_extra=secured,
+        responses=problems("not-found", "pix-automatic-unavailable", "payment-unavailable", "validation"),
+    )
+    async def cancel_pix_automatic(order_id: UUID) -> AdminOrderView:
+        return AdminOrderView.build(await services.admin.cancel_pix_automatic(OrderId(order_id)))
 
     @router.get("/mural", openapi_extra=secured, responses=problems("validation"))
     async def mural(before: Before = None, limit: Limit = 50) -> AdminMuralView:

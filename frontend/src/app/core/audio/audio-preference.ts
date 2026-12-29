@@ -2,8 +2,8 @@ import { inject, Service, signal } from '@angular/core';
 
 import { BrowserStorage } from '../platform/browser-storage';
 
-export const MUTED_KEY = 'pokemart.audio.mudo';
-export const MUSIC_MUTED_KEY = 'pokemart.audio.sem-musica';
+export const MUTED_KEY = 'nossafase.audio.mudo';
+export const MUSIC_MUTED_KEY = 'nossafase.audio.sem-musica';
 
 /**
  * Escolhas de som, lembradas entre visitas. O padrão é ligado: só fica mudo quem tocou na pílula

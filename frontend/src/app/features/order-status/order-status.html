@@ -2,15 +2,18 @@
   @if (order(); as current) {
     @if (current.status === 'paid') {
       <app-level-up [order]="current" [fresh]="fresh()" />
+      @if (current.pix_automatic; as plan) {
+        <app-pix-automatic-plan
+          [plan]="plan"
+          [total]="current.total"
+          [count]="current.installments"
+        />
+      }
     } @else if (current.status === 'pending') {
       <div class="payment-surface sheet" data-testid="order-pending">
         <header>
           <h1 id="order-title" #title tabindex="-1">
-            {{
-              current.method === 'pix'
-                ? 'Aguardando pagamento via Pix'
-                : 'Processando pagamento no cartão'
-            }}
+            {{ pendingTexts[current.method].title }}
           </h1>
           <p class="secure">
             <app-pay-icon name="lock" />
@@ -24,16 +27,42 @@
             {{
               error()
                 ? 'Não foi possível consultar o pagamento agora. Tentaremos novamente em instantes.'
-                : current.method === 'pix'
-                  ? 'Aguardando a confirmação do Pix pelo banco.'
-                  : 'Aguardando a confirmação da operadora do cartão.'
+                : pendingTexts[current.method].wait
             }}
           </p>
         </div>
 
         @if (current.pix; as pix) {
-          <app-pix-payment [pix]="pix" [total]="current.total" />
-        } @else if (current.method === 'pix') {
+          <app-pix-payment
+            [pix]="pix"
+            [total]="current.pix_automatic?.first_amount ?? current.total"
+            [label]="current.method === 'pix_automatic' ? '1ª parcela agora' : ''"
+          />
+          @if (current.method === 'pix_automatic' && current.pix_automatic; as plan) {
+            <div class="pix-auto-schedule" data-testid="pix-auto-schedule">
+              <p>
+                <strong
+                  >Parcela 1 de {{ current.installments }} agora ({{
+                    plan.first_amount | brl
+                  }})</strong
+                >
+                +
+                {{
+                  current.installments - 1 === 1
+                    ? '1 parcela mensal'
+                    : current.installments - 1 + ' parcelas mensais'
+                }}
+                de {{ plan.installment_amount | brl }} até {{ lastDueDate(plan) | calendarDate }}.
+              </p>
+              <p class="schedule-note">
+                Total de {{ current.total | brl }} sem juros. Cancele quando quiser no aplicativo do
+                seu banco.
+              </p>
+            </div>
+          }
+        } @else if (current.boleto; as boleto) {
+          <app-boleto-payment [boleto]="boleto" [total]="current.total" />
+        } @else if (current.method === 'pix' || current.method === 'pix_automatic') {
           <div class="no-code" role="status">
             @if (codeIsLate()) {
               <p>
@@ -47,6 +76,41 @@
             } @else {
               <p>O código Pix está sendo gerado e aparecerá aqui em instantes.</p>
             }
+          </div>
+        } @else if (current.method === 'boleto') {
+          <div class="no-code" role="status">
+            @if (codeIsLate()) {
+              <p>
+                O boleto está demorando mais do que o normal. Sem ele não é possível pagar este
+                pedido, então nada foi cobrado. Quando ficar pronto, ele aparece aqui e normalmente
+                também vai por e-mail. Se preferir, volte à Mochila para gerar outro: nesse caso,
+                não pague os dois.
+              </p>
+              <button pmButton type="button" variant="outlined" (click)="startOver()">
+                Voltar à Mochila
+              </button>
+            } @else {
+              <p>O boleto está sendo gerado e aparecerá aqui em instantes.</p>
+            }
+          </div>
+        } @else if (current.method === 'two_cards') {
+          <div class="shares">
+            <p>
+              Cada cartão é cobrado do seu valor. Ou os dois são cobrados, ou nenhum: se um deles
+              for recusado, o outro também não fica com a cobrança.
+            </p>
+            <dl data-testid="card-shares">
+              @for (card of current.cards; track $index) {
+                <div>
+                  <dt>{{ $index === 0 ? 'Primeiro' : 'Segundo' }} cartão</dt>
+                  <dd>{{ shareText(card) }}</dd>
+                </div>
+              }
+            </dl>
+            <p>
+              A confirmação costuma levar cerca de um minuto e aparece nesta página e no seu e-mail.
+              Não é necessário realizar um novo pagamento.
+            </p>
           </div>
         } @else {
           <p>

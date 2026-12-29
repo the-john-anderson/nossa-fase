@@ -21,7 +21,7 @@ export interface MochilaEntry extends MochilaLine {
 
 export type PutResult = 'added' | 'updated' | 'full' | 'over-limit';
 
-export const MOCHILA_STORAGE_KEY = 'pokemart.mochila';
+export const MOCHILA_STORAGE_KEY = 'nossafase.mochila';
 const DEFAULT_MAX_LINES = 20;
 const MAX_STORED_CENTS = 999_999_999;
 

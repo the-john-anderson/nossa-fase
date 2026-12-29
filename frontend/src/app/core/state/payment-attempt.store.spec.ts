@@ -68,6 +68,38 @@ describe('PaymentAttemptStore', () => {
     expect(tab.begin(request('2')).key).not.toBe(first.key);
   });
 
+  it('com dois cartões, mudar a divisão, as parcelas ou um cartão é outro pedido', () => {
+    const split = (first: number, installments = 1, number = '378282246310005'): OrderRequest => {
+      const card = {
+        holder_name: 'FULANA DE TAL',
+        number: '4111111111111111',
+        expiry_month: '05',
+        expiry_year: '2040',
+        cvv: '123',
+      };
+      return {
+        ...request('1'),
+        payment: {
+          method: 'two_cards',
+          cards: [
+            { amount: cents(first), installments, card },
+            { amount: cents(32_000 - first), installments: 1, card: { ...card, number } },
+          ],
+          billing: { postal_code: '01310100', address_number: '100', phone: '11999998888' },
+        },
+      };
+    };
+    const tab = openTab();
+    const first = tab.begin(split(16_000));
+    expect(stored()).toBe(JSON.stringify({ version: '1', key: first.key }));
+    tab.accepted(first);
+    expect(tab.begin(split(16_000)).key).toBe(first.key);
+    for (const other of [split(20_000), split(16_000, 2), split(16_000, 1, '5555555555554444')]) {
+      tab.accepted(first);
+      expect(tab.begin(other).key).not.toBe(first.key);
+    }
+  });
+
   it('pedido encerrado: o mesmo corpo vira um pedido novo', () => {
     const tab = openTab();
     const first = tab.begin(request('1'));

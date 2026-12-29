@@ -2,6 +2,7 @@ import { DestroyRef } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 
 import { FakeEventSource } from '../../testing/fake-event-source';
+import { restoreRealTimers } from '../../testing/fake-timers';
 import { ORDER_ID, orderJson } from '../../testing/fixtures';
 import { ApiClient } from './api-client';
 import { ApiError } from './api-error';
@@ -57,7 +58,7 @@ describe('OrderWatcher', () => {
   });
 
   afterEach(() => {
-    vi.useRealTimers();
+    restoreRealTimers();
   });
 
   it('busca o pedido, abre o SSE e vira paid quando o evento chega', async () => {
@@ -79,8 +80,30 @@ describe('OrderWatcher', () => {
     expect(source().readyState).toBe(FakeEventSource.CLOSED);
   });
 
-  it('Pix sem código: consulta junto com o SSE e para quando o código chega', async () => {
-    getOrder.mockResolvedValue({ ...order('pending'), pix: null });
+  it.each(['pix', 'pix_automatic'] as const)(
+    '%s sem código: consulta junto com o SSE e para quando o código chega',
+    async (method) => {
+      const base = { ...order('pending'), method };
+      getOrder.mockResolvedValue({ ...base, pix: null });
+      const watch = start();
+      await vi.advanceTimersByTimeAsync(0);
+      source().emitStatus('pending');
+      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS * 2);
+      expect(watch.mode()).toBe('live');
+      expect(getOrder).toHaveBeenCalledTimes(3);
+
+      getOrder.mockResolvedValue(base);
+      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+      expect(watch.order()?.pix?.copy_paste).toBe('000201');
+      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS * 5);
+      expect(getOrder).toHaveBeenCalledTimes(4);
+      expect(source().readyState).not.toBe(FakeEventSource.CLOSED);
+    },
+  );
+
+  it('boleto sem linha digitável: consulta junto com o SSE e para quando ela chega', async () => {
+    const pending: OrderView = { ...order('pending'), method: 'boleto', pix: null };
+    getOrder.mockResolvedValue(pending);
     const watch = start();
     await vi.advanceTimersByTimeAsync(0);
     source().emitStatus('pending');
@@ -88,12 +111,15 @@ describe('OrderWatcher', () => {
     expect(watch.mode()).toBe('live');
     expect(getOrder).toHaveBeenCalledTimes(3);
 
-    getOrder.mockResolvedValue(order('pending'));
-    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
-    expect(watch.order()?.pix?.copy_paste).toBe('000201');
+    const boleto = {
+      digitable_line: '1'.repeat(47),
+      barcode: '1'.repeat(44),
+      due_date: '2027-01-04',
+    };
+    getOrder.mockResolvedValue({ ...pending, boleto });
     await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS * 5);
+    expect(watch.order()?.boleto).toEqual(boleto);
     expect(getOrder).toHaveBeenCalledTimes(4);
-    expect(source().readyState).not.toBe(FakeEventSource.CLOSED);
   });
 
   it('Pix sem código: consulta com o SSE no ar mesmo se a primeira consulta falhou', async () => {
@@ -131,14 +157,17 @@ describe('OrderWatcher', () => {
     expect(getOrder).toHaveBeenCalledTimes(4);
   });
 
-  it('cartão pendente não tem código para esperar', async () => {
-    getOrder.mockResolvedValue({ ...order('pending'), method: 'credit_card', pix: null });
-    start();
-    await vi.advanceTimersByTimeAsync(0);
-    source().emitStatus('pending');
-    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS * 5);
-    expect(getOrder).toHaveBeenCalledTimes(1);
-  });
+  it.each(['credit_card', 'two_cards'] as const)(
+    '%s não tem código para esperar',
+    async (method) => {
+      getOrder.mockResolvedValue({ ...order('pending'), method, pix: null });
+      start();
+      await vi.advanceTimersByTimeAsync(0);
+      source().emitStatus('pending');
+      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS * 5);
+      expect(getOrder).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it('cai para polling a cada 3 s quando o SSE falha, e para no estado final', async () => {
     const watch = start();

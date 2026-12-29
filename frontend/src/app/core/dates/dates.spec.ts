@@ -1,4 +1,4 @@
-import { FullDatePipe, relativeDate } from './dates';
+import { answerDeadline, FullDatePipe, isAnswerLate, relativeDate } from './dates';
 
 describe('datas', () => {
   const now = new Date(2027, 4, 29, 10, 30).getTime();
@@ -17,6 +17,13 @@ describe('datas', () => {
     [at(2025, 4, 1, 9, 0), 'há 2 anos'],
   ])('%s vira "%s"', (iso, expected) => {
     expect(relativeDate(iso, now)).toBe(expected);
+  });
+
+  it('o prazo de resposta vale até o fim do 15º dia', () => {
+    const requested = at(2027, 4, 29, 10, 30);
+    expect(answerDeadline(requested)).toBe('13/06/2027');
+    expect(isAnswerLate(requested, new Date(2027, 5, 13, 23, 59).getTime())).toBe(false);
+    expect(isAnswerLate(requested, new Date(2027, 5, 14, 0, 0).getTime())).toBe(true);
   });
 
   it('mostra a data completa', () => {

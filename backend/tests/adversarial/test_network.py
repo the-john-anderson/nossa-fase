@@ -92,7 +92,7 @@ async def test_failed_attempts_also_count(tmp_path: Path) -> None:
 
 @pytest.fixture
 def address(tmp_path: Path) -> Generator[Address]:
-    settings = Settings(database_path=tmp_path / "pokemart.db", sse_max_streams_per_ip=STREAMS_PER_IP)
+    settings = Settings(database_path=tmp_path / "nossafase.db", sse_max_streams_per_ip=STREAMS_PER_IP)
     with live_server(create_app(build_services(settings))) as running:
         yield running
 

@@ -13,18 +13,30 @@ import {
 import { Router, RouterLink } from '@angular/router';
 
 import { ApiClient } from '../../core/api/api-client';
-import { type ImmortalTierId, type OrderView } from '../../core/api/models';
-import { type OrderWatch, OrderWatcher } from '../../core/api/order-watcher';
+import { cardShareText } from '../../core/api/card-share';
+import {
+  type ImmortalTierId,
+  isCardMethod,
+  type OrderView,
+  type PaymentMethod,
+} from '../../core/api/models';
+import { lacksPaymentCode, type OrderWatch, OrderWatcher } from '../../core/api/order-watcher';
+import { lastDueDate } from '../../core/api/pix-automatic-labels';
+import { CalendarDatePipe } from '../../core/dates/dates';
 import { BrlPipe } from '../../core/money/brl.pipe';
 import { ActiveOrderStore } from '../../core/state/active-order.store';
 import { CatalogStore } from '../../core/state/catalog.store';
 import { MochilaStore } from '../../core/state/mochila.store';
 import { Button } from '../../shared';
 import { PayIcon, type PayIconName } from '../mochila/pay-icon';
+import { refundedText } from '../refund/refund-notice';
+import { BoletoPayment } from './boleto-payment';
+import { OVERDUE_ADVICE } from './boleto-text';
 import { LevelUp } from './level-up';
+import { PixAutomaticPlan } from './pix-automatic-plan';
 import { PixPayment } from './pix-payment';
 
-/** Depois disso a tela para de prometer o QR Code "em instantes" e oferece uma saída. */
+/** Depois disso a tela para de prometer o código "em instantes" e oferece uma saída. */
 export const LATE_CODE_MS = 60_000;
 
 interface Ending {
@@ -47,7 +59,31 @@ const TIER_NAMES: Readonly<Record<Exclude<ImmortalTierId, 'none'>, string>> = {
   legendary: 'Modo Lendário',
 };
 
-function endingFor({ status, method, immortal_tier }: OrderView): Ending | null {
+const PENDING: Readonly<Record<PaymentMethod, { readonly title: string; readonly wait: string }>> =
+  {
+    pix: {
+      title: 'Aguardando pagamento via Pix',
+      wait: 'Aguardando a confirmação do Pix pelo banco.',
+    },
+    boleto: {
+      title: 'Aguardando pagamento do boleto',
+      wait: 'Aguardando a confirmação do boleto pelo banco.',
+    },
+    credit_card: {
+      title: 'Processando pagamento no cartão',
+      wait: 'Aguardando a confirmação da operadora do cartão.',
+    },
+    two_cards: {
+      title: 'Processando pagamento nos dois cartões',
+      wait: 'Aguardando a confirmação das operadoras dos dois cartões.',
+    },
+    pix_automatic: {
+      title: 'Aguardando 1ª parcela do Pix Automático',
+      wait: 'Aguardando o pagamento da 1ª parcela e a autorização do Pix Automático pelo banco.',
+    },
+  };
+
+function endingFor({ status, method, immortal_tier, pix_automatic }: OrderView): Ending | null {
   switch (status) {
     case 'pending':
     case 'paid':
@@ -56,15 +92,39 @@ function endingFor({ status, method, immortal_tier }: OrderView): Ending | null 
       return {
         icon: 'alert',
         title: 'Pagamento não autorizado',
-        text: 'O pagamento não foi autorizado e nada foi cobrado. Os presentes continuam na sua Mochila para você tentar novamente com cartão ou Pix.',
+        text:
+          method === 'two_cards'
+            ? 'O pagamento não foi autorizado em um dos cartões, e nada ficou cobrado em nenhum dos dois; se aparecer uma reserva no extrato, o banco a desfaz em alguns dias. Os presentes continuam na sua Mochila para você tentar novamente.'
+            : 'O pagamento não foi autorizado e nada foi cobrado. Os presentes continuam na sua Mochila para você tentar novamente.',
         retry: true,
       };
     case 'expired':
-      if (method === 'credit_card') {
+      if (isCardMethod(method)) {
         return {
           icon: 'alert',
           title: 'Pagamento não confirmado',
-          text: 'A operadora do cartão não confirmou este pagamento, e o pedido foi encerrado. Os presentes continuam na sua Mochila para você tentar novamente com cartão ou Pix.',
+          text: 'A operadora do cartão não confirmou este pagamento, e o pedido foi encerrado. Os presentes continuam na sua Mochila para você tentar novamente.',
+          retry: true,
+        };
+      }
+      if (method === 'boleto') {
+        return {
+          icon: 'clock',
+          title: 'Boleto vencido',
+          text: `Não recebemos o pagamento até o vencimento. ${OVERDUE_ADVICE} Os presentes continuam na sua Mochila.`,
+          retry: true,
+        };
+      }
+      if (method === 'pix_automatic') {
+        const isCancelled = pix_automatic?.status === 'cancelled';
+        return {
+          icon: 'clock',
+          title: isCancelled ? 'Pix Automático cancelado' : 'Prazo do Pix Automático expirado',
+          text: `${
+            isCancelled
+              ? 'A autorização foi cancelada antes da confirmação da 1ª parcela'
+              : 'Não recebemos o pagamento da 1ª parcela dentro do prazo'
+          }, e nenhuma parcela será debitada. Não pague mais este código. Se você já pagou, não pague de novo: a confirmação pode demorar, e o recibo chega por e-mail. Se não pagou, os presentes continuam na sua Mochila para você tentar novamente.`,
           retry: true,
         };
       }
@@ -79,10 +139,7 @@ function endingFor({ status, method, immortal_tier }: OrderView): Ending | null 
         icon: 'refund',
         title: 'Pagamento estornado',
         text: [
-          'O valor foi devolvido pelo mesmo meio de pagamento.',
-          method === 'credit_card'
-            ? 'No cartão, ele aparece na fatura conforme o prazo da operadora.'
-            : '',
+          refundedText(method),
           immortal_tier === 'none' ? '' : 'O recado deste pedido foi removido do mural.',
           'Em caso de dúvida, fale com John ou Laila.',
         ]
@@ -95,7 +152,17 @@ function endingFor({ status, method, immortal_tier }: OrderView): Ending | null 
 
 @Component({
   selector: 'app-order-status',
-  imports: [BrlPipe, Button, LevelUp, PayIcon, PixPayment, RouterLink],
+  imports: [
+    BoletoPayment,
+    BrlPipe,
+    Button,
+    CalendarDatePipe,
+    LevelUp,
+    PayIcon,
+    PixAutomaticPlan,
+    PixPayment,
+    RouterLink,
+  ],
   templateUrl: './order-status.html',
   styleUrls: ['../mochila/payment-surface.css', './order-status.css'],
 })
@@ -125,12 +192,16 @@ export class OrderStatus {
     return this.closed() && this.error()?.kind === 'not-found' ? MISSING : null;
   });
 
+  protected readonly pendingTexts = PENDING;
+  protected readonly shareText = cardShareText;
+  protected readonly lastDueDate = lastDueDate;
+
   protected readonly simulating = signal(false);
   protected readonly simulateFailed = signal(false);
 
   private readonly missingCode = computed(() => {
     const order = this.order();
-    return order?.status === 'pending' && order.method === 'pix' && order.pix === null;
+    return order !== null && lacksPaymentCode(order);
   });
   protected readonly codeIsLate = signal(false);
 
@@ -154,10 +225,14 @@ export class OrderStatus {
     let needsFocus = this.router.navigated;
     effect(() => {
       const title = this.title()?.nativeElement;
-      if (title && needsFocus) {
-        needsFocus = false;
+      if (!title) {
+        return;
+      }
+      if (needsFocus) {
         title.focus({ preventScroll: true });
       }
+      // Outro título só aparece quando o resultado troca a tela aberta, e o foco sai junto com ela.
+      needsFocus = true;
     });
     effect((onCleanup) => {
       const id = this.id();

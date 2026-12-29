@@ -108,7 +108,7 @@ const CHAPTERS: readonly StoryChapter[] = [
       {
         line: 6,
         speaker: 'FASE 1-3 · ALTAR DAS ESTRELAS',
-        text: 'Próxima parada: o altar. Contamos com você na torcida, no Mural e na Poké Mart!',
+        text: 'Próxima parada: o altar. Contamos com você na torcida, no Mural e na lojinha!',
       },
     ],
   },

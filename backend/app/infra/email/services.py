@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _RESEND_URL: Final = "https://api.resend.com/emails"
-_USER_AGENT: Final = "pokemart-casamento/1.0"
+_USER_AGENT: Final = "nossa-fase/1.0"
 _TIMEOUT: Final = httpx.Timeout(15.0, connect=5.0)
 # 401 e 403 são defeito da conta (chave trocada, domínio por verificar), não da mensagem: ela sai depois do conserto.
 _RETRYABLE: Final = frozenset(

@@ -6,7 +6,7 @@ import { type OrderRequest } from '../api/models';
 import { BrowserStorage } from '../platform/browser-storage';
 import { randomUuid } from '../platform/uuid';
 
-export const ATTEMPT_STORAGE_KEY = 'pokemart.tentativa';
+export const ATTEMPT_STORAGE_KEY = 'nossafase.tentativa';
 
 const storedDecoder = object({
   version: oneOf(['1']),

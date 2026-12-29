@@ -1,0 +1,110 @@
+<section class="page" aria-labelledby="refund-title">
+  <div class="payment-surface sheet">
+    <h1 id="refund-title" #title tabindex="-1">{{ notice()?.title ?? 'Pedir devolução' }}</h1>
+
+    @if (notice(); as done) {
+      <div class="answer" data-testid="refund-answer">
+        <p role="status">{{ done.text }}</p>
+        <p class="soft">Dúvidas? Escreva para <app-contact-link />.</p>
+        <a pmButton size="lg" variant="outlined" routerLink="/" fragment="lojinha">
+          Voltar à lojinha
+        </a>
+      </div>
+    } @else {
+      <p>
+        Informe o pedido e o motivo. A devolução é sempre de tudo o que foi pago no pedido. Se você
+        deixou um recado, ele sai do mural junto.
+      </p>
+      <dl class="how">
+        <div>
+          <dt>Pagou no cartão?</dt>
+          <dd>
+            O estorno é automático e não pode ser desfeito. O crédito aparece na fatura no prazo da
+            operadora. Se você usou dois cartões, cada um recebe de volta o seu valor.
+          </dd>
+        </div>
+        <div>
+          <dt>Pagou com Pix?</dt>
+          <dd>
+            John e Laila respondem em até 15 dias. O valor volta para a conta que fez o Pix. Se o
+            pagamento foi há mais de 90 dias, eles combinam com você outra forma de devolver.
+          </dd>
+        </div>
+        <div>
+          <dt>Pagou com Pix Automático?</dt>
+          <dd>
+            John e Laila respondem em até 15 dias. Se houver devolução, as parcelas pagas voltam
+            para a conta de origem e as próximas são canceladas. Para parcelas pagas há mais de 90
+            dias, eles combinam com você outra forma de devolver. Você também pode cancelar os
+            próximos débitos automáticos diretamente no aplicativo do seu banco.
+          </dd>
+        </div>
+        <div>
+          <dt>Pagou com boleto?</dt>
+          <dd>John e Laila respondem em até 15 dias. {{ boletoRefund }}</dd>
+        </div>
+      </dl>
+
+      @if (failure(); as error) {
+        <div #problem class="alert" role="alert" tabindex="-1" data-testid="refund-problem">
+          <app-pay-icon name="alert" />
+          <div>
+            <p>{{ error.message }}</p>
+            @if (error.kind !== 'rate-limited' && error.kind !== 'network') {
+              <p>Se precisar de ajuda, escreva para <app-contact-link />.</p>
+            }
+          </div>
+        </div>
+      }
+
+      <form novalidate (submit)="send($event)">
+        <app-payment-field
+          label="Código do pedido"
+          hint="Está no recibo que você recebeu por e-mail"
+          data-testid="refund-order"
+          [formField]="form.order_id"
+        />
+        <app-payment-field
+          label="E-mail usado no pagamento"
+          hint="Formato: nome@exemplo.com"
+          inputMode="email"
+          autocomplete="email"
+          data-testid="refund-email"
+          [formField]="form.email"
+        />
+        <fieldset [attr.aria-describedby]="reasonProblem() ? 'refund-reason-error' : null">
+          <legend>Motivo</legend>
+          @for (option of reasons; track option.id) {
+            <label class="reason">
+              <input
+                #firstReason
+                type="radio"
+                name="reason"
+                [value]="option.id"
+                [checked]="form.reason().value() === option.id"
+                (change)="choose(option.id)"
+              />
+              {{ option.label }}
+            </label>
+          }
+          @if (reasonProblem(); as text) {
+            <p id="refund-reason-error" class="error">{{ text }}</p>
+          }
+        </fieldset>
+        <pm-text-field
+          label="Comentário (opcional)"
+          hint="Só John e Laila leem."
+          multiline
+          [rows]="3"
+          data-testid="refund-comment"
+          [formField]="form.comment"
+        />
+        <button pmButton type="submit" size="lg" [loading]="sending()">Pedir devolução</button>
+        <p class="soft">
+          As regras estão nos
+          <a routerLink="/termos" fragment="estorno">Termos de Uso, seção 4</a>.
+        </p>
+      </form>
+    }
+  </div>
+</section>

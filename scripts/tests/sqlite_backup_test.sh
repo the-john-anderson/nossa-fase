@@ -18,7 +18,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-export DATABASE_PATH="$WORK/data/pokemart.db" BACKUP_DIR="$WORK/com espaço/backups"
+export DATABASE_PATH="$WORK/data/nossafase.db" BACKUP_DIR="$WORK/com espaço/backups"
 mkdir "$WORK/data"
 
 pass() { printf 'ok   %s\n' "$1"; }
@@ -26,9 +26,9 @@ die() {
   printf 'FALHOU %s\n' "$1" >&2
   exit 1
 }
-count() { find "$BACKUP_DIR" -name 'pokemart-*.db.gz' 2>/dev/null | wc -l; }
+count() { find "$BACKUP_DIR" -name 'nossafase-*.db.gz' 2>/dev/null | wc -l; }
 leftovers() { find "$BACKUP_DIR" -name '.tmp-*' 2>/dev/null | wc -l; }
-newest() { find "$BACKUP_DIR" -name 'pokemart-*.db.gz' | sort | tail -n 1; }
+newest() { find "$BACKUP_DIR" -name 'nossafase-*.db.gz' | sort | tail -n 1; }
 
 # Primeiro início: banco ausente ou vazio.
 status=0
@@ -99,18 +99,18 @@ rm -rf "$WORK/ocupado" "$busy"*
 pass "escrita sem pausa"
 
 # Retenção: 15 dias sai, 13 dias fica, arquivo alheio fica.
-touch -d "@$(($(date +%s) - 15 * 86400))" "$BACKUP_DIR/pokemart-20000101T000000Z.db.gz" "$BACKUP_DIR/outro.gz"
-touch -d "@$(($(date +%s) - 13 * 86400))" "$BACKUP_DIR/pokemart-20000103T000000Z.db.gz"
+touch -d "@$(($(date +%s) - 15 * 86400))" "$BACKUP_DIR/nossafase-20000101T000000Z.db.gz" "$BACKUP_DIR/outro.gz"
+touch -d "@$(($(date +%s) - 13 * 86400))" "$BACKUP_DIR/nossafase-20000103T000000Z.db.gz"
 sleep 1
 "$SCRIPT" >/dev/null
-[ ! -e "$BACKUP_DIR/pokemart-20000101T000000Z.db.gz" ] || die "backup vencido não foi apagado"
-[ -e "$BACKUP_DIR/pokemart-20000103T000000Z.db.gz" ] || die "backup dentro do prazo foi apagado"
+[ ! -e "$BACKUP_DIR/nossafase-20000101T000000Z.db.gz" ] || die "backup vencido não foi apagado"
+[ -e "$BACKUP_DIR/nossafase-20000103T000000Z.db.gz" ] || die "backup dentro do prazo foi apagado"
 [ -e "$BACKUP_DIR/outro.gz" ] || die "arquivo alheio foi apagado"
 pass "retenção"
 
 # Banco corrompido: falha, não publica e não apaga os antigos, nem os vencidos.
 total="$(count)"
-touch -d "@$(($(date +%s) - 15 * 86400))" "$BACKUP_DIR/pokemart-20000101T000000Z.db.gz"
+touch -d "@$(($(date +%s) - 15 * 86400))" "$BACKUP_DIR/nossafase-20000101T000000Z.db.gz"
 printf 'isto não é um banco de dados, é só um texto comprido o bastante para parecer um arquivo' >"$WORK/ruim.db"
 status=0
 DATABASE_PATH="$WORK/ruim.db" "$SCRIPT" 2>/dev/null || status=$?

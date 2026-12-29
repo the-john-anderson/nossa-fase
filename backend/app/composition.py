@@ -13,14 +13,18 @@ from pydantic import SecretStr
 from app.api.order_events import OrderStreams
 from app.api.services import AdminAuthenticate, ApiOptions, ClientIpResolver, RateLimits, Services
 from app.application.admin import AdminService
-from app.application.checkout import CheckoutService, OrderLimits
+from app.application.card_capture import CardCaptureWorker, CardQueue
+from app.application.checkout import CardControls, CheckoutService, OrderLimits
+from app.application.code_recovery import CodeRecovery
 from app.application.email_worker import EmailOutboxWorker
 from app.application.keyed_lock import KeyedLock
 from app.application.mural import MuralService
 from app.application.order_sweeper import OrderSweeper
 from app.application.orders import OrderQueries
 from app.application.payment_events import PaymentEventService
-from app.application.pix_recovery import PixRecovery
+from app.application.pix_automatic_worker import PixAutomaticSignal, PixAutomaticWorker
+from app.application.refund_worker import RefundWorker
+from app.application.refunds import RefundService
 from app.domain.models import MAX_INSTALLMENTS_OTHER_BRANDS, OrderId, PaymentCapabilities, PaymentMethod
 from app.infra.catalog import load_catalog
 from app.infra.db.admin import SqliteAdminRepository
@@ -28,6 +32,7 @@ from app.infra.db.database import Database
 from app.infra.db.mural import SqliteMuralRepository
 from app.infra.db.orders import SqliteOrderRepository
 from app.infra.db.outbox import SqliteEmailOutbox
+from app.infra.db.refunds import SqliteRefundRepository
 from app.infra.email.composer import ThemedEmailComposer
 from app.infra.email.services import MockEmailService, ResendEmailService
 from app.infra.notifier import InProcessNotifier
@@ -57,7 +62,7 @@ def build_services(settings: Settings) -> Services:
     database = Database(settings.database_path)
     client = httpx.AsyncClient()
     catalog = load_catalog(settings.catalog_path)
-    orders = SqliteOrderRepository(database)
+    orders = SqliteOrderRepository(database, boleto_emails_per_day=settings.boleto_emails_per_day)
     notifier = InProcessNotifier()
     gateway = _build_gateway(settings, client)
     limits = OrderLimits(
@@ -66,17 +71,21 @@ def build_services(settings: Settings) -> Services:
         max_lines=settings.max_lines,
         max_order_total=settings.max_order_total,
     )
+    card_queue = CardQueue()
     checkout = CheckoutService(
         catalog=catalog,
         limits=limits,
         orders=orders,
         gateway=gateway,
         fingerprint_key=settings.idempotency_secret,
-        card_brake=SlidingWindowCardBrake(
-            limit=settings.rate_limit_card_declines,
-            window_seconds=settings.rate_limit_card_declines_window_seconds,
-            # A mesma folga que um endereço já tem para fechar pedidos.
-            client_limit=settings.rate_limit_orders,
+        card_controls=CardControls(
+            brake=SlidingWindowCardBrake(
+                limit=settings.rate_limit_card_declines,
+                window_seconds=settings.rate_limit_card_declines_window_seconds,
+                # A mesma folga que um endereço já tem para fechar pedidos.
+                client_limit=settings.rate_limit_orders,
+            ),
+            queue=card_queue,
         ),
     )
     # Uma só para a fila de e-mails e a anonimização: é ela que impede um e-mail com dados já apagados.
@@ -85,13 +94,33 @@ def build_services(settings: Settings) -> Services:
         outbox=SqliteEmailOutbox(database),
         orders=orders,
         composer=ThemedEmailComposer(
-            couple_emails=settings.couple_emails, site_url=settings.site_url, contact_email=settings.contact_email
+            couple_emails=settings.couple_emails,
+            site_url=settings.site_url,
+            contact_email=settings.contact_email,
+            contact_phone=settings.contact_phone,
         ),
         service=_build_email_service(settings, client),
         order_locks=order_locks,
     )
+    refunds = SqliteRefundRepository(database)
+    refund_worker = RefundWorker(orders=orders, refunds=refunds, gateway=gateway, email_worker=email_worker)
     sweeper = OrderSweeper(checkout=checkout, notifier=notifier)
-    pix_recovery = PixRecovery(checkout)
+    code_recovery = CodeRecovery(checkout)
+    pix_auto_signal = PixAutomaticSignal()
+    payment_events = PaymentEventService(
+        orders=orders, notifier=notifier, email_worker=email_worker, pix_auto_worker=pix_auto_signal
+    )
+    pix_auto_worker = PixAutomaticWorker(
+        signal=pix_auto_signal, orders=orders, gateway=gateway, payment_events=payment_events, notifier=notifier
+    )
+    card_capture = CardCaptureWorker(
+        queue=card_queue,
+        orders=orders,
+        gateway=gateway,
+        checkout=checkout,
+        payment_events=payment_events,
+        notifier=notifier,
+    )
     queries = OrderQueries(orders)
 
     @asynccontextmanager
@@ -101,8 +130,11 @@ def build_services(settings: Settings) -> Services:
             try:
                 workers = {
                     "email_worker": email_worker.run,
+                    "refund_worker": refund_worker.run,
+                    "pix_automatic_worker": pix_auto_worker.run,
                     "order_sweeper": sweeper.run,
-                    "pix_recovery": pix_recovery.run,
+                    "code_recovery": code_recovery.run,
+                    "card_capture": card_capture.run,
                 }
                 async with _background(workers):
                     with _on_stop_signal(notifier.close):
@@ -131,10 +163,18 @@ def build_services(settings: Settings) -> Services:
             max_seconds=settings.sse_max_seconds,
             ping_seconds=settings.sse_ping_seconds,
         ),
-        payment_events=PaymentEventService(orders=orders, notifier=notifier, email_worker=email_worker),
-        pix_recovery=pix_recovery,
+        payment_events=payment_events,
+        code_recovery=code_recovery,
+        refunds=RefundService(orders=orders, refunds=refunds, email_worker=email_worker, refund_worker=refund_worker),
         mural=MuralService(SqliteMuralRepository(database)),
-        admin=AdminService(SqliteAdminRepository(database), order_locks=order_locks),
+        admin=AdminService(
+            SqliteAdminRepository(database),
+            order_locks=order_locks,
+            orders=orders,
+            gateway=gateway,
+            notifier=notifier,
+            email_worker=email_worker,
+        ),
         authenticate_admin=_build_admin_auth(settings, client),
         parse_webhook=parse_webhook,
         resolve_client_ip=_build_ip_resolver(settings),
@@ -145,6 +185,9 @@ def build_services(settings: Settings) -> Services:
             orders=ClientLimiter(
                 limit=settings.rate_limit_orders, window_seconds=settings.rate_limit_orders_window_seconds
             ),
+            refunds=ClientLimiter(
+                limit=settings.rate_limit_refunds, window_seconds=settings.rate_limit_refunds_window_seconds
+            ),
         ),
         is_ready=database.is_ready,
         lifespan=lifespan,
@@ -154,11 +197,12 @@ def build_services(settings: Settings) -> Services:
 def _build_gateway(settings: Settings, client: httpx.AsyncClient) -> PaymentGateway:
     is_mock = settings.payment_provider == "mock"
     capabilities = PaymentCapabilities(
-        methods=(PaymentMethod.PIX, PaymentMethod.CREDIT_CARD),
+        methods=_payment_methods(settings),
         min_charge=settings.payment_min_charge,
         min_installment=settings.payment_min_installment,
         max_installments=settings.payment_max_installments,
         max_installments_other_brands=min(settings.payment_max_installments, MAX_INSTALLMENTS_OTHER_BRANDS),
+        pix_automatic_max_installments=settings.pix_automatic_max_installments,
         # Liga o botão "simular pagamento", que depende da rota de desenvolvimento e só existe com o mock.
         sandbox=is_mock,
     )
@@ -170,6 +214,24 @@ def _build_gateway(settings: Settings, client: httpx.AsyncClient) -> PaymentGate
         api_key=settings.asaas_api_key or SecretStr(""),
         capabilities=capabilities,
         split=settings.asaas_split,
+    )
+
+
+def _payment_methods(settings: Settings) -> tuple[PaymentMethod, ...]:
+    # O repasse de valor fixo é por cobrança, e com dois cartões há duas: sairia em dobro.
+    has_fixed_split = any(rule.fixed_value is not None for rule in settings.asaas_split)
+    # O Asaas não permite split no QR imediato do Pix Automático; e em produção precisa ser ligado explicitamente.
+    pix_auto_wanted = (
+        settings.pix_automatic_enabled
+        if settings.pix_automatic_enabled is not None
+        else settings.payment_provider == "mock"
+    )
+    pix_auto_ok = pix_auto_wanted and not settings.asaas_split
+    return tuple(
+        method
+        for method in PaymentMethod
+        if (method is not PaymentMethod.TWO_CARDS or not has_fixed_split)
+        and (method is not PaymentMethod.PIX_AUTOMATIC or pix_auto_ok)
     )
 
 

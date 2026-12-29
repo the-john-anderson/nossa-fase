@@ -13,9 +13,9 @@ from app.infra.security.rate_limit import SlidingWindowCardBrake
 from tests.adversarial.production import Production, running_production
 from tests.adversarial.support import ScriptedGateway, as_object, assert_problem, order_id_of, submit
 from tests.conftest import build_world
-from tests.factories import DECLINED_CARD, card_payment, pix_payload
+from tests.factories import DECLINED_CARD, card_payment, pix_payload, two_cards_payment
 from tests.fake_clock import FakeClock
-from tests.fake_http import errors, reply
+from tests.fake_http import bank_refusal, errors, reply
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -148,9 +148,10 @@ async def _pay_from(running: Production, address: str) -> int:
     return answer.status_code
 
 
-async def test_many_addresses_share_the_same_brake(tmp_path: Path) -> None:
+@pytest.mark.parametrize("refusal", [errors("invalid_creditCard"), bank_refusal()], ids=["dados", "banco"])
+async def test_many_addresses_share_the_same_brake(tmp_path: Path, refusal: httpx.Response) -> None:
     async with running_production(tmp_path, rate_limit_card_declines=LIMIT) as running:
-        running.network.answers["payments"] = errors("invalid_creditCard")
+        running.network.answers["payments"] = refusal
         codes = [await _pay_from(running, f"2001:db8:{turn}::1") for turn in range(1, 2 * LIMIT + 1)]
         assert codes == [402] * LIMIT + [429] * LIMIT
         assert running.charges() == LIMIT
@@ -184,3 +185,55 @@ async def test_a_refused_payer_does_not_count_as_a_refused_card(tmp_path: Path) 
         assert running.charges() == 0
         running.network.answers["customers"] = reply(200, {"id": "cus_1"})
         assert await _pay_from(running, "198.51.100.1") == 201
+
+
+async def test_two_cards_count_as_two_in_serial_concurrent_and_releasing_flows(
+    database: Database, catalog: Catalog, capabilities: PaymentCapabilities, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Dois cartões ocupam 2 vagas em andamento e contam 2 recusas; liberar na saída devolve as 2 vagas."""
+    gateway, clock = ScriptedGateway(capabilities), FakeClock()
+    brake = SlidingWindowCardBrake(limit=4, window_seconds=WINDOW, clock=clock)
+    world = build_world(database, catalog, gateway, card_brake=brake)
+    transport = httpx.ASGITransport(app=world.app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        # 1) Sucessos e falhas de disponibilidade devolvem as 2 vagas ao terminar.
+        async def unavailable(_order: Order) -> None:
+            raise PaymentUnavailableError
+
+        gateway.before_charge = unavailable
+        for _ in range(4):
+            _ = assert_problem(await submit(client, payment=two_cards_payment()), 503, "payment-unavailable")
+        gateway.before_charge = None
+        for _ in range(4):
+            assert (await submit(client, payment=two_cards_payment())).status_code == 201
+
+        # 2) Recusas em série: 2 pedidos com dois cartões (mesmo com só um recusado) somam 4 recusas e pausam.
+        for _ in range(2):
+            _ = assert_problem(
+                await submit(client, payment=two_cards_payment(second=DECLINED_CARD)), 402, "payment-declined"
+            )
+        blocked = assert_problem(await submit(client, payment=card_payment()), 429, "rate-limited")
+        assert blocked["not_charged"] is True
+        assert [record.message for record in caplog.records].count("card_brake_tripped") == 1
+
+        # 3) Depois da janela, uma rajada concorrente de two_cards deixa passar no máximo 4 // 2 = 2 ao gateway.
+        clock.now += WINDOW
+        gateway.attempts.clear()
+        arrived, bank = asyncio.Event(), asyncio.Event()
+
+        async def slow_bank(_order: Order) -> None:
+            if len(gateway.attempts) >= 2:
+                arrived.set()
+            _ = await bank.wait()
+
+        gateway.before_charge = slow_bank
+        async with asyncio.timeout(10), asyncio.TaskGroup() as group:
+            sent = [
+                group.create_task(submit(client, payment=two_cards_payment(second=DECLINED_CARD))) for _ in range(6)
+            ]
+            _ = await arrived.wait()
+            bank.set()
+        codes = [task.result().status_code for task in sent]
+        assert (codes.count(402), codes.count(429)) == (2, 4)
+        assert len(gateway.attempts) == 2
+        _ = assert_problem(await submit(client, payment=two_cards_payment()), 429, "rate-limited")

@@ -9,9 +9,9 @@ pessoais, por quê, e o que vocês precisam fazer com as próprias mãos.
 
 | Referência | Valor |
 | --- | --- |
-| Versão da Política e dos Termos | `2026-12-27` |
-| Dados pessoais no site | até **25/11/2027**, 180 dias depois da festa |
-| Pedido que não foi pago | apagado por inteiro em 30 dias; o código Pix, assim que o pedido é pago, recusado ou vence |
+| Versão da Política e dos Termos | `2026-12-28` |
+| Dados pessoais no site | até **25/11/2027**, 180 dias depois da festa. Só o código do cliente no Asaas pode passar disso, enquanto houver parcela do Pix Automático por criar (seção 4) |
+| Pedido que não foi pago | apagado por inteiro em 30 dias; o código Pix e a linha do boleto, assim que o pedido é pago, recusado ou vence |
 | Backups | 30 dias, no servidor e fora dele |
 | Quem responde (controlador) | John Anderson Ferreira Pereira, por e-mail e WhatsApp. O padrão fica no `define` de `frontend/angular.json`; `LEGAL_CONTROLLER_NAME`, `LEGAL_CONTACT_EMAIL`, `LEGAL_CONTACT_PHONE` e `LEGAL_CONTROLLER_DOCUMENT` no `.env` têm prioridade |
 
@@ -43,11 +43,13 @@ Registro simplificado, para apresentar à ANPD se ela pedir. Os titulares são o
 
 | Operação | Dados | Finalidade | Base legal (LGPD) | Quem mais trata | Retenção | Medidas |
 | --- | --- | --- | --- | --- | --- | --- |
-| **Cobrança por Pix** | Nome, CPF, e-mail, presentes, valores, código Pix | Emitir e confirmar o pagamento | Art. 7º, V e II | Asaas; Cloudflare e Azure, no caminho | Site: até 25/11/2027, ou 30 dias se não foi pago. CPF: nunca gravado. Asaas: 10 anos ou mais | HTTPS; CPF só em memória; filtro nos logs |
-| **Cobrança no cartão** | Os do Pix, mais número, nome impresso, validade, CVV, CEP, número do endereço, telefone e IP | Autorizar e prevenir fraude | Art. 7º, V, II e IX | Asaas; Cloudflare e Azure, no caminho | Cartão, endereço, telefone e IP: nunca gravados no site | Idem, mais o freio de cartões recusados. Ver seção 6 |
-| **Recibo e aviso ao casal** | Nome, e-mail, presentes, valores; no aviso, também apelido e recado | Comprovar o pagamento e avisar os noivos | Art. 7º, V | Resend (EUA) | Fila no site: até 25/11/2027. Resend: 30 dias. Caixa do casal: apagar no mesmo prazo do site | Sem CPF nem cartão no e-mail |
+| **Cobrança por Pix ou boleto** | Nome, CPF, e-mail, presentes, valores, código Pix ou linha, código de barras e vencimento do boleto | Emitir e confirmar o pagamento | Art. 7º, V e II | Asaas; Cloudflare e Azure, no caminho | Site: até 25/11/2027, ou 30 dias se não foi pago. Código Pix e boleto: só enquanto se espera o pagamento. CPF: nunca gravado. Asaas: 10 anos ou mais | HTTPS; CPF só em memória; filtro nos logs |
+| **Cobrança por Pix Automático** | Nome, CPF, e-mail, presentes, valores, QR Code da 1ª parcela, código da autorização, código do cliente no Asaas e cronograma de parcelas (valores, vencimentos, situação e datas de pagamento) | Cobrar a 1ª parcela, registrar a autorização de débito recorrente e agendar no Asaas as parcelas mensais seguintes sem guardar o CPF | Art. 7º, V e II | Asaas; Cloudflare e Azure, no caminho | Site: até 25/11/2027, ou 30 dias se não foi pago. QR Code: só enquanto espera a 1ª parcela. Código do cliente no Asaas: sai no expurgo ou, se ainda houver parcela por criar em um pedido pago e com a autorização ativa, logo depois de a última ser criada. CPF: nunca gravado. Cronograma e código da autorização: ficam sem o nome depois do expurgo. Asaas: 10 anos ou mais | HTTPS; CPF só em memória; filtro nos logs; o convidado cancela débitos futuros quando quiser no aplicativo do banco (ou o casal cancela pelo painel) |
+| **Cobrança em um ou dois cartões** | Nome, CPF, e-mail, presentes, valores e, de cada cartão, número, nome impresso, validade e CVV; CEP, número do endereço, telefone e IP. Com dois cartões, o valor e as parcelas de cada um | Autorizar, cobrar e prevenir fraude | Art. 7º, V, II e IX | Asaas; Cloudflare e Azure, no caminho | Cartão, endereço, telefone e IP: nunca gravados no site. Valor, parcelas, código da cobrança e data da devolução de cada cartão: ficam com o pedido, sem o nome depois do expurgo | Idem, mais o freio de cartões recusados. Ver seção 6 |
+| **Boleto, recibo, avisos de pagamento e aviso ao casal** | Nome, e-mail, código do pedido, presentes, forma e data do pagamento, valores (de cada cartão, se forem dois, ou das parcelas no Pix Automático); no e-mail do boleto, linha digitável e vencimento, sem repetir o nome do pagador nem o recado; no recibo e no aviso ao casal, também apelido e recado, se houver | Entregar o boleto, comprovar o pagamento, avisar se o pagamento com dois cartões for desfeito (`payment_undone`), avisar quando o Pix Automático for interrompido (`pix_auto_stopped`) e avisar os noivos (inclusive alertas do Pix Automático, `pix_auto_alert`) | Art. 7º, V; apelido e recado, art. 7º, I | Resend (EUA) | Fila no site: até 25/11/2027. Resend: 30 dias. Caixa do casal: apagar no mesmo prazo do site | Sem CPF nem cartão no e-mail; e-mail de boleto sem nome do pagador e com teto diário (3 por endereço em 24h e `NOSSAFASE_BOLETO_EMAILS_PER_DAY`, padrão 30/dia); **Open Tracking e Click Tracking desligados** no domínio do Resend (sem pixel de abertura nem reescrita de links, mantendo o `#<order_id>` de `/devolucao` fora de terceiros) |
+| **Devolução** | Código do pedido, e-mail, motivo, comentário (opcional) e datas. No boleto, os dados da conta para receber e os documentos que o Asaas exigir, que o convidado informa direto ao Asaas e não passam pelo site | Devolver o valor e responder | Art. 7º, V | Asaas; Resend (EUA) | Site: até 25/11/2027. Resend: 30 dias. Caixa do casal: apagar no mesmo prazo do site | O comentário só aparece no painel e no aviso ao casal; limite de tentativas; mesma resposta para código ou e-mail errado; no Pix Automático, o convidado cancela parcelas futuras no app do banco e o casal estorna parcelas já pagas pelo Asaas |
 | **Mural** | Apelido (opcional), recado, nome dos presentes, data | Publicar a homenagem | Art. 7º, I | Cloudflare e Azure; é público | Até o convidado pedir, ou 25/11/2027 | Padrão é "sem recado"; nunca mostra nome completo nem valor; `noindex` |
-| **Acompanhar o pedido** | Cookie `order_token`, código do pedido no navegador | Só quem pagou vê o próprio pedido, e não há cobrança repetida | Art. 7º, V | Cloudflare e Azure, no caminho | Cookie: 7 dias. No banco, só o hash, até 25/11/2027 | `HttpOnly`, `Secure`, `SameSite=Strict` |
+| **Acompanhar o pedido** | Cookie `order_token`, código do pedido no navegador | Só quem pagou vê o próprio pedido, e não há cobrança repetida | Art. 7º, V | Cloudflare e Azure, no caminho | Cookie: 7 dias; 30 no boleto. No banco, só o hash, até 25/11/2027 | `HttpOnly`, `Secure`, `SameSite=Strict` |
 | **Aceite** | Versão, data e hora | Provar o que foi aceito | Art. 7º, VI | Azure | Fica com o pedido, sem o nome depois do expurgo | Gravado pelo servidor |
 | **Segurança** | IP | Conter ataque e excesso de pedidos | Art. 7º, IX (seção 3) | Cloudflare | No servidor, minutos em memória | Logs do site sem IP nem navegador |
 | **Painel** | E-mail dos noivos | Controlar quem entra | Art. 7º, VI | Cloudflare Access | Logs rotativos: 5 arquivos de 10 MB por serviço | Login na Cloudflare e lista de e-mails na API |
@@ -81,28 +83,47 @@ dados: o pedido veio do e-mail do pagamento, ou ela sabe o código do pedido. Nu
 | **Apagar** (IV e VI) | Botão **Apagar dados pessoais**, no `/admin`, em Contribuições, detalhes do pedido. Depois, os passos da lista de exclusões |
 | **Saber com quem foi compartilhado** (VII) | Seção 3 de `/privacidade`. Sobre transferência internacional, também em 15 dias |
 | **Retirar o recado** (IX) | **Ocultar**, na aba Mural, tira do ar na hora. Se a pessoa retirou o consentimento, usar também **Apagar dados pessoais** |
+| **Devolver o dinheiro** | Não é um pedido da LGPD: indicar o formulário `/devolucao`. No cartão, com um ou dois, o estorno é automático; no Pix e no boleto, vocês decidem e estornam no painel do Asaas. No Pix Automático, o convidado pode cancelar as parcelas futuras direto no aplicativo do banco quando quiser; para devolver as já pagas, vocês estornam cada uma no painel do Asaas, e o site cancela a autorização quando todas voltam. Havendo parcela para vencer, cancelem antes no `/admin` |
 | **Opor-se ou pedir revisão** (art. 18, § 2º, e art. 20) | Ler o caso e responder com o motivo |
 
 Todos os pedidos de um e-mail, no servidor:
 
 ```bash
-docker compose exec -T backup sqlite3 -json /data/pokemart.db "
+docker compose exec -T backup sqlite3 -json /data/nossafase.db "
   SELECT id, status, method, installments, (gifts_cents + immortal_cents) / 100.0 AS total, created_at, paid_at,
-         payer_name, payer_email, nickname, message, privacy_version, privacy_accepted_at
-  FROM orders WHERE lower(payer_email) = lower('CONVIDADO@EXEMPLO.COM')"
+         payer_name, payer_email, nickname, message, boleto_line, boleto_due_date, privacy_version, privacy_accepted_at,
+         (SELECT group_concat(printf('%.2f em %dx', c.amount_cents / 100.0, c.installments), ' + ')
+          FROM order_cards AS c WHERE c.order_id = orders.id) AS cards,
+         pix_auto_auth_id, pix_auto_status, pix_auto_conciliation_id, pix_auto_customer_id,
+         pix_auto_cancellation_reason, pix_auto_start_date, pix_auto_finish_date,
+         pix_auto_first_cents / 100.0 AS pix_auto_first, pix_auto_installment_cents / 100.0 AS pix_auto_installment,
+         (SELECT group_concat(printf('%d: %.2f, vence %s, %s%s', i.number, i.amount_cents / 100.0, i.due_date, i.status,
+                                     coalesce(', paga em ' || i.paid_at, '')), ' | ')
+          FROM order_installments AS i WHERE i.order_id = orders.id) AS parcelas,
+         r.reason, r.comment, r.requested_at
+  FROM orders LEFT JOIN refund_requests AS r ON r.order_id = orders.id WHERE lower(payer_email) = lower('CONVIDADO@EXEMPLO.COM')"
 ```
 
 Corrigir um dado (apóstrofo no nome se escreve dobrado, como em `D''Ávila`):
 
 ```bash
-docker compose exec -T backup sqlite3 /data/pokemart.db "
+docker compose exec -T backup sqlite3 /data/nossafase.db "
   UPDATE orders SET payer_name = 'NOME CERTO' WHERE id = 'CODIGO-DO-PEDIDO' AND anonymized_at IS NULL"
 ```
 
-**O que o botão de apagar faz.** Saem nome, e-mail, apelido, recado, entrada no mural, código Pix, assinatura do
-envio, credencial de acompanhamento e fila de e-mails. Ficam presentes, valores, datas, aceite e o código da cobrança.
-Pelo código, quem tem a senha do Asaas ainda acha o pagador lá: por isso `/privacidade` diz isso em vez de prometer
-anonimato completo. Pedido à espera de pagamento não pode ser apagado; esperem ele ser pago, recusado ou vencer.
+**O que o botão de apagar faz.** Saem nome, e-mail, apelido, recado, entrada no mural, código Pix, boleto, código do
+cliente no Asaas, assinatura do envio, credencial de acompanhamento, fila de e-mails e motivo e comentário da devolução.
+Ficam presentes, valores (e, com dois cartões, o valor e as parcelas de cada um; no Pix Automático, o cronograma de
+parcelas), datas, aceite, situação da devolução e o código das cobranças ou da autorização. Pelo código, quem tem a senha
+do Asaas ainda acha o pagador lá: por isso `/privacidade` diz isso em vez de prometer anonimato completo. Pedido à espera
+de pagamento não pode ser apagado; esperem ele ser pago, recusado ou vencer.
+
+**A exceção do Pix Automático.** O código do cliente no Asaas (`pix_auto_customer_id`) fica no banco enquanto três coisas
+forem verdade: o pedido está pago, a autorização está ativa e ainda há parcela por criar. Sem ele não dá para cobrar as
+parcelas que o próprio convidado autorizou: a finalidade ainda não acabou (art. 15, I, com o art. 7º, V). Ele some
+sozinho quando a última parcela é criada ou a autorização acaba, e não identifica ninguém fora do Asaas. A regra é a
+mesma no expurgo geral. Se o convidado quiser que o código saia já, cancelem a autorização no `/admin`, ou ele mesmo a
+cancela no aplicativo do banco. Isso encerra as cobranças.
 
 ### Lista de exclusões
 
@@ -120,7 +141,7 @@ A lista serve para refazer as exclusões quando um backup for restaurado
 
 | Serviço | Onde | O que se sabe |
 | --- | --- | --- |
-| **Resend** | Estados Unidos, seja qual for a região de envio escolhida | Guarda mensagens e registros por 30 dias. Declara que não assina as cláusulas-padrão do Brasil |
+| **Resend** | Estados Unidos, seja qual for a região de envio escolhida | Guarda mensagens e registros por 30 dias. Declara que não assina as cláusulas-padrão do Brasil. **Desligar Open Tracking e Click Tracking** no domínio no painel do Resend antes da produção, para evitar pixel de abertura e reescrita de links (`/devolucao#<id>`, `/privacidade`) via `resend-clicks.com` |
 | **Cloudflare** | Rede mundial, registros nos EUA e na União Europeia | O contrato de tratamento de dados não traz as cláusulas da ANPD |
 | **Azure** | São Paulo | Se o contrato traz as cláusulas da ANPD: **confirmar** |
 | **Asaas** | Brasil | O site do Asaas recusou a consulta automática. Ler a política de privacidade e o contrato no painel e **confirmar** se há fornecedor no exterior |
@@ -142,15 +163,15 @@ do Asaas diz o mesmo. O site não tem certificação PCI e não pode dizer que t
 
 Três caminhos, do mais simples ao mais trabalhoso:
 
-1. **Só Pix.** Fora do escopo do PCI DSS.
+1. **Só Pix (à vista ou Pix Automático) e boleto.** Fora do escopo do PCI DSS.
 2. **Cartão na página do Asaas** (checkout ou fatura hospedada). O número não passa pelo site e o escopo cai bastante.
    Exige mudar o código. O Asaas não oferece tokenização direta no navegador.
 3. **Como está**, aceitando a responsabilidade do SAQ D. **Confirmar** com o Asaas o que ele exige de vocês.
 
 O código de segurança não pode ser guardado depois da autorização, nem criptografado (PCI DSS v4.0.1, requisito
 3.3.1.2). O site grava uma assinatura do envio (`orders.fingerprint`, um HMAC) para reconhecer a repetição do mesmo
-pedido. Nela não entram CVV, validade, número completo, nome impresso, dados da fatura nem CPF: do cartão, só os quatro
-últimos dígitos.
+pedido. Nela não entram CVV, validade, número completo, nome impresso, dados da fatura nem CPF: de cada cartão, só os
+quatro últimos dígitos. A tabela dos dois cartões (`order_cards`) não tem nem esses dígitos.
 
 ## 7. Se houver um incidente de segurança
 
@@ -173,7 +194,7 @@ roubado, servidor invadido, e-mail mandado para a pessoa errada.
    Na dúvida sobre o porte, usem o prazo curto. Digam o que aconteceu, quais dados, os riscos, o que já foi feito, o
    que a pessoa pode fazer e o contato.
 4. **Registrar.** Todo incidente, mesmo o que não precise ser comunicado, com guarda de pelo menos 5 anos (art. 10).
-5. **Voltar.** Trocar `POKEMART_IDEMPOTENCY_SECRET`, `POKEMART_ASAAS_WEBHOOK_TOKEN` e a chave SSH, reconstruir e só
+5. **Voltar.** Trocar `NOSSAFASE_IDEMPOTENCY_SECRET`, `NOSSAFASE_ASAAS_WEBHOOK_TOKEN` e a chave SSH, reconstruir e só
    então religar.
 
 ## 8. Dinheiro, MEI e imposto: para conferir com o contador
@@ -190,7 +211,9 @@ não venda da empresa. Receber na conta do MEI pode:
 - levantar pergunta sobre nota fiscal, já que bancos e instituições de pagamento informam a movimentação à Receita.
 
 Perguntem: a conta do Asaas pode ficar no CPF de um de vocês? Se ficar no MEI, como registrar que são doações? O nome em
-`LEGAL_CONTROLLER_NAME` precisa bater com o dono da conta?
+`LEGAL_CONTROLLER_NAME` precisa bater com o dono da conta? (Observação: para habilitar o **Pix Automático** em produção,
+o Asaas exige conta **PJ com CNPJ ativo há pelo menos 6 meses**, CNAE compatível e chave Pix ativa; contas PF não são
+elegíveis.)
 
 **Imposto de renda.** Doação recebida é rendimento isento (Lei 7.713/1988, art. 6º, XVI), mas se declara. O CPF de
 quem doou não está no site: baixem o relatório do Asaas antes de encerrar a conta.
@@ -204,9 +227,11 @@ quem doou não está no site: baixem o relatório do Asaas antes de encerrar a c
 
 Quase todo presente deve ficar abaixo da isenção, mas vale conferir os maiores.
 
-**Taxas.** O Asaas desconta a tarifa do que vocês recebem, e as parcelas longas custam mais. O valor do presente é o
-total pago; o que cai na conta é menor. No estorno, a tarifa pode não voltar, e a conta precisa ter saldo para a
-devolução inteira.
+**Taxas.** O Asaas desconta a tarifa do que vocês recebem, e as parcelas longas custam mais. O pagamento com dois cartões
+são duas cobranças, e no Pix Automático cada parcela mensal gera uma cobrança Pix (o caixa cresce mês a mês conforme
+cada parcela é liquidada). O valor do presente é o total pago; o que cai na conta é menor. No estorno, a tarifa pode não
+voltar, e a conta precisa ter saldo para a devolução inteira. No cartão, o convidado consegue o estorno pelo site sem
+passar por vocês: enquanto a festa não passa, não contem com esse dinheiro como certo e deixem saldo na conta.
 
 **Recado pago.** R$ 1,00, R$ 50,00 e R$ 100,00 são descritos nos Termos como contribuição simbólica somada ao presente.
 Perguntem se o contador vê aí uma prestação de serviço.
@@ -225,6 +250,13 @@ Perguntem se o contador vê aí uma prestação de serviço.
 - [ ] `/privacidade` e `/termos` abertos no endereço de verdade, sem aviso de preenchimento, com o contato clicável.
 - [ ] Política do Asaas lida, e contratos de tratamento de dados da Cloudflare, do Resend e da Azure aceitos ou
       guardados.
+- [ ] **Open Tracking e Click Tracking desligados** no domínio do Resend (**Domains > seu domínio > Configuration**), e
+      e-mail de teste conferido sem pixel de abertura nem links reescritos via `resend-clicks.com` (preservando que o
+      `#<order_id>` de `/devolucao` não passe por terceiros).
+- [ ] Se forem habilitar o Pix Automático: conta PJ elegível no Asaas (CNPJ ativo há pelo menos 6 meses, CNAE compatível
+      e chave Pix ativa), `NOSSAFASE_ASAAS_SPLIT` vazio, os sete eventos `PIX_AUTOMATIC_...` marcados no webhook e
+      servidor e domínio garantidos [até a última
+      parcela](DEPLOY.md#pix-automático-o-site-fica-no-ar-até-a-última-parcela).
 - [ ] Decisão sobre o cartão (seção 6) tomada.
 - [ ] Verificação em duas etapas no GitHub, na Azure, na Cloudflare, no Asaas, no Resend e nas caixas de e-mail do
       casal.
@@ -235,7 +267,7 @@ Perguntem se o contador vê aí uma prestação de serviço.
 
 ### Enquanto o site estiver no ar
 
-- [ ] Toda semana: ler o canal de atendimento e o mural, copiar o backup e apagar as cópias com mais de 30 dias.
+- [ ] Toda semana: ler o canal de atendimento, o mural e a aba **Devoluções** do `/admin` (o prazo é de 15 dias), copiar o backup e apagar as cópias com mais de 30 dias.
 - [ ] Mudou a Política de um jeito que atinge dados já recebidos: avisar por e-mail, antes, quem fez pedido. O site não
       manda esse aviso sozinho.
 
@@ -245,6 +277,8 @@ Perguntem se o contador vê aí uma prestação de serviço.
 - [ ] Expurgo rodado e backups trocados ([`DEPLOY.md`, seção 11](DEPLOY.md#11-apagar-os-dados-e-encerrar)).
 - [ ] Cópias fora do servidor e avisos de presente nas caixas de e-mail apagados.
 - [ ] Saída do script e lista de exclusões guardadas. Nenhuma das duas tem nome.
+- [ ] Ainda há parcela do Pix Automático por vencer? O site continua no ar até a última, sem os dados pessoais. Quem o
+      desligar antes interrompe as cobranças.
 
 ## 10. O que o código garante e o que depende de vocês
 
@@ -255,7 +289,7 @@ Perguntem se o contador vê aí uma prestação de serviço.
 | Recusa pedido sem o aceite da versão vigente | Rodar o expurgo em 25/11/2027 |
 | Apaga um pedido pelo painel, até dos bytes do arquivo | Refazer exclusões depois de restaurar um backup |
 | Apaga backups do servidor com mais de 30 dias | Avisar a ANPD e os convidados em caso de incidente |
-| Falha o build se `/privacidade` não listar o que grava no navegador | Rever textos e contratos quando algo mudar |
+| Falha o build se `/privacidade` não listar o que grava no navegador | Desligar Open Tracking e Click Tracking no domínio do Resend e rever textos e contratos quando algo mudar |
 
 ## Fontes
 

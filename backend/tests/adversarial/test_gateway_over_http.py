@@ -17,7 +17,7 @@ from tests.access_tokens import access_token
 from tests.adversarial.production import QR_CODE, Production, running_production
 from tests.adversarial.support import as_object, assert_problem, order_id_of, place
 from tests.factories import PaymentEventFactory, card_payment
-from tests.fake_http import FakeHttp, Reply, errors, reply
+from tests.fake_http import FakeHttp, Reply, bank_refusal, errors, reply
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -57,6 +57,7 @@ async def shop(tmp_path: Path) -> AsyncGenerator[Production]:
         (reply(429), 503, 3),
         (errors("invalid_value"), 503, 3),
         (errors("invalid_creditCard"), 402, 1),
+        (bank_refusal(), 402, 1),
     ],
 )
 async def test_a_broken_charge_never_becomes_two(

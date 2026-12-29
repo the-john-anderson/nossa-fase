@@ -2,20 +2,23 @@ import {
   afterNextRender,
   Component,
   computed,
+  DestroyRef,
   type ElementRef,
   inject,
   input,
   viewChild,
 } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
-import { stagger } from 'animejs';
+import { type JSAnimation, stagger } from 'animejs';
 
+import { cardShareText } from '../../core/api/card-share';
 import { type OrderView } from '../../core/api/models';
 import { AudioService } from '../../core/audio/audio-service';
 import { BrlPipe } from '../../core/money/brl.pipe';
 import { CatalogStore } from '../../core/state/catalog.store';
 import { Button, Motion, PixelBurst, PixelFrame, springSlow, Sprite } from '../../shared';
 import { Couple } from '../../shared/ui/couple';
+import { refundNotice } from '../refund/refund-notice';
 
 /** Pagamento confirmado: a festa volta, mas a confirmação e o valor ficam em texto claro. */
 @Component({
@@ -55,6 +58,16 @@ import { Couple } from '../../shared/ui/couple';
       @if (tierNote(); as note) {
         <p class="tier-note">{{ note }}</p>
       }
+      @if (refund(); as notice) {
+        <p class="refund" data-testid="refund-notice">
+          <strong>{{ notice.title }}.</strong> {{ notice.text }}
+        </p>
+      } @else {
+        <p class="refund">
+          Algo errado com o pagamento?
+          <a routerLink="/devolucao" [fragment]="order().id">Pedir devolução</a>
+        </p>
+      }
     </pm-pixel-frame>
 
     <div class="next">
@@ -84,11 +97,24 @@ export class LevelUp {
       .slice(0, 5),
   );
   protected readonly how = computed(() => {
-    const { method, installments } = this.order();
-    if (method === 'pix') {
-      return 'pago com Pix';
+    const { method, installments, cards } = this.order();
+    switch (method) {
+      case 'pix':
+        return 'pago com Pix';
+      case 'boleto':
+        return 'pago com boleto';
+      case 'pix_automatic':
+        // Só a 1ª parcela foi paga até aqui, e as outras podem ser canceladas.
+        return `em ${installments}x sem juros no Pix Automático`;
+      case 'credit_card':
+        return `pago no cartão de crédito${installments > 1 ? ` em ${installments}x sem juros` : ''}`;
+      case 'two_cards':
+        return `pago em dois cartões de crédito (${cards.map(cardShareText).join(' + ')})`;
     }
-    return `pago no cartão de crédito${installments > 1 ? ` em ${installments}x sem juros` : ''}`;
+  });
+  protected readonly refund = computed(() => {
+    const { refund, method } = this.order();
+    return refund && refundNotice(refund, method);
   });
   /** Sem recado, a tela não fala do mural. */
   protected readonly tierNote = computed(() => {
@@ -112,6 +138,12 @@ export class LevelUp {
     const motion = inject(Motion);
     // Quem chegou por um link do site perdeu o foco junto com ele.
     const arrivedByLink = inject(Router).navigated;
+    const animations: JSAnimation[] = [];
+    inject(DestroyRef).onDestroy(() => {
+      for (const animation of animations) {
+        animation.cancel();
+      }
+    });
     afterNextRender(() => {
       const title = this.title().nativeElement;
       if (this.fresh() || arrivedByLink) {
@@ -123,21 +155,28 @@ export class LevelUp {
       title.ownerDocument.defaultView?.scrollTo({ top: 0 });
       audio.play('level-up');
       this.burst().fire(44, 260);
-      motion.play(title.querySelectorAll('.letters span'), {
-        y: [-90, 0],
-        scale: [1.5, 1],
-        delay: stagger(70),
-        ease: springSlow(),
-      });
-      motion.play(Array.from(this.gifts().nativeElement.children), {
-        y: [
-          { to: -28, ease: 'outQuad' },
-          { to: 0, ease: 'inQuad' },
-        ],
-        duration: 480,
-        delay: stagger(110, { start: 500 }),
-        loop: 2,
-      });
+      const started = [
+        motion.play(title.querySelectorAll('.letters span'), {
+          y: [-90, 0],
+          scale: [1.5, 1],
+          delay: stagger(70),
+          ease: springSlow(),
+        }),
+        motion.play(Array.from(this.gifts().nativeElement.children), {
+          y: [
+            { to: -28, ease: 'outQuad' },
+            { to: 0, ease: 'inQuad' },
+          ],
+          duration: 480,
+          delay: stagger(110, { start: 500 }),
+          loop: 2,
+        }),
+      ];
+      for (const animation of started) {
+        if (animation) {
+          animations.push(animation);
+        }
+      }
     });
   }
 }

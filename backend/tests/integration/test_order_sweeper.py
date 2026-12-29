@@ -78,7 +78,7 @@ async def test_the_pix_code_leaves_with_the_wait(world: World) -> None:
     await world.orders.save_charge(order_id, charge)
     stored = await world.orders.get(order_id)
     assert stored is not None
-    assert (stored.status, stored.pix, stored.lacks_pix_code) == (OrderStatus.PAID, None, False)
+    assert (stored.status, stored.pix, stored.lacks_payment_code) == (OrderStatus.PAID, None, False)
 
 
 async def test_a_late_webhook_still_wins(world: World) -> None:

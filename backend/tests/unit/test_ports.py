@@ -7,11 +7,14 @@ from typing import TYPE_CHECKING, Final, cast, get_protocol_members, is_protocol
 import pytest
 
 from app.application.email_worker import EmailOutboxWorker
+from app.application.pix_automatic_worker import PixAutomaticSignal
+from app.application.refund_worker import RefundWorker
 from app.domain import ports
 from app.infra.db.admin import SqliteAdminRepository
 from app.infra.db.mural import SqliteMuralRepository
 from app.infra.db.orders import SqliteOrderRepository, SqlitePaymentEventTransaction
 from app.infra.db.outbox import SqliteEmailOutbox
+from app.infra.db.refunds import SqliteRefundRepository
 from app.infra.email.composer import ThemedEmailComposer
 from app.infra.email.services import MockEmailService, ResendEmailService
 from app.infra.notifier import InProcessNotifier
@@ -29,11 +32,14 @@ ADAPTERS: Final[list[tuple[type, type]]] = [
     (ports.EmailService, MockEmailService),
     (ports.PaymentEventTransaction, SqlitePaymentEventTransaction),
     (ports.OrderRepository, SqliteOrderRepository),
+    (ports.RefundRepository, SqliteRefundRepository),
     (ports.MuralRepository, SqliteMuralRepository),
     (ports.AdminRepository, SqliteAdminRepository),
     (ports.EmailOutbox, SqliteEmailOutbox),
     (ports.OrderNotifier, InProcessNotifier),
     (ports.Wakeable, EmailOutboxWorker),
+    (ports.Wakeable, PixAutomaticSignal),
+    (ports.Wakeable, RefundWorker),
     (ports.EmailComposer, ThemedEmailComposer),
     (ports.CardBrake, SlidingWindowCardBrake),
 ]

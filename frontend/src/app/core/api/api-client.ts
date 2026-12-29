@@ -14,6 +14,8 @@ import {
   adminOrderDecoder,
   adminOrdersDecoder,
   type AdminOrdersPage,
+  type AdminRefunds,
+  adminRefundsDecoder,
   type AdminSummary,
   adminSummaryDecoder,
   type Catalog,
@@ -23,6 +25,10 @@ import {
   type OrderRequest,
   type OrderView,
   orderViewDecoder,
+  type PaymentRequest,
+  type RefundAnswer,
+  refundAnswerDecoder,
+  type RefundRequest,
 } from './models';
 
 export interface PageQuery {
@@ -31,6 +37,8 @@ export interface PageQuery {
 }
 
 const READ_TIMEOUT_MS = 15_000;
+/** O servidor pode falar duas vezes com o Asaas, com até 15 s em cada uma. */
+const PIX_AUTO_CANCEL_TIMEOUT_MS = 35_000;
 /** Maior que os 95 s do nginx e os 85 s do backend: desistir antes deixaria o resultado ambíguo. */
 const ORDER_TIMEOUT_MS = 100_000;
 const healthDecoder = object({ status: oneOf(['ok']) });
@@ -58,6 +66,7 @@ export class ApiClient {
       ...order,
       expected_total: toApiMoney(order.expected_total),
       lines: order.lines.map(({ item_id, amount }) => ({ item_id, amount: toApiMoney(amount) })),
+      payment: paymentBody(order.payment),
     };
     return send(
       this.http.post<unknown>('/api/orders', body, {
@@ -72,6 +81,14 @@ export class ApiClient {
     return this.get(`/api/orders/${encodeURIComponent(id)}`, orderViewDecoder);
   }
 
+  /** Repetir é seguro: volta a situação do pedido de devolução que já existe. */
+  requestRefund(request: RefundRequest): Promise<RefundAnswer> {
+    return send(
+      this.http.post<unknown>('/api/refund-requests', request, { timeout: READ_TIMEOUT_MS }),
+      refundAnswerDecoder,
+    );
+  }
+
   getMural(query: PageQuery = {}): Promise<MuralPage> {
     return this.get('/api/mural', muralPageDecoder, query);
   }
@@ -82,6 +99,22 @@ export class ApiClient {
 
   getAdminOrders(query: PageQuery = {}): Promise<AdminOrdersPage> {
     return this.get('/api/admin/orders', adminOrdersDecoder, query);
+  }
+
+  getAdminRefunds(): Promise<AdminRefunds> {
+    return this.get('/api/admin/refunds', adminRefundsDecoder);
+  }
+
+  /** Encerra o pedido de devolução sem devolver, ou o reabre. */
+  setRefundClosed(orderId: string, closed: boolean): Promise<AdminOrder> {
+    return send(
+      this.http.patch<unknown>(
+        `/api/admin/refunds/${encodeURIComponent(orderId)}`,
+        { closed },
+        { timeout: READ_TIMEOUT_MS },
+      ),
+      adminOrderDecoder,
+    );
   }
 
   getAdminMural(query: PageQuery = {}): Promise<AdminMuralPage> {
@@ -104,6 +137,16 @@ export class ApiClient {
     return send(
       this.http.delete<unknown>(`/api/admin/orders/${encodeURIComponent(id)}/personal-data`, {
         timeout: READ_TIMEOUT_MS,
+      }),
+      adminOrderDecoder,
+    );
+  }
+
+  /** Cancela a autorização do Pix Automático no Asaas. As próximas parcelas não serão debitadas. */
+  cancelPixAutomatic(orderId: string): Promise<AdminOrder> {
+    return send(
+      this.http.delete<unknown>(`/api/admin/orders/${encodeURIComponent(orderId)}/pix-automatic`, {
+        timeout: PIX_AUTO_CANCEL_TIMEOUT_MS,
       }),
       adminOrderDecoder,
     );
@@ -136,6 +179,15 @@ export class ApiClient {
       () => false,
     );
   }
+}
+
+function paymentBody(payment: PaymentRequest): object {
+  return payment.method === 'two_cards'
+    ? {
+        ...payment,
+        cards: payment.cards.map((share) => ({ ...share, amount: toApiMoney(share.amount) })),
+      }
+    : payment;
 }
 
 async function send<T>(request: Observable<unknown>, decoder: Decoder<T>): Promise<T> {

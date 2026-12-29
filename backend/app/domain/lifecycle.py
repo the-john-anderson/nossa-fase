@@ -4,6 +4,7 @@ from typing import Final
 
 from app.domain.models import OrderStatus, PaymentEventKind
 
+_NOT_REFUNDED: Final = frozenset(OrderStatus) - {OrderStatus.REFUNDED}
 _TRANSITIONS: Final[dict[PaymentEventKind, tuple[frozenset[OrderStatus], OrderStatus]]] = {
     PaymentEventKind.PAID: (
         frozenset({OrderStatus.PENDING, OrderStatus.EXPIRED, OrderStatus.DECLINED}),
@@ -11,7 +12,8 @@ _TRANSITIONS: Final[dict[PaymentEventKind, tuple[frozenset[OrderStatus], OrderSt
     ),
     PaymentEventKind.EXPIRED: (frozenset({OrderStatus.PENDING}), OrderStatus.EXPIRED),
     PaymentEventKind.DECLINED: (frozenset({OrderStatus.PENDING}), OrderStatus.DECLINED),
-    PaymentEventKind.REFUNDED: (frozenset(OrderStatus) - {OrderStatus.REFUNDED}, OrderStatus.REFUNDED),
+    PaymentEventKind.REFUNDED: (_NOT_REFUNDED, OrderStatus.REFUNDED),
+    PaymentEventKind.DISPUTED: (_NOT_REFUNDED, OrderStatus.REFUNDED),
 }
 
 

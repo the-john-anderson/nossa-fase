@@ -11,7 +11,7 @@ import pytest
 import time_machine
 
 from app.domain.errors import EmailDeliveryError
-from app.domain.models import EmailKind, EmailMessage, OrderStatus, OutboxEmail, PaymentEventKind
+from app.domain.models import PAYMENT_EMAILS, EmailKind, EmailMessage, OrderStatus, OutboxEmail, PaymentEventKind
 from app.infra.db.database import Database
 from app.infra.db.mural import SqliteMuralRepository
 from app.infra.db.outbox import SqliteEmailOutbox
@@ -63,7 +63,7 @@ def _leftovers(folder: Path) -> list[tuple[str, str]]:
     """Que dado pessoal ainda está nos bytes de cada arquivo do banco, mesmo onde nenhuma consulta chega."""
     return [
         (path.name, needle)
-        for path in sorted(folder.glob("pokemart.db*"))
+        for path in sorted(folder.glob("nossafase.db*"))
         for needle in PERSONAL
         if needle.encode() in path.read_bytes()
     ]
@@ -92,7 +92,7 @@ async def test_an_email_read_from_the_queue_before_the_erasure_never_leaves(worl
     _ = await outbox.has_read.wait()
     _ = await world.admin.anonymize(order.id)
     outbox.proceed.set()
-    assert await sending == len(EmailKind)
+    assert await sending == len(PAYMENT_EMAILS)
     assert mail.sent == []
 
 
@@ -204,7 +204,7 @@ async def test_copies_left_behind_by_the_past_also_disappear(
     tmp_path: Path, catalog: Catalog, capabilities: PaymentCapabilities
 ) -> None:
     """Uma tabela refeita com o `secure_delete` desligado deixa a cópia antiga em páginas que ninguém mais lê."""
-    path = tmp_path / "pokemart.db"
+    path = tmp_path / "nossafase.db"
     database = Database(path)
     await database.open()
     order = await _paid(build_world(database, catalog, ScriptedGateway(capabilities)))

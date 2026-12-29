@@ -4,7 +4,7 @@
   "cli": { "packageManager": "npm", "analytics": false },
   "newProjectRoot": "projects",
   "projects": {
-    "poke-mart": {
+    "nossa-fase": {
       "projectType": "application",
       "root": "",
       "sourceRoot": "src",
@@ -13,7 +13,7 @@
         "build": {
           "builder": "@angular/build:application",
           "options": {
-            "outputPath": "dist/poke-mart",
+            "outputPath": "dist/nossa-fase",
             "browser": "src/main.ts",
             "server": "src/main.server.ts",
             "outputMode": "static",
@@ -49,8 +49,8 @@
           "builder": "@angular/build:dev-server",
           "options": { "proxyConfig": "proxy.conf.json" },
           "configurations": {
-            "production": { "buildTarget": "poke-mart:build:production" },
-            "development": { "buildTarget": "poke-mart:build:development" }
+            "production": { "buildTarget": "nossa-fase:build:production" },
+            "development": { "buildTarget": "nossa-fase:build:development" }
           },
           "defaultConfiguration": "development"
         },

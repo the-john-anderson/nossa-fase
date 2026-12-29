@@ -1,6 +1,7 @@
 import {
   afterRenderEffect,
   Component,
+  DestroyRef,
   type ElementRef,
   inject,
   input,
@@ -8,6 +9,7 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
+import { type JSAnimation } from 'animejs';
 
 import { type CatalogItem, type PercentChip } from '../../core/api/models';
 import { AudioService } from '../../core/audio/audio-service';
@@ -48,7 +50,14 @@ export class AmountPicker {
   private readonly burst = viewChild.required(PixelBurst);
   private readonly field = viewChild.required(TextField);
 
+  private captionAnimation: JSAnimation | null = null;
+  private stageAnimation: JSAnimation | null = null;
+
   constructor() {
+    inject(DestroyRef).onDestroy(() => {
+      this.captionAnimation?.cancel();
+      this.stageAnimation?.cancel();
+    });
     let shownCaption: string | null = null;
     let wasOverkill: boolean | null = null;
     let owner: AmountState | null = null;
@@ -62,7 +71,11 @@ export class AmountPicker {
             this.celebrateOverkill();
           });
         } else if (text !== shownCaption) {
-          this.motion.play(this.caption().nativeElement, { scale: [0.94, 1], ease: springFast() });
+          this.captionAnimation?.cancel();
+          this.captionAnimation = this.motion.play(this.caption().nativeElement, {
+            scale: [0.94, 1],
+            ease: springFast(),
+          });
         }
       }
       owner = state;
@@ -105,7 +118,8 @@ export class AmountPicker {
     // Valores a 1 centavo do preço podem arredondar para 100%, mas já são Overkill.
     this.audio.playCoin(Math.max(101, this.state().percent() ?? 101));
     this.burst().fire(26, 170);
-    this.motion.play(this.stage().nativeElement, {
+    this.stageAnimation?.cancel();
+    this.stageAnimation = this.motion.play(this.stage().nativeElement, {
       scale: [1.12, 1],
       rotate: [-3, 0],
       ease: springDefault(),

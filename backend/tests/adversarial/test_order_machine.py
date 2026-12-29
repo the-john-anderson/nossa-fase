@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, Final, override
 from uuid import uuid4
 
 import pytest
@@ -25,11 +25,13 @@ from app.application.mural import MuralService
 from app.domain.errors import OrderPendingError
 from app.domain.models import (
     ANONYMOUS_NICKNAME,
+    PAYMENT_EMAILS,
     EmailKind,
     ImmortalTier,
     OrderStatus,
     PaymentEvent,
     PaymentEventKind,
+    PaymentMethod,
 )
 from app.domain.money import CENT
 from app.infra.catalog import load_catalog
@@ -40,14 +42,41 @@ from app.infra.db.mural import SqliteMuralRepository
 from app.infra.payments.mock import MockPaymentGateway
 from tests.adversarial.support import place
 from tests.conftest import World, build_world, default_capabilities
-from tests.factories import CardPaymentFactory, PaymentEventFactory, PlaceOrderFactory
+from tests.factories import (
+    CardPaymentFactory,
+    PaymentEventFactory,
+    PlaceOrderFactory,
+    order_with,
+    two_cards_payment,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Coroutine
 
-    from app.domain.models import Order, OrderId
+    from app.domain.models import Catalog, Order, OrderId, Payment
 
 _LISTING_LIMIT = 100
+_GIFTS: Final = Decimal("320.00")
+_PAYMENTS: Final = (
+    (PaymentMethod.PIX, 1),
+    (PaymentMethod.BOLETO, 1),
+    (PaymentMethod.TWO_CARDS, 1),
+    (PaymentMethod.CREDIT_CARD, 1),
+    (PaymentMethod.CREDIT_CARD, 3),
+    (PaymentMethod.CREDIT_CARD, 7),
+)
+
+
+def _payment(method: PaymentMethod, installments: int, total: Decimal) -> Payment:
+    match method:
+        case PaymentMethod.PIX | PaymentMethod.BOLETO:
+            return order_with({"method": method.value}).payment
+        case PaymentMethod.TWO_CARDS:
+            return order_with(two_cards_payment(amounts=("100.00", f"{total - 100:.2f}"))).payment
+        case PaymentMethod.CREDIT_CARD:
+            return CardPaymentFactory.build(installments=installments)
+        case PaymentMethod.PIX_AUTOMATIC:
+            return order_with({"method": "pix_automatic", "installments": installments}).payment
 
 
 @dataclass
@@ -57,19 +86,42 @@ class Expected:
     order: Order
     status: OrderStatus = OrderStatus.PENDING
     times_paid: int = 0
+    wakes: int = 0
     hidden: bool = False
     anonymized_at: datetime | None = None
-    emails: frozenset[EmailKind] = frozenset()
+    # Quais dos dois cartões já devolveram o dinheiro.
+    returned: frozenset[int] = frozenset()
+    boleto_email: bool = False
+    emails: frozenset[EmailKind] = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.emails = frozenset({EmailKind.BOLETO_ISSUED}) if self.boleto_email else frozenset()
+
+    def apply_to_card(self, kind: PaymentEventKind, position: int, *, matches_card: bool = True) -> bool:
+        """O aviso de um só cartão conta apenas quando devolve dinheiro, e só os dois juntos mudam o pedido."""
+        if (
+            not matches_card
+            or self.status is not OrderStatus.PAID
+            or kind not in {PaymentEventKind.REFUNDED, PaymentEventKind.DISPUTED}
+        ):
+            return False
+        self.returned |= {position}
+        return len(self.returned) == len(self.order.cards) and self.apply(kind, right_value=True)
 
     def apply(self, kind: PaymentEventKind, *, right_value: bool) -> bool:
         before = self.status
-        if kind is PaymentEventKind.REFUNDED:
+        if kind in {PaymentEventKind.REFUNDED, PaymentEventKind.DISPUTED}:
             self.status = OrderStatus.REFUNDED
+            # Na contestação quem devolve é a operadora, e o site não diz que devolveu.
+            if kind is PaymentEventKind.REFUNDED and before is OrderStatus.PAID and self.anonymized_at is None:
+                self.emails |= {EmailKind.REFUND_DONE}
+                self.wakes += 1
         elif kind is PaymentEventKind.PAID and right_value and before not in {OrderStatus.PAID, OrderStatus.REFUNDED}:
             self.status = OrderStatus.PAID
             self.times_paid += 1
+            self.wakes += 1
             # Sem os dados do convidado, só o casal é avisado.
-            self.emails = frozenset({EmailKind.COUPLE_ALERT} if self.anonymized_at else EmailKind)
+            self.emails |= {EmailKind.COUPLE_ALERT} if self.anonymized_at else set(PAYMENT_EMAILS)
         elif kind is PaymentEventKind.EXPIRED and before is OrderStatus.PENDING:
             self.status = OrderStatus.EXPIRED
         elif kind is PaymentEventKind.DECLINED and before is OrderStatus.PENDING:
@@ -97,10 +149,9 @@ class OrderMachine(RuleBasedStateMachine):
         super().__init__()
         self.runner: asyncio.Runner = asyncio.Runner()
         self.folder: tempfile.TemporaryDirectory[str] = tempfile.TemporaryDirectory()
-        self.database: Database = Database(Path(self.folder.name) / "pokemart.db")
-        self.world: World = build_world(
-            self.database, load_catalog(Settings().catalog_path), MockPaymentGateway(default_capabilities())
-        )
+        self.database: Database = Database(Path(self.folder.name) / "nossafase.db")
+        self.catalog: Catalog = load_catalog(Settings().catalog_path)
+        self.world: World = build_world(self.database, self.catalog, MockPaymentGateway(default_capabilities()))
         self.mural: SqliteMuralRepository = SqliteMuralRepository(self.database)
         self.book: Book = Book()
 
@@ -115,20 +166,25 @@ class OrderMachine(RuleBasedStateMachine):
         target=placed,
         tier=st.sampled_from(ImmortalTier),
         nickname=st.sampled_from(["Tia do Pavê", None]),
-        installments=st.sampled_from([0, 1, 3, 7]),
+        payment=st.sampled_from(_PAYMENTS),
     )
-    def place_order(self, tier: ImmortalTier, nickname: str | None, installments: int) -> OrderId:
+    def place_order(self, tier: ImmortalTier, nickname: str | None, payment: tuple[PaymentMethod, int]) -> OrderId:
         has_message = tier is not ImmortalTier.NONE
         command = PlaceOrderFactory.build(
             immortal_tier=tier,
             message="Felicidades!" if has_message else None,
             nickname=nickname if has_message else None,
         )
-        if installments:
-            payment = CardPaymentFactory.build(installments=installments)
-            command = command.model_copy(update={"payment": payment})
-        order = self.run(place(self.world, command))
-        self.book.orders[order.id] = Expected(order)
+        total = _GIFTS + self.catalog.immortal_price(tier)
+        same_address_boletos = sum(
+            EmailKind.BOLETO_ISSUED in item.emails
+            and item.order.payer_email is not None
+            and item.order.payer_email.lower() == command.payer.email.lower()
+            for item in self.book.orders.values()
+        )
+        order = self.run(place(self.world, command.model_copy(update={"payment": _payment(*payment, total)})))
+        boleto_email = order.method is PaymentMethod.BOLETO and same_address_boletos < 3
+        self.book.orders[order.id] = Expected(order, boleto_email=boleto_email)
         return order.id
 
     @rule(
@@ -137,22 +193,42 @@ class OrderMachine(RuleBasedStateMachine):
         kind=st.sampled_from(PaymentEventKind),
         off_by=st.sampled_from(["0.00", "0.00", "0.00", "-100.00", "1000.00", "1e9999999"]),
         by_gateway_id=st.booleans(),
+        card=st.sampled_from([1, 2, None]),
+        other_charge=st.booleans(),
     )
     def deliver_event(
-        self, order_id: OrderId, kind: PaymentEventKind, off_by: str, *, by_gateway_id: bool
+        self,
+        order_id: OrderId,
+        kind: PaymentEventKind,
+        off_by: str,
+        card: int | None,
+        *,
+        by_gateway_id: bool,
+        other_charge: bool,
     ) -> PaymentEvent:
         expected = self.book.orders[order_id]
         order = expected.order
         share = (order.total / order.installments).quantize(CENT)
         value = share + Decimal(off_by) if "e" not in off_by else Decimal(off_by)
+        card_share = next((item for item in order.cards if item.position == card), None) if order.cards else None
+        if card_share is not None:
+            payment_id = "pay_reserva_antiga" if other_charge else card_share.payment_id
+            installment_id = None if other_charge else card_share.installment_id
+            event_order_id: OrderId | None = order_id
+        else:
+            payment_id = order.gateway_payment_id
+            installment_id = order.gateway_installment_id
+            event_order_id = None if by_gateway_id else order_id
         event = PaymentEventFactory.build(
             event_id=f"evt_{uuid4()}",
             kind=kind,
             value=value,
-            order_id=None if by_gateway_id else order_id,
-            payment_id=order.gateway_payment_id,
+            order_id=event_order_id,
+            payment_id=payment_id,
+            installment_id=installment_id,
+            card_position=card if order.cards else None,
         )
-        self._deliver(event, order_id)
+        self._deliver(event, order_id, matches_card=not other_charge)
         return event
 
     @rule(event=events, order_id=placed)
@@ -169,6 +245,14 @@ class OrderMachine(RuleBasedStateMachine):
         assert self.run(self.world.payment_events.handle(event)) is None
         self.book.delivered.add(event.event_id)
         return event
+
+    @rule()
+    def capture_cards(self) -> None:
+        # A rotina cobra de uma vez todos os pedidos divididos que ainda esperam.
+        self.run(self.world.card_capture.process_due())
+        for expected in self.book.orders.values():
+            if expected.order.cards and expected.status is OrderStatus.PENDING:
+                self.book.changes += expected.apply(PaymentEventKind.PAID, right_value=True)
 
     @rule(order_id=placed, hidden=st.booleans())
     def moderate(self, order_id: OrderId, *, hidden: bool) -> None:
@@ -202,6 +286,7 @@ class OrderMachine(RuleBasedStateMachine):
             assert stored.total == expected.order.total
             assert stored.lines == expected.order.lines
             assert stored.gateway_payment_id == expected.order.gateway_payment_id
+            assert stored.cards == expected.order.cards
 
     @invariant()
     def only_the_anonymized_orders_lose_their_data(self) -> None:
@@ -209,11 +294,11 @@ class OrderMachine(RuleBasedStateMachine):
             stored = self.run(self.world.orders.get(order_id))
             assert stored is not None
             assert stored.anonymized_at == expected.anonymized_at
-            texts = (stored.payer_name, stored.payer_email, stored.nickname, stored.message, stored.pix)
+            texts = (stored.payer_name, stored.payer_email, stored.nickname, stored.message, stored.pix, stored.boleto)
             order = expected.order
-            # O código Pix só fica guardado enquanto o pedido espera o pagamento.
-            pix = order.pix if stored.status is OrderStatus.PENDING else None
-            original = (order.payer_name, order.payer_email, order.nickname, order.message, pix)
+            # O código Pix e o boleto só ficam guardados enquanto o pedido espera o pagamento.
+            codes = (order.pix, order.boleto) if stored.status is OrderStatus.PENDING else (None, None)
+            original = (order.payer_name, order.payer_email, order.nickname, order.message, *codes)
             assert texts == (original if expected.anonymized_at is None else (None,) * len(original))
             assert bool(self.run(self.world.orders.token_hashes(order_id))) is (expected.anonymized_at is None)
 
@@ -255,7 +340,7 @@ class OrderMachine(RuleBasedStateMachine):
     @invariant()
     def followers_are_notified_once_per_change(self) -> None:
         assert len(self.world.signals.notified) == self.book.changes
-        assert self.world.signals.wakes == sum(expected.times_paid for expected in self.book.orders.values())
+        assert self.world.signals.wakes == sum(expected.wakes for expected in self.book.orders.values())
 
     @override
     def teardown(self) -> None:
@@ -263,11 +348,14 @@ class OrderMachine(RuleBasedStateMachine):
         self.runner.close()
         self.folder.cleanup()
 
-    def _deliver(self, event: PaymentEvent, order_id: OrderId) -> None:
+    def _deliver(self, event: PaymentEvent, order_id: OrderId, *, matches_card: bool = True) -> None:
         expected = self.book.orders[order_id]
         share = expected.order.total / expected.order.installments
         value = event.value or Decimal(0)
-        changed = expected.apply(event.kind, right_value=value.adjusted() < 6 and abs(value - share) < CENT)
+        if event.card_position is not None:
+            changed = expected.apply_to_card(event.kind, event.card_position, matches_card=matches_card)
+        else:
+            changed = expected.apply(event.kind, right_value=value.adjusted() < 6 and abs(value - share) < CENT)
         status = self.run(self.world.payment_events.handle(event))
         assert status is (expected.status if changed else None)
         self.book.delivered.add(event.event_id)

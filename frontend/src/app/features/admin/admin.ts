@@ -1,14 +1,16 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, computed, inject, signal } from '@angular/core';
 
 import { Chip } from '../../shared';
 import { AdminModeration } from './admin-moderation';
 import { AdminOrders } from './admin-orders';
+import { AdminRefundsView } from './admin-refunds';
 import { AdminSummaryView } from './admin-summary';
 import { AdminSummaryState } from './admin-summary-state';
 
 const VIEWS = [
   { id: 'summary', label: 'Resumo' },
   { id: 'orders', label: 'Contribuições' },
+  { id: 'refunds', label: 'Devoluções' },
   { id: 'mural', label: 'Mural' },
 ] as const;
 
@@ -16,7 +18,7 @@ type ViewId = (typeof VIEWS)[number]['id'];
 
 @Component({
   selector: 'app-admin',
-  imports: [AdminModeration, AdminOrders, AdminSummaryView, Chip],
+  imports: [AdminModeration, AdminOrders, AdminRefundsView, AdminSummaryView, Chip],
   providers: [AdminSummaryState],
   template: `
     <div class="page py-8 sm:py-12">
@@ -33,6 +35,9 @@ type ViewId = (typeof VIEWS)[number]['id'];
             (click)="view.set(option.id)"
           >
             {{ option.label }}
+            @if (option.id === 'refunds' && openRefunds() > 0) {
+              ({{ openRefunds() }}<span class="sr-only"> esperando vocês</span>)
+            }
           </button>
         }
       </nav>
@@ -42,6 +47,9 @@ type ViewId = (typeof VIEWS)[number]['id'];
         }
         @case ('orders') {
           <app-admin-orders />
+        }
+        @case ('refunds') {
+          <app-admin-refunds />
         }
         @case ('mural') {
           <app-admin-moderation />
@@ -54,7 +62,10 @@ export class Admin {
   protected readonly views = VIEWS;
   protected readonly view = signal<ViewId>('summary');
 
+  private readonly summary = inject(AdminSummaryState);
+  protected readonly openRefunds = computed(() => this.summary.summary()?.open_refunds ?? 0);
+
   constructor() {
-    void inject(AdminSummaryState).load();
+    void this.summary.load();
   }
 }

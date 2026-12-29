@@ -24,7 +24,7 @@ RUN SITE_URL="$SITE_URL" \
     LEGAL_CONTACT_PHONE="$LEGAL_CONTACT_PHONE" \
     npm run build \
     && mkdir /out \
-    && cp -a dist/poke-mart/browser /out/html \
+    && cp -a dist/nossa-fase/browser /out/html \
     && node nginx/csp.mjs /out/html /out/csp.conf \
     && find /out -type d -exec chmod 0755 {} + \
     && find /out -type f -exec chmod 0644 {} +

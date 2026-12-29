@@ -1,7 +1,7 @@
 [project]
-name = "pokemart-casamento"
+name = "nossa-fase"
 version = "1.0.0"
-description = "API da Poké Mart de Casamento (John & Laila, 29/05/2027)"
+description = "API do Nossa Fase (John & Laila, 29/05/2027)"
 # Python 3.15: há wheels linux/amd64 cp315 de pydantic-core, orjson, uvloop, httptools, asyncpg, psycopg-binary,
 # oracledb, cryptography e coverage (verificado em 2026-12-22), então o fallback 3.13 não é necessário.
 # O orjson não é usado: a 3.13.0, a mais nova, tem falhas de memória sem correção (PYSEC-2026-4403 a 4406).
@@ -181,17 +181,19 @@ ignore_decorators = ["@router.*", "@field_validator", "@model_validator", "@app.
 ignore_names = [
     "model_config",
     # Campos que só o JSON de saída lê.
+    "charge_id",
     "description",
+    "installments_paid",
     "methods",
     "overkill_caption",
     "paid_total",
     "percent",
     "received",
+    "received_total",
     "sandbox",
     "sprite",
     "tagline",
     # Valores de enum que chegam pelo banco ou pelo ambiente.
-    "COUPLE_ALERT",
     "TEST",
     # Atributos lidos pela biblioteca padrão (sqlite3 e logging).
     "handlers",

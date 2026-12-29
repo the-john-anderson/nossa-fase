@@ -14,7 +14,7 @@ const HOME_PAGES = ['index.html', 'lojinha/index.html', 'mural/index.html'];
 const PRERENDERED = [...HOME_PAGES, PRIVACY, TERMS];
 /** Seletor do componente da página inicial, que o Angular mantém no JavaScript do build. */
 const HOME_MARK = /\[\[["'`]app-home["'`]\]\]/;
-const outDir = fileURLToPath(new URL('../dist/poke-mart/browser/', import.meta.url));
+const outDir = fileURLToPath(new URL('../dist/nossa-fase/browser/', import.meta.url));
 
 const files = (await readdir(outDir, { recursive: true })).map((file) =>
   file.replaceAll('\\', '/'),
@@ -84,7 +84,7 @@ for (const file of HOME_PAGES) {
 // A Política de Privacidade promete a lista completa do que o site grava no navegador.
 const storageKeys = new Set();
 for (const script of scripts.values()) {
-  for (const [, key] of script.matchAll(/["'`](pokemart\.[a-z][a-z.-]*)["'`]/g)) {
+  for (const [, key] of script.matchAll(/["'`](nossafase\.[a-z][a-z.-]*)["'`]/g)) {
     storageKeys.add(key);
   }
 }
@@ -92,7 +92,7 @@ const undeclared = [...storageKeys].filter((key) => !pages.get(PRIVACY).includes
 if (storageKeys.size === 0 || undeclared.length > 0) {
   throw new Error(
     storageKeys.size === 0
-      ? 'Nenhuma chave "pokemart." encontrada no JavaScript: a conferência de /privacidade parou de funcionar.'
+      ? 'Nenhuma chave "nossafase." encontrada no JavaScript: a conferência de /privacidade parou de funcionar.'
       : `Falta declarar em /privacidade o que o site grava no navegador: ${undeclared.join(', ')}. ` +
           'A lista fica em src/app/features/legal/privacy-tables.ts.',
   );

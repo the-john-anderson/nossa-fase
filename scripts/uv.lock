@@ -191,7 +191,7 @@ wheels = [
 ]
 
 [[package]]
-name = "pokemart-scripts"
+name = "nossafase-scripts"
 version = "1.0.0"
 source = { virtual = "." }
 dependencies = [

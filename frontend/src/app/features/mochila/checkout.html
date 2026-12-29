@@ -27,8 +27,8 @@
       </p>
       <p>
         <strong>Uso dos seus dados.</strong> Nome civil, CPF e e-mail são usados apenas para
-        processar o pagamento no Asaas, enviar o recibo e informar aos noivos quem enviou o
-        presente. Nunca aparecem no mural público.
+        processar o pagamento no Asaas, enviar o recibo e, no boleto, o código para pagar, e
+        informar aos noivos quem enviou o presente. Nunca aparecem no mural público.
       </p>
     </div>
   </header>
@@ -134,7 +134,7 @@
             inputMode="email"
             autocomplete="email"
             data-testid="email"
-            [last]="method() === 'pix'"
+            [last]="!isCard()"
             [formField]="form.email"
           />
         </div>
@@ -143,118 +143,156 @@
       <fieldset>
         <legend>Forma de pagamento</legend>
         <div class="methods">
-          @for (option of payment()?.methods; track option) {
+          @for (option of options(); track option.method) {
             <label class="method">
               <input
                 type="radio"
                 name="method"
-                [value]="option"
-                [checked]="method() === option"
-                (change)="choose(option)"
+                [value]="option.method"
+                [checked]="method() === option.method"
+                [disabled]="option.disabled"
+                [attr.aria-describedby]="
+                  methodProblem() && method() === option.method ? 'method-erro' : null
+                "
+                (change)="choose(option.method)"
               />
               <span>
-                @if (option === 'pix') {
-                  <strong>Pix</strong>
-                  <small>QR Code e código Copia e Cola na próxima tela</small>
-                } @else {
-                  <strong>Cartão de crédito</strong>
-                  <small>{{
-                    longestPlan() === 1 ? 'À vista' : 'Em até ' + longestPlan() + 'x sem juros'
-                  }}</small>
-                }
+                <strong>{{ option.title }}</strong>
+                <small>{{ option.hint }}</small>
               </span>
-              <app-pay-icon [name]="option === 'pix' ? 'qr' : 'card'" />
+              <app-pay-icon [name]="option.icon" />
             </label>
           }
         </div>
+        @if (methodProblem(); as message) {
+          <p id="method-erro" class="field-error">{{ message }}</p>
+        }
       </fieldset>
 
-      @if (method() === 'credit_card') {
-        <fieldset>
-          <legend>Dados do cartão</legend>
-          <app-payment-field
-            label="Número do cartão"
-            inputMode="numeric"
-            autocomplete="cc-number"
-            data-testid="card-number"
-            [pmInputMask]="maskCardNumber"
-            [formField]="form.card.number"
-          >
-            <app-card-brand-badge fieldSuffix [brand]="brand()" />
-          </app-payment-field>
-          <app-payment-field
-            label="Nome impresso no cartão"
-            autocomplete="cc-name"
-            data-testid="card-holder"
-            [formField]="form.card.holder_name"
-          />
-          <div class="pair even">
-            <app-payment-field
-              label="Validade"
-              hint="Formato: MM/AA"
-              inputMode="numeric"
-              autocomplete="cc-exp"
-              data-testid="card-expiry"
-              [pmInputMask]="maskExpiry"
-              [formField]="form.card.expiry"
-            />
-            <app-payment-field
-              label="Código CVV"
-              inputMode="numeric"
-              autocomplete="cc-csc"
-              data-testid="card-cvv"
-              [hint]="cvvHint()"
-              [pmInputMask]="maskCvv"
-              [formField]="form.card.cvv"
-            />
-          </div>
-          <div class="pair even">
-            <app-payment-field
-              label="CEP da fatura"
-              hint="Formato: 00000-000"
-              inputMode="numeric"
-              autocomplete="billing postal-code"
-              data-testid="postal-code"
-              [pmInputMask]="maskPostalCode"
-              [formField]="form.card.postal_code"
-            />
-            <app-payment-field
-              label="Número do endereço"
-              hint="O mesmo da fatura"
-              data-testid="address-number"
-              [formField]="form.card.address_number"
-            />
-          </div>
-          <app-payment-field
-            label="Telefone com DDD"
-            hint="Formato: (11) 99999-9999"
-            inputMode="tel"
-            autocomplete="tel-national"
-            data-testid="phone"
-            last
-            [pmInputMask]="maskPhone"
-            [formField]="form.card.phone"
-          />
-          <div class="installments">
-            <label for="parcelas">Parcelas</label>
-            <select
-              id="parcelas"
-              name="installments"
-              aria-describedby="parcelas-dica"
-              [value]="'' + installments()"
-              (change)="chooseInstallments($event)"
-            >
-              @for (choice of installmentChoices(); track choice.count) {
-                <option [value]="'' + choice.count" [selected]="choice.count === installments()">
-                  {{ choice.label }}
-                </option>
-              }
-            </select>
-            <p id="parcelas-dica" class="note">
-              @if (plan()?.uneven) {
-                A diferença de centavos da divisão entra em uma das parcelas.
-              }
+      @if (isPixAuto()) {
+        <fieldset data-testid="pix-automatic-section">
+          <legend>Parcelamento no Pix Automático</legend>
+          @if (pixAutoPlan(); as plan) {
+            <div class="pix-auto-stack">
+              <app-installments-field
+                controlId="parcelas-pix-auto"
+                unevenNote="Os centavos da divisão entram na 1ª parcela."
+                data-testid="pix-auto-installments"
+                [formField]="form.pix_auto_installments"
+                [choices]="pixAutoChoices()"
+              />
+              <div class="pix-auto-disclosure" data-testid="pix-auto-disclosure">
+                <h3>Resumo da autorização mensal</h3>
+                <dl>
+                  <div>
+                    <dt>1ª parcela agora (via QR Code)</dt>
+                    <dd>{{ plan.first | brl }}</dd>
+                  </div>
+                  <div>
+                    <dt>Próximas parcelas (débito automático)</dt>
+                    <dd>
+                      {{
+                        plan.count - 1 === 1
+                          ? '1 parcela mensal de '
+                          : plan.count - 1 + ' parcelas mensais de '
+                      }}{{ plan.rest | brl }}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Total</dt>
+                    <dd>{{ draft.total() | brl }} (sem juros)</dd>
+                  </div>
+                  <div>
+                    <dt>Término previsto</dt>
+                    <dd>{{ pixAutoEndMonth() }}</dd>
+                  </div>
+                </dl>
+                <p>
+                  Ao pagar a 1ª parcela no QR Code, você autoriza o débito automático mensal das
+                  próximas parcelas. Você pode cancelar as próximas parcelas a qualquer momento no
+                  aplicativo do seu banco.
+                </p>
+              </div>
+            </div>
+          } @else {
+            <p class="note">
+              O valor atual está abaixo do mínimo para parcelar no Pix Automático. Escolha outra
+              forma de pagamento ou aumente o valor dos presentes.
             </p>
+          }
+        </fieldset>
+      }
+
+      @if (isCard()) {
+        <app-card-fields
+          data-testid="first-card"
+          [legend]="isSplit() ? 'Primeiro cartão' : 'Dados do cartão'"
+          [section]="isSplit() ? 'section-cartao1' : ''"
+          [card]="form.first"
+          [choices]="first.choices()"
+        >
+          @if (isSplit()) {
+            <app-payment-field
+              label="Valor no primeiro cartão"
+              inputMode="numeric"
+              prefix="R$"
+              data-testid="first-amount"
+              [hint]="'O segundo cartão paga o restante: ' + (second.amount() | brl)"
+              [pmInputMask]="maskAmount"
+              [formField]="form.first_amount"
+              (input)="amountTyped.set(true)"
+              (focusin)="editingAmount.set(true)"
+              (focusout)="editingAmount.set(false)"
+            />
+          }
+        </app-card-fields>
+        @if (isSplit()) {
+          <app-card-fields
+            data-testid="second-card"
+            legend="Segundo cartão"
+            section="section-cartao2"
+            [card]="form.second"
+            [choices]="second.choices()"
+          >
+            <p class="share">
+              Valor no segundo cartão
+              <strong data-testid="second-amount">{{ second.amount() | brl }}</strong>
+            </p>
+          </app-card-fields>
+        }
+        <fieldset>
+          <legend>Dados da fatura</legend>
+          @if (isSplit()) {
+            <p class="note">Os mesmos para os dois cartões.</p>
+          }
+          <div class="stack">
+            <div class="pair even">
+              <app-payment-field
+                label="CEP da fatura"
+                hint="Formato: 00000-000"
+                inputMode="numeric"
+                autocomplete="billing postal-code"
+                data-testid="postal-code"
+                [pmInputMask]="maskPostalCode"
+                [formField]="form.billing.postal_code"
+              />
+              <app-payment-field
+                label="Número do endereço"
+                hint="O mesmo da fatura"
+                data-testid="address-number"
+                [formField]="form.billing.address_number"
+              />
+            </div>
+            <app-payment-field
+              label="Telefone com DDD"
+              hint="Formato: (11) 99999-9999"
+              inputMode="tel"
+              autocomplete="tel-national"
+              data-testid="phone"
+              last
+              [pmInputMask]="maskPhone"
+              [formField]="form.billing.phone"
+            />
           </div>
         </fieldset>
       }
@@ -285,18 +323,14 @@
           >.
         </label>
         @if (termsProblem(); as message) {
-          <p id="accept-terms-erro" class="consent-error">{{ message }}</p>
+          <p id="accept-terms-erro" class="field-error">{{ message }}</p>
         }
       </div>
       <button pmButton type="submit" size="lg" data-testid="pay" [loading]="sending()">
-        {{ method() === 'pix' ? 'Gerar código Pix' : 'Pagar ' + (draft.total() | brl) }}
+        {{ payLabel() }}
       </button>
       <p class="note" role="status">
-        {{
-          sending()
-            ? 'Processando. Não feche esta página.'
-            : 'O recibo é enviado por e-mail depois da confirmação do pagamento.'
-        }}
+        {{ sending() ? 'Processando. Não feche esta página.' : receiptNote() }}
       </p>
     </div>
   </form>

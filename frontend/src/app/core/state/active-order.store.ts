@@ -10,7 +10,7 @@ import { MochilaStore } from './mochila.store';
 import { type MessageFields, OrderDraftStore } from './order-draft.store';
 import { PaymentAttemptStore } from './payment-attempt.store';
 
-export const ACTIVE_ORDER_STORAGE_KEY = 'pokemart.pedido';
+export const ACTIVE_ORDER_STORAGE_KEY = 'nossafase.pedido';
 
 const storedDecoder = object({
   version: oneOf(['1']),

@@ -99,10 +99,19 @@ export async function fillPayer(page: Page): Promise<void> {
 }
 
 export async function fillCard(page: Page, number: string): Promise<void> {
-  await page.getByLabel('Número do cartão').pressSequentially(number);
-  await page.getByLabel('Nome impresso no cartão').fill('MARIA C TESTE');
-  await page.getByLabel('Validade').pressSequentially('1240');
-  await page.getByLabel('Código CVV').fill(number === CARDS.amex ? '1234' : '123');
+  await fillCardFields(page, number);
+  await fillBilling(page);
+}
+
+/** Só os campos do cartão. Com dois cartões, `block` é o grupo de um deles. */
+export async function fillCardFields(block: Page | Locator, number: string): Promise<void> {
+  await block.getByLabel('Número do cartão').pressSequentially(number);
+  await block.getByLabel('Nome impresso no cartão').fill('MARIA C TESTE');
+  await block.getByLabel('Validade').pressSequentially('1240');
+  await block.getByLabel('Código CVV').fill(number === CARDS.amex ? '1234' : '123');
+}
+
+export async function fillBilling(page: Page): Promise<void> {
   await page.getByLabel('CEP da fatura').pressSequentially('01310100');
   await page.getByLabel('Número do endereço').fill('100');
   await page.getByLabel('Telefone com DDD').pressSequentially('11999998888');
@@ -127,7 +136,11 @@ export interface OrderBody {
   readonly nickname: string | null;
   readonly privacy_version: string;
   readonly lines: readonly { readonly item_id: string; readonly amount: string }[];
-  readonly payment: { readonly method: string; readonly installments?: number };
+  readonly payment: {
+    readonly method: string;
+    readonly installments?: number;
+    readonly cards?: readonly { readonly amount: string; readonly installments: number }[];
+  };
 }
 
 /** Clica em pagar e devolve o corpo que o navegador mandou. */
@@ -146,6 +159,17 @@ export function orderIdOf(page: Page): string {
 export async function chooseCard(page: Page): Promise<void> {
   await page.getByRole('radio', { name: /^Cartão de crédito/ }).check();
   await expect(page.getByLabel('Número do cartão')).toBeVisible();
+}
+
+/** Escolhe "Dois cartões" e devolve o grupo de campos de cada um. */
+export async function chooseTwoCards(
+  page: Page,
+): Promise<{ readonly first: Locator; readonly second: Locator }> {
+  await page.getByRole('radio', { name: /^Dois cartões/ }).check();
+  const first = page.getByRole('group', { name: 'Primeiro cartão' });
+  const second = page.getByRole('group', { name: 'Segundo cartão' });
+  await expect(second).toBeVisible();
+  return { first, second };
 }
 
 export type TierId = 'common' | 'gold' | 'legendary';
@@ -226,12 +250,12 @@ export async function expectNoTrace(page: Page, trail: PageTrail): Promise<void>
   }
   // Só as chaves descritas na Política de Privacidade: dado novo guardado precisa passar por lá.
   const known = [
-    'pokemart.audio.mudo',
-    'pokemart.audio.sem-musica',
-    'pokemart.mochila',
-    'pokemart.pedido',
-    'pokemart.start',
-    'pokemart.tentativa',
+    'nossafase.audio.mudo',
+    'nossafase.audio.sem-musica',
+    'nossafase.mochila',
+    'nossafase.pedido',
+    'nossafase.start',
+    'nossafase.tentativa',
   ];
   const keys = [...kept.local, ...kept.session].map(([key]) => key);
   expect(keys.filter((key) => !known.includes(key))).toEqual([]);

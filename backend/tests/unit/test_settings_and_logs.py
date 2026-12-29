@@ -50,17 +50,27 @@ def _production(**changes: object) -> dict[str, object]:
 def test_development_starts_without_configuration() -> None:
     settings = Settings()
     assert settings.payment_provider == settings.email_provider == "mock"
+    assert settings.boleto_emails_per_day == 30
     assert settings.catalog_path.exists()
 
 
 def test_the_public_contact_is_optional(monkeypatch: pytest.MonkeyPatch) -> None:
     """O compose passa a variável vazia quando ninguém a preencheu."""
-    for name in ("POKEMART_SITE_URL", "POKEMART_CONTACT_EMAIL"):
+    for name in ("NOSSAFASE_SITE_URL", "NOSSAFASE_CONTACT_EMAIL", "NOSSAFASE_CONTACT_PHONE"):
         monkeypatch.setenv(name, "")
     settings = Settings()
-    assert (settings.site_url, settings.contact_email) == (None, None)
-    monkeypatch.setenv("POKEMART_SITE_URL", "http://localhost:8080/")
+    assert (settings.site_url, settings.contact_email, settings.contact_phone) == (None, None, None)
+    monkeypatch.setenv("NOSSAFASE_SITE_URL", "http://localhost:8080/")
     assert Settings().site_url == "http://localhost:8080"
+
+
+@pytest.mark.parametrize("phone", ["(21) 91234-5678", "21912345678", " 21 91234 5678 "])
+def test_the_contact_phone_is_a_mobile_with_area_code(phone: str) -> None:
+    """Vira link do WhatsApp no recibo, com as grafias que o build do site também aceita."""
+    assert Settings.model_validate({"contact_phone": phone}).contact_phone == "(21) 91234-5678"
+    for wrong in ("91234-5678", "(21) 1234-5678", "+55 21 91234-5678", "(01) 91234-5678"):
+        with pytest.raises(ValidationError):
+            _ = Settings.model_validate({"contact_phone": wrong})
 
 
 def test_production_accepts_a_complete_configuration() -> None:
@@ -115,6 +125,7 @@ def test_production_accepts_a_complete_configuration() -> None:
         {"environment": "prod"},
         {"max_body_bytes": 0},
         {"rate_limit_orders": 0},
+        {"boleto_emails_per_day": 0},
         {"desconhecido": 1},
     ],
 )
@@ -141,7 +152,9 @@ def test_production_requires_explicit_values(missing: str) -> None:
         _ = Settings.model_validate(values)
 
 
-@pytest.mark.parametrize("sender", ["lojinha@loja.test", "Lojinha <lojinha@loja.test>", "Poké Mart <a@mail.loja.test>"])
+@pytest.mark.parametrize(
+    "sender", ["lojinha@loja.test", "Lojinha <lojinha@loja.test>", "Estação Nossa Fase <a@mail.loja.test>"]
+)
 def test_production_accepts_a_real_sender(sender: str) -> None:
     assert Settings.model_validate(_production(email_from=sender)).email_from == sender
 
@@ -171,7 +184,7 @@ def test_a_malformed_sender_is_refused_at_startup(sender: str) -> None:
     [
         "Lojinha <lojinha@example.com>",
         "lojinha@Mail.Example.com",
-        "Poké Mart de Casamento <lojinha@seu-dominio.example>",
+        "Nossa Fase <lojinha@seu-dominio.example>",
     ],
 )
 def test_production_refuses_the_sender_of_the_template(sender: str) -> None:

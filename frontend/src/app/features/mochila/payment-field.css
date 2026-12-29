@@ -46,6 +46,12 @@ label {
   outline-color: var(--md-error);
 }
 
+.prefix {
+  padding-left: 0.875rem;
+  color: var(--md-on-surface-variant);
+  font-weight: 600;
+}
+
 input {
   flex: 1;
   min-width: 0;

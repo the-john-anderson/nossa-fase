@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import pytest
 
-from app.domain.models import ChargeState, EmailKind, OrderStatus, PaymentEventKind
+from app.domain.models import PAYMENT_EMAILS, ChargeState, OrderStatus, PaymentEventKind
 from app.infra.db.database import Database
 from app.infra.db.rows import fetch_all
 from tests.adversarial.support import ScriptedGateway, as_object, order_id_of, place, submit
@@ -71,7 +71,7 @@ async def test_a_burst_of_the_same_webhook_pays_once(client: httpx.AsyncClient, 
     assert {response.status_code for response in responses} == {200}
     assert world.signals.notified == [order.id]
     assert await _count(world, "webhook_events") == 1
-    assert await _count(world, "email_outbox") == len(EmailKind)
+    assert await _count(world, "email_outbox") == len(PAYMENT_EMAILS)
     assert await _count(world, "mural_entries") == 1
 
 
@@ -85,7 +85,7 @@ async def test_different_events_for_one_payment_across_processes_pay_once(twins:
     )
     assert [status for status in results if status is not None] == [OrderStatus.PAID]
     assert await _count(twins[1], "webhook_events") == BURST
-    assert await _count(twins[1], "email_outbox") == len(EmailKind)
+    assert await _count(twins[1], "email_outbox") == len(PAYMENT_EMAILS)
 
 
 async def test_payment_racing_a_refund_always_ends_refunded(twins: tuple[World, World]) -> None:

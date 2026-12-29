@@ -1,4 +1,4 @@
-# Frontend — Poké Mart de Casamento
+# Frontend — Nossa Fase
 
 Angular 22 (standalone, signals, zoneless) pré-renderizado e servido como arquivos estáticos. As regras do
 repositório estão em `../AGENTS.md` e o contrato da API em `../docs/API_CONTRACT.md`.
@@ -13,20 +13,20 @@ repositório estão em `../AGENTS.md` e o contrato da API em `../docs/API_CONTRA
 | `npm run format`    | Prettier (`format:check` só confere)                                          |
 | `npm run typecheck` | `tsc --noEmit` do app, dos testes e do e2e                                    |
 | `npm test`          | Vitest com cobertura mínima                                                   |
-| `npm run build`     | Gera `dist/poke-mart/browser/`                                                |
+| `npm run build`     | Gera `dist/nossa-fase/browser/`                                               |
 | `npm run e2e`       | Playwright contra um site no ar                                               |
 
 ## Variáveis de ambiente
 
-- `SITE_URL` (build): origem pública, sem caminho, como `https://exemplo.com`. `scripts/finalize-build.mjs`
+- `SITE_URL` (build): origem pública, sem caminho, como `https://nossafase.live`. `scripts/finalize-build.mjs`
   troca `https://example.invalid` por ela nas metatags Open Graph. O WhatsApp só mostra a prévia com a URL certa.
 - `E2E_BASE_URL` (e2e): padrão `http://127.0.0.1:8080`.
 - `CI`: usa o Chromium do Playwright no e2e e não instala hooks.
 
 ## Saída do build
 
-`/`, `/lojinha` e `/mural` são pré-renderizados (`index.html` em cada pasta). As outras rotas (`/mochila`,
-`/pedido/:id`, `/admin` e desconhecidas) usam `index.csr.html`. No nginx:
+`/`, `/lojinha`, `/mural`, `/privacidade` e `/termos` são pré-renderizados (`index.html` em cada pasta). As outras
+rotas (`/mochila`, `/pedido/:id`, `/devolucao`, `/admin` e desconhecidas) usam `index.csr.html`. No nginx:
 `try_files $uri $uri/index.html /index.csr.html`. O único script inline é o de `src/index.html`, que evita piscar a
 tela PRESS START ao recarregar; `nginx/csp.mjs` o libera pelo hash. `'unsafe-inline'` só existe em `style-src`.
 

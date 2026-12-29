@@ -49,13 +49,40 @@
         do teto por pedido.
       </li>
       <li>
-        <strong>Pix ou cartão de crédito,</strong> processados pelo Asaas. No cartão, o número de
-        parcelas depende da bandeira e do valor, e cada parcela precisa ser de pelo menos
-        R$&nbsp;5,00. Não há juros para você: as tarifas saem do valor que o casal recebe.
+        <strong>Pix, Pix Automático, boleto ou cartão de crédito,</strong> processados pelo Asaas.
+        Não há juros para você em nenhum parcelamento: as tarifas saem do valor que o casal recebe.
+        No cartão, o número de parcelas depende da bandeira e do valor, e cada parcela precisa ser
+        de pelo menos R$&nbsp;5,00.
+      </li>
+      <li>
+        <strong>Pix Automático.</strong> Quando disponível, permite parcelar o presente em 2 a 12
+        parcelas mensais sem cartão de crédito, a partir de R$&nbsp;10,00 (com mínimo de
+        R$&nbsp;5,00 por parcela). Um único QR Code paga a primeira parcela na hora — levando
+        eventual diferença de centavos quando a divisão não é exata — e registra a autorização para
+        os débitos mensais automáticos das parcelas seguintes, com valor fixo. Você pode cancelar os
+        débitos futuros a qualquer momento no aplicativo do seu banco: as parcelas já pagas
+        continuam válidas e nenhuma nova cobrança automática é feita. O mesmo vale se o banco não
+        ativar a autorização. Se o débito de uma parcela falhar, o site não a cobra de novo, e as
+        seguintes continuam.
+      </li>
+      <li>
+        <strong>Boleto.</strong> Vence em 3 dias ou, se cair no fim de semana, na segunda-feira. A
+        linha digitável fica na tela do pedido e, em geral, também vai por e-mail. Depois de pago,
+        leva até 3 dias úteis para ser confirmado.
+      </li>
+      <li>
+        <strong>Dois cartões.</strong> O site pode oferecer a divisão do valor entre dois cartões de
+        crédito, com pelo menos R$&nbsp;5,00 em cada um. Primeiro ele só reserva os dois valores. Se
+        os dois bancos aprovarem, cobra os dois. Se um recusar, você não paga em nenhum: a reserva é
+        cancelada e, se um dos cartões já tiver sido cobrado, o valor é devolvido. A reserva
+        cancelada pode ocupar o limite do cartão por alguns dias.
       </li>
       <li>
         <strong>Confirmação.</strong> O presente é confirmado quando o Asaas informa que o pagamento
-        foi aprovado. Pedido que não for pago até o vencimento perde a validade, sem cobrança.
+        foi aprovado — no Pix Automático, assim que a primeira parcela é paga — ou, com dois
+        cartões, quando os dois valores são cobrados. Pedido não pago até o vencimento é encerrado,
+        sem cobrança. O banco ainda pode aceitar um boleto vencido por alguns dias: se ele for pago,
+        o presente vale.
       </li>
       <li>
         <strong>Quem pode pagar.</strong> Maiores de 18 anos, com os próprios dados e com cartão
@@ -119,23 +146,44 @@
 
     <h3>Como pedir</h3>
     <p>
-      Escreva para <app-contact-link /> com o código do pedido, que está no recibo, a data e o
-      valor. Respondemos em até 15 dias.
+      Use o formulário <a routerLink="/devolucao">Pedir devolução</a>, com o código do pedido, que
+      está no recibo, e o e-mail do pagamento. A devolução é do valor inteiro do pedido ou, no Pix
+      Automático, de todas as parcelas já pagas. Se preferir, ou se precisar de outra coisa, escreva
+      para <app-contact-link />. Respondemos em até 15 dias.
     </p>
     <ul>
       <li>
-        A devolução é feita pelo Asaas, na mesma forma de pagamento. No Pix, isso é possível até 90
-        dias depois do pagamento. Passado esse prazo, combinamos outra forma.
+        <strong>Cartão:</strong> pelo formulário, o estorno é automático, qualquer que seja o
+        motivo, e não pode ser desfeito. Se você pagou com dois cartões, cada um recebe a sua parte
+        de volta. O crédito aparece na fatura no prazo da operadora. Se algo impedir o estorno
+        automático, nós cuidamos dele.
       </li>
-      <li>No cartão, o crédito aparece na fatura no prazo da operadora.</li>
+      <li>
+        <strong>Pix:</strong> nós analisamos o pedido e devolvemos o valor pelo Asaas, para a conta
+        que pagou. Isso é possível até 90 dias depois do pagamento. Passado esse prazo, combinamos
+        outra forma.
+      </li>
+      <li>
+        <strong>Pix Automático:</strong> para interromper parcelas futuras, basta cancelar a
+        autorização no aplicativo do seu banco. Para pedir devolução das parcelas já pagas, use o
+        formulário: nós analisamos o pedido e devolvemos pelo Asaas os valores pagos, para a conta
+        de origem, seguindo a mesma regra do Pix, com 90 dias contados do pagamento de cada parcela.
+        Com tudo devolvido, cancelamos a autorização se ela ainda estiver ativa. Se uma parcela for
+        debitada nesse meio-tempo, somos avisados para devolvê-la também.
+      </li>
+      <li>
+        <strong>Boleto:</strong> nós analisamos o pedido e devolvemos o valor pelo Asaas. Para isso,
+        o Asaas pede a você, em uma página dele, a conta em que quer receber e pode pedir um
+        documento.
+      </li>
       <li>
         Se o pedido inteiro for estornado ou contestado no cartão, o recado sai do mural
         automaticamente.
       </li>
     </ul>
     <p>
-      Outros pedidos de devolução, inclusive por desistência, são avaliados caso a caso, de boa-fé.
-      Nada nestes Termos limita direitos garantidos por lei.
+      No Pix, no Pix Automático e no boleto, pedidos por outros motivos, inclusive desistência, são
+      avaliados caso a caso, de boa-fé. Nada nestes Termos limita direitos garantidos por lei.
     </p>
   </section>
 
@@ -147,7 +195,9 @@
     </p>
     <p>
       O site é temporário. Os recados e os dados pessoais são apagados depois de
-      {{ retentionDeadline }}, e ele pode sair do ar a partir daí. Antes disso, pode haver
+      {{ retentionDeadline }}, e ele pode sair do ar a partir daí. Se ainda houver parcelas do Pix
+      Automático a vencer, elas seguem as datas combinadas; se o site sair do ar antes da última, as
+      que faltarem não são cobradas, e o presente vale com o que foi pago. Antes disso, pode haver
       interrupções para manutenção.
     </p>
   </section>

@@ -124,14 +124,14 @@ def test_card_charges_in_flight_take_a_place_in_the_brake() -> None:
     clock = FakeClock()
     brake = SlidingWindowCardBrake(limit=3, window_seconds=600, clock=clock)
     addresses = [f"203.0.113.{turn}" for turn in range(4)]
-    assert [brake.start(address) for address in addresses] == [None, None, None, 30]
+    assert [brake.start(address, cards=1) for address in addresses] == [None, None, None, 30]
     # A vaga volta quando o cartão passa, e a recusa fica contada.
-    assert not brake.finish(addresses[0], declined=False)
-    assert brake.start(addresses[3]) is None
-    assert [brake.finish(address, declined=True) for address in addresses[1:]] == [False, False, True]
-    assert brake.start("203.0.113.9") == 600
+    assert not brake.finish(addresses[0], cards=1, declined=False)
+    assert brake.start(addresses[3], cards=1) is None
+    assert [brake.finish(address, cards=1, declined=True) for address in addresses[1:]] == [False, False, True]
+    assert brake.start("203.0.113.9", cards=1) == 600
     clock.now += 600
-    assert brake.start("203.0.113.9") is None
+    assert brake.start("203.0.113.9", cards=1) is None
 
 
 def test_one_network_pauses_itself_before_the_whole_site() -> None:
@@ -139,8 +139,40 @@ def test_one_network_pauses_itself_before_the_whole_site() -> None:
     refused = 0
     for turn in range(200):
         address = f"2001:db8:1:{turn:x}::1"
-        if brake.start(address) is None:
-            assert not brake.finish(address, declined=True)
+        if brake.start(address, cards=1) is None:
+            assert not brake.finish(address, cards=1, declined=True)
             refused += 1
     assert refused == 10
-    assert brake.start("203.0.113.7") is None
+    assert brake.start("203.0.113.7", cards=1) is None
+
+
+def test_two_cards_take_two_places_and_two_declines_in_the_brake() -> None:
+    clock = FakeClock()
+    brake = SlidingWindowCardBrake(limit=3, client_limit=3, window_seconds=600, clock=clock)
+    # Em andamento: dois cartões ocupam 2 vagas; outro pedido de dois não cabe (2+2 > 3), mas um de 1 cartão cabe.
+    assert brake.start("203.0.113.1", cards=2) is None
+    assert brake.start("203.0.113.2", cards=2) == 30
+    assert brake.start("203.0.113.3", cards=1) is None
+    assert brake.start("203.0.113.4", cards=1) == 30
+
+    # Ao terminar sem recusa, devolve as 2 vagas.
+    assert not brake.finish("203.0.113.1", cards=2, declined=False)
+    assert brake.start("203.0.113.2", cards=2) is None
+    assert not brake.finish("203.0.113.3", cards=1, declined=False)
+
+    # Recusa com 2 cartões conta 2 recusas: não cabe outro de 2 (2+2 > 3), cabe 1 e a 3ª recusa aciona o freio.
+    assert not brake.finish("203.0.113.2", cards=2, declined=True)
+    assert brake.start("203.0.113.5", cards=2) == 30
+    assert brake.start("203.0.113.6", cards=1) is None
+    assert brake.finish("203.0.113.6", cards=1, declined=True)
+    assert brake.start("203.0.113.7", cards=1) == 600
+    clock.now += 600
+    assert brake.start("203.0.113.7", cards=2) is None
+
+    # Duas recusas em série de 2 cartões (4 cartões) derrubam um freio de limite 4.
+    pair_brake = SlidingWindowCardBrake(limit=4, window_seconds=600, clock=clock)
+    assert pair_brake.start("203.0.113.10", cards=2) is None
+    assert not pair_brake.finish("203.0.113.10", cards=2, declined=True)
+    assert pair_brake.start("203.0.113.11", cards=2) is None
+    assert pair_brake.finish("203.0.113.11", cards=2, declined=True)
+    assert pair_brake.start("203.0.113.12", cards=1) == 600

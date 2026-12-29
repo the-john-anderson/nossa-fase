@@ -20,6 +20,15 @@
         <dt>Total confirmado</dt>
         <dd>{{ summary.paid_total | brl }}</dd>
       </div>
+      @if (summary.received_total !== summary.paid_total) {
+        <div class="tile received" data-testid="received-total">
+          <dt>Recebido até agora</dt>
+          <dd>
+            {{ summary.received_total | brl }}
+            <span class="tile-note">Parcelas do Pix Automático entram mês a mês.</span>
+          </dd>
+        </div>
+      }
       <div class="tile">
         <dt>Em presentes</dt>
         <dd>{{ summary.gifts_total | brl }}</dd>
@@ -48,7 +57,7 @@
     @if (rows().length > 0) {
       <table>
         <caption class="sr-only">
-          Total recebido e número de contribuições de cada presente, do maior para o menor
+          Total confirmado e número de contribuições de cada presente, do maior para o menor
         </caption>
         <thead>
           <tr>

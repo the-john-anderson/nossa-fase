@@ -4,7 +4,7 @@
 #   ./scripts/ci_local.sh                 tudo
 #   ./scripts/ci_local.sh backend-testes  só as checagens citadas (os nomes estão em ALL, abaixo)
 #
-# Precisa de Docker, uv, Node e Google Chrome. O site de teste sobe num projeto Compose próprio (pokemart-ci), com
+# Precisa de Docker, uv, Node e Google Chrome. O site de teste sobe num projeto Compose próprio (nossafase-ci), com
 # porta, imagens e banco só dele, removidos no fim: o site que já estiver no ar não é tocado.
 #
 # Variáveis opcionais:
@@ -19,11 +19,11 @@ JOBS="${CI_LOCAL_JOBS:-4}"
 PORT="${CI_LOCAL_PORT:-8099}"
 BASE_REF="${BASE_REF:-main}"
 BASE_URL="http://127.0.0.1:${PORT}"
-PROJECT=pokemart-ci
+PROJECT=nossafase-ci
 
 # O Compose não lê o .env do projeto: os testes não podem depender dos dados de produção.
 export COMPOSE_ENV_FILES=/dev/null
-export POKEMART_IMAGE_TAG=ci POKEMART_PORT="$PORT" SITE_URL="$BASE_URL"
+export NOSSAFASE_IMAGE_TAG=ci NOSSAFASE_PORT="$PORT" SITE_URL="$BASE_URL"
 export HUSKY=0 NG_CLI_ANALYTICS=false
 
 # As que usam o site no ar ficam por último e em sequência, para não disputar CPU com as outras.
@@ -174,6 +174,7 @@ check_config() {
   docker run --rm --network none -v "$ROOT:/repo:ro" -w /repo \
     "$(pinned security HADOLINT_IMAGE)" hadolint backend/Dockerfile frontend/Dockerfile
   docker compose -f "$ROOT/docker-compose.yml" -f "$ROOT/docker-compose.prod.yml" config --no-interpolate --quiet
+  docker compose -f "$ROOT/docker-compose.yml" -f "$ROOT/docker-compose.sandbox.yml" config --no-interpolate --quiet
   docker run --rm -v "$WORK/repo:/repo:ro" -w /repo "$(pinned security TRIVY_IMAGE)" config \
     --severity HIGH,CRITICAL --exit-code 1 --skip-dirs '**/node_modules' .
 }
@@ -182,10 +183,10 @@ check_imagens() {
   local image trivy
   trivy="$(pinned security TRIVY_IMAGE)"
   compose build
-  for image in pokemart-backend pokemart-frontend pokemart-backup; do
+  for image in nossafase-backend nossafase-frontend nossafase-backup; do
     docker run --rm -v /var/run/docker.sock:/var/run/docker.sock:ro -v "$WORK/trivy:/root/.cache/trivy" \
       "$trivy" image --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
-      "${image}:${POKEMART_IMAGE_TAG}"
+      "${image}:${NOSSAFASE_IMAGE_TAG}"
   done
 }
 

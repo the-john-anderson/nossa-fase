@@ -7,7 +7,7 @@
 # Requisitos: sqlite3 e gzip. Feito para o sh do Alpine (também roda em bash).
 #
 # Configuração por variáveis de ambiente:
-#   DATABASE_PATH             banco de origem                       (padrão /data/pokemart.db)
+#   DATABASE_PATH             banco de origem                       (padrão /data/nossafase.db)
 #   BACKUP_DIR                destino dos backups                   (padrão /backups)
 #   BACKUP_RETENTION_DAYS     dias que um backup é mantido          (padrão 14)
 #   BACKUP_INTERVAL_SECONDS   intervalo no modo contínuo; 0 = roda uma vez e sai (padrão 0; diário = 86400)
@@ -23,7 +23,7 @@
 set -euo pipefail
 umask 077
 
-DATABASE_PATH="${DATABASE_PATH:-/data/pokemart.db}"
+DATABASE_PATH="${DATABASE_PATH:-/data/nossafase.db}"
 BACKUP_DIR="${BACKUP_DIR:-/backups}"
 BACKUP_RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-14}"
 BACKUP_INTERVAL_SECONDS="${BACKUP_INTERVAL_SECONDS:-0}"
@@ -62,7 +62,7 @@ backup_once() {
 
   stamp="$(date -u +%Y%m%dT%H%M%SZ)"
   temporary="$BACKUP_DIR/.tmp-$stamp-$$.db"
-  target="$BACKUP_DIR/pokemart-$stamp.db.gz"
+  target="$BACKUP_DIR/nossafase-$stamp.db.gz"
   trap 'rm -f "$temporary" "$temporary-wal" "$temporary-shm" "$temporary-journal" "$temporary.gz"' EXIT
   trap 'exit 143' TERM
   trap 'exit 130' INT
@@ -80,7 +80,7 @@ backup_once() {
   log "backup gravado em $target ($(wc -c < "$target") bytes)"
 
   # Só depois de um backup bom: se os backups pararem de funcionar, os antigos ficam.
-  find "$BACKUP_DIR" -maxdepth 1 -type f -name 'pokemart-*.db.gz' \
+  find "$BACKUP_DIR" -maxdepth 1 -type f -name 'nossafase-*.db.gz' \
     -mmin "+$((BACKUP_RETENTION_DAYS * 1440))" -delete
 }
 

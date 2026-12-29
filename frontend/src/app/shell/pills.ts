@@ -3,6 +3,7 @@ import {
   afterRenderEffect,
   Component,
   computed,
+  DestroyRef,
   effect,
   type ElementRef,
   inject,
@@ -11,6 +12,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { type JSAnimation } from 'animejs';
 
 import { AudioService } from '../core/audio/audio-service';
 import { SectionScroller } from '../core/stage/section-scroller';
@@ -65,8 +67,12 @@ export class Pills {
   });
 
   private readonly badge = viewChild<ElementRef<HTMLElement>>('badge');
+  private badgeAnimation: JSAnimation | null = null;
 
   constructor() {
+    inject(DestroyRef).onDestroy(() => {
+      this.badgeAnimation?.cancel();
+    });
     effect(() => {
       const section = this.active();
       if (section !== null) {
@@ -79,7 +85,8 @@ export class Pills {
       const count = this.mochila.count();
       const badge = this.badge()?.nativeElement;
       if (badge && known !== null && count > known) {
-        this.motion.play(badge, { scale: [1.7, 1], ease: springFast() });
+        this.badgeAnimation?.cancel();
+        this.badgeAnimation = this.motion.play(badge, { scale: [1.7, 1], ease: springFast() });
       }
       known = this.mochila.restored() ? count : null;
     });

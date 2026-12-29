@@ -3,7 +3,7 @@ import { inject, Service, signal } from '@angular/core';
 
 import { Stage } from '../../core/stage/stage';
 
-const SESSION_KEY = 'pokemart.start';
+const SESSION_KEY = 'nossafase.start';
 
 /**
  * A tela PRESS START aparece em toda entrada no site. Só fica de fora para quem já apertou Start

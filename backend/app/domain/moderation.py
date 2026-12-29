@@ -166,6 +166,17 @@ def clean_nickname(raw: str, *, max_length: int) -> str | None:
     return _check(text, field="nickname", max_length=max_length) if text else None
 
 
+def clean_comment(raw: str, *, max_length: int) -> str | None:
+    """Comentário que só o casal lê: aceita links, perde os caracteres invisíveis e, em branco, vale como ausente."""
+    text = unicodedata.normalize("NFC", raw.replace("\r\n", "\n").replace("\t", " "))
+    text = "".join(char for char in text if char == "\n" or not _is_forbidden(char)).strip()
+    text = re.sub(r"\n(?:\s*\n){2,}", "\n\n", text)
+    if len(text) > max_length:
+        message = f"Use no máximo {max_length} caracteres."
+        raise InvalidInputError(errors=(FieldError("comment", message),))
+    return text or None
+
+
 def _normalise(raw: str, *, field: str, allow_newlines: bool) -> str:
     text = unicodedata.normalize("NFC", raw)
     text = "".join(" " if char == "\t" or unicodedata.category(char) == "Zs" else char for char in text).strip()

@@ -11,7 +11,7 @@ if TYPE_CHECKING:
 @contextmanager
 def restored_logging() -> Generator[None]:
     """Devolve no fim o que estava configurado antes."""
-    loggers = (logging.getLogger(), logging.getLogger("pokemart.access"))
+    loggers = (logging.getLogger(), logging.getLogger("nossafase.access"))
     saved = [(logger, logger.handlers, logger.level, logger.propagate) for logger in loggers]
     try:
         yield

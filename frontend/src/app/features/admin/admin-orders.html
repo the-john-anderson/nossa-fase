@@ -44,6 +44,11 @@
               <span class="status" [attr.data-status]="order.status">{{
                 statusLabels[order.status]
               }}</span>
+              @if (order.pix_automatic; as plan) {
+                <span class="soft"
+                  >{{ plan.installments_paid }}/{{ order.installments }} parcelas</span
+                >
+              }
             </td>
             <td role="cell" data-label="Pagamento">{{ methodLabel(order) }}</td>
             <td role="cell" data-label="Total" class="number total">{{ order.total | brl }}</td>
@@ -110,6 +115,49 @@
                     <dt>Código do pedido</dt>
                     <dd>{{ order.id }}</dd>
                   </div>
+                  @if (split(order); as text) {
+                    <div>
+                      <dt>Valor em cada cartão</dt>
+                      <dd>{{ text }}</dd>
+                    </div>
+                  }
+                  @if (order.pix_automatic; as plan) {
+                    <div class="wide" data-testid="pix-auto-progress">
+                      <dt>Pix Automático</dt>
+                      <dd>
+                        {{ plan.installments_paid }}/{{ order.installments }} parcelas pagas ·
+                        {{ plan.paid_amount | brl }} de {{ order.total | brl }}
+                        @if (returned(order); as text) {
+                          · {{ text }}
+                        }
+                        <span class="soft">
+                          {{ pixAutoStatus(plan, order.installments) }}
+                          @if (plan.next_due_date; as nextDue) {
+                            · Próximo débito em {{ nextDue | calendarDate }}
+                          }
+                        </span>
+                        @if (issues(order); as list) {
+                          @if (list.length > 0) {
+                            <ul data-testid="pix-auto-issues">
+                              @for (issue of list; track issue) {
+                                <li>{{ issue }}</li>
+                              }
+                            </ul>
+                          }
+                        }
+                      </dd>
+                    </div>
+                  }
+                  @if (order.charge_ids.length > 0) {
+                    <div>
+                      <dt>{{ order.charge_ids.length > 1 ? 'Cobranças' : 'Cobrança' }} no Asaas</dt>
+                      <dd data-testid="charge-ids">
+                        @for (chargeId of order.charge_ids; track chargeId) {
+                          <span class="block">{{ chargeId }}</span>
+                        }
+                      </dd>
+                    </div>
+                  }
                   @if (!anonymized) {
                     <div class="wide">
                       <dt>{{ tierLabels[order.immortal_tier] }}</dt>
@@ -117,6 +165,55 @@
                     </div>
                   }
                 </dl>
+
+                @if (canCancelPixAuto(order)) {
+                  <div class="erase" data-testid="pix-auto-cancel-box">
+                    <p>
+                      @if (order.status === 'pending') {
+                        Cancela a autorização do Pix Automático no Asaas e encerra este pedido, que
+                        ainda espera a 1ª parcela.
+                      } @else {
+                        Cancela a autorização do Pix Automático no Asaas. As parcelas já pagas ficam
+                        mantidas e nenhuma próxima parcela será debitada.
+                      }
+                    </p>
+                    <button
+                      pmButton
+                      type="button"
+                      variant="outlined"
+                      data-testid="cancel-pix-auto"
+                      [loading]="cancellingPixAuto().has(order.id)"
+                      (click)="askToCancelPixAuto(order)"
+                    >
+                      Cancelar próximas parcelas
+                      <span class="sr-only"> do {{ reference(order) }}</span>
+                    </button>
+                  </div>
+
+                  @if (cancelFailure(); as fail) {
+                    @if (fail.id === order.id) {
+                      <div class="failure" role="alert" data-testid="cancel-pix-auto-error">
+                        @if (isCancelImpossible(fail.error)) {
+                          <p>
+                            Nada foi cancelado agora: a autorização deste pedido já não está em
+                            vigor ou não foi encontrada. Atualize a lista para ver a situação atual.
+                          </p>
+                        } @else {
+                          <p>
+                            O cancelamento não foi confirmado. {{ fail.error.message }} Tentar de
+                            novo é seguro.
+                          </p>
+                        }
+                        @if (needsLogin(fail.error)) {
+                          <p><a href="/admin">Recarregar e entrar de novo</a></p>
+                        }
+                        @if (fail.error.requestId; as requestId) {
+                          <p class="soft">Código para o suporte: {{ requestId }}</p>
+                        }
+                      </div>
+                    }
+                  }
+                }
 
                 @if (!anonymized) {
                   <div class="erase">
@@ -207,12 +304,13 @@
       <ul>
         <li>Nome completo e e-mail</li>
         <li>Apelido e recado, que também sai do mural</li>
-        <li>Código Pix, acesso do convidado à página do pedido e e-mails por enviar</li>
+        <li>Código Pix ou boleto, acesso do convidado à página do pedido e e-mails por enviar</li>
+        <li>Motivo e comentário do pedido de devolução, se houver</li>
       </ul>
       <h3>Continua no site, sem o nome</h3>
       <ul>
         <li>Presentes, valores, forma de pagamento e datas</li>
-        <li>Registro do aceite dos Termos e código da cobrança no Asaas</li>
+        <li>Registro do aceite dos Termos e códigos das cobranças no Asaas</li>
       </ul>
       <h3>Este botão não alcança</h3>
       <ul>
@@ -234,5 +332,57 @@
     (click)="confirmErase()"
   >
     Apagar de vez
+  </button>
+</pm-dialog>
+
+<pm-dialog
+  heading="Cancelar próximas parcelas?"
+  data-testid="cancel-pix-auto-dialog"
+  [(open)]="confirmingCancel"
+>
+  @if (cancelCandidate(); as order) {
+    @if (order.pix_automatic; as plan) {
+      <div class="warning">
+        <p>
+          <strong dir="auto">{{ who(order).name }}</strong>, {{ plan.installments_paid }}/{{
+            order.installments
+          }}
+          parcelas pagas ({{ plan.paid_amount | brl }} de {{ order.total | brl }}).
+        </p>
+        @if (order.status === 'pending') {
+          <p>
+            A 1ª parcela ainda não foi paga: a autorização será cancelada no Asaas e o pedido será
+            encerrado. O QR Code deixa de valer.
+          </p>
+        } @else {
+          <p>
+            A autorização do Pix Automático será cancelada no Asaas e nenhuma parcela futura será
+            debitada. As parcelas já pagas não são estornadas por aqui.
+          </p>
+          @if (order.status === 'paid' && order.payer_email) {
+            <p>O convidado recebe um e-mail avisando do cancelamento.</p>
+          }
+        }
+      </div>
+    }
+  }
+  <button
+    pmDialogActions
+    pmButton
+    type="button"
+    variant="outlined"
+    (click)="confirmingCancel.set(false)"
+  >
+    Manter parcelas
+  </button>
+  <button
+    pmDialogActions
+    pmButton
+    type="button"
+    variant="danger"
+    data-testid="confirm-cancel-pix-auto"
+    (click)="confirmCancelPixAuto()"
+  >
+    Confirmar cancelamento
   </button>
 </pm-dialog>

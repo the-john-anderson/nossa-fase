@@ -16,7 +16,7 @@ from pydantic import SecretStr
 
 from app import composition
 from app.api.application import create_app
-from app.domain.models import EmailKind, EmailMessage, OrderId
+from app.domain.models import PAYMENT_EMAILS, EmailKind, EmailMessage, OrderId
 from app.infra.config import Settings
 from app.infra.email.services import MockEmailService
 from tests.conftest import post_order
@@ -42,7 +42,7 @@ def keep_logging() -> Generator[None]:
 
 def _settings(tmp_path: Path, **changes: object) -> Settings:
     values: dict[str, object] = {
-        "database_path": tmp_path / "pokemart.db",
+        "database_path": tmp_path / "nossafase.db",
         "asaas_webhook_token": SecretStr(WEBHOOK_TOKEN),
         "couple_emails": "john@example.com",
     }
@@ -86,7 +86,7 @@ async def test_a_pix_order_is_paid_by_the_real_webhook_format(tmp_path: Path, mo
         events = await client.get(f"/api/orders/{order_id}/events")
         assert events.text == 'event: status\ndata: {"status":"paid"}\n\n'
         async with asyncio.timeout(5):
-            assert {await outbox.get(), await outbox.get()} == set(EmailKind)
+            assert {await outbox.get(), await outbox.get()} == set(PAYMENT_EMAILS)
         assert (await client.get("/api/admin/summary")).json()["paid_total"] == "321.00"
         unreadable = await client.post("/api/webhooks/asaas", content=b"{}", headers=headers)
         assert unreadable.status_code == 422
@@ -198,7 +198,7 @@ async def test_module_entry_point(monkeypatch: pytest.MonkeyPatch) -> None:
         started.update(options, app=app)
 
     monkeypatch.setattr(uvicorn, "run", run)
-    monkeypatch.setenv("POKEMART_PORT", "8123")
+    monkeypatch.setenv("NOSSAFASE_PORT", "8123")
     _ = runpy.run_module("app", run_name="__main__")
     assert started["app"] == "app.main:app"
     assert started["port"] == 8123

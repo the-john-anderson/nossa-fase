@@ -32,19 +32,59 @@ const isoDate: Decoder<string> = (value, path) => {
   return text;
 };
 const uuid = matching(/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i, 'UUID');
+const calendarDate = matching(/^\d{4}-\d{2}-\d{2}$/, 'data AAAA-MM-DD');
 const slug = matching(/^[a-z\d]+(?:-[a-z\d]+)*$/, 'slug');
 
 export const ORDER_STATUSES = ['pending', 'paid', 'declined', 'expired', 'refunded'] as const;
-export const PAYMENT_METHODS = ['pix', 'credit_card'] as const;
+export const PAYMENT_METHODS = [
+  'pix',
+  'credit_card',
+  'boleto',
+  'two_cards',
+  'pix_automatic',
+] as const;
+export const PIX_AUTO_AUTH_STATUSES = [
+  'created',
+  'active',
+  'cancelled',
+  'refused',
+  'expired',
+] as const;
+export const INSTALLMENT_STATUSES = [
+  'scheduled',
+  'created',
+  'paid',
+  'refused',
+  'cancelled',
+  'refunded',
+] as const;
 /** Os recados pagos do mural, do mais simples ao mais caro. */
 export const MESSAGE_TIERS = ['common', 'gold', 'legendary'] as const;
 /** Nível do recado de um pedido. `none` é o pedido sem recado: nada vai para o mural. */
 export const IMMORTAL_TIERS = ['none', ...MESSAGE_TIERS] as const;
 
+export const REFUND_REASONS = [
+  'duplicate',
+  'wrong_amount',
+  'site_failure',
+  'unrecognized',
+  'changed_mind',
+  'other',
+] as const;
+export const REFUND_STATES = ['awaiting_couple', 'in_progress', 'closed', 'done'] as const;
+
+export type RefundReason = (typeof REFUND_REASONS)[number];
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+export type PixAutoAuthStatus = (typeof PIX_AUTO_AUTH_STATUSES)[number];
+export type InstallmentStatus = (typeof INSTALLMENT_STATUSES)[number];
 export type MessageTierId = (typeof MESSAGE_TIERS)[number];
 export type ImmortalTierId = (typeof IMMORTAL_TIERS)[number];
+
+/** Um ou dois cartões: a confirmação vem da operadora, e a devolução é automática. */
+export function isCardMethod(method: PaymentMethod): boolean {
+  return method === 'credit_card' || method === 'two_cards';
+}
 
 export function isFinalStatus(status: OrderStatus): boolean {
   return status !== 'pending';
@@ -91,8 +131,40 @@ export const catalogDecoder = object({
     max_installments: integer(1),
     /** Limite das bandeiras que não são Visa nem Mastercard. */
     max_installments_other_brands: integer(1),
+    pix_automatic_max_installments: integer(2),
     sandbox: boolean,
   }),
+});
+
+const pixAutomaticView = object({
+  status: oneOf(PIX_AUTO_AUTH_STATUSES),
+  first_amount: money,
+  installment_amount: money,
+  installments_paid: integer(0),
+  paid_amount: money,
+  /** Vencimento da 2ª parcela: é quando os débitos automáticos começam. */
+  start_date: calendarDate,
+  /** Fim da autorização no Asaas, dias depois da última parcela. Para a tela, use `lastDueDate`. */
+  finish_date: calendarDate,
+  next_due_date: nullable(calendarDate),
+  installments: array(
+    object({
+      number: integer(1),
+      amount: money,
+      due_date: calendarDate,
+      status: oneOf(INSTALLMENT_STATUSES),
+      paid_at: nullable(isoDate),
+    }),
+  ),
+});
+
+/** Quanto vai em cada um dos dois cartões. Vazio nas outras formas de pagamento. */
+const cardShares = array(object({ amount: money, installments: integer(1) }));
+const refundFields = { state: oneOf(REFUND_STATES), requested_at: isoDate };
+const refundView = object(refundFields);
+export const refundAnswerDecoder = object({
+  method: oneOf(PAYMENT_METHODS),
+  refund: refundView,
 });
 
 export const orderStatusDecoder = object({ status: oneOf(ORDER_STATUSES) });
@@ -114,8 +186,18 @@ export const orderViewDecoder = object({
       expires_at: isoDate,
     }),
   ),
+  boleto: nullable(
+    object({
+      digitable_line: matching(/^\d{47,48}$/, 'linha digitável'),
+      barcode: matching(/^\d{44}$/, 'código de barras'),
+      due_date: calendarDate,
+    }),
+  ),
+  pix_automatic: nullable(pixAutomaticView),
+  cards: cardShares,
   created_at: isoDate,
   paid_at: nullable(isoDate),
+  refund: nullable(refundView),
 });
 
 const muralFields = {
@@ -134,11 +216,14 @@ export const muralPageDecoder = object({
 
 export const adminSummaryDecoder = object({
   paid_total: money,
+  received_total: money,
   gifts_total: money,
   immortal_total: money,
   paid_orders: integer(),
   pending_orders: integer(),
   refunded_orders: integer(),
+  /** Só as devoluções que esperam uma decisão do casal. */
+  open_refunds: integer(),
   items: array(object({ item_id: slug, name: string, total: money, contributions: integer() })),
 });
 
@@ -169,6 +254,23 @@ export const adminOrderDecoder = object({
   privacy_version: nullable(string),
   privacy_accepted_at: nullable(isoDate),
   anonymized_at: nullable(isoDate),
+  cards: cardShares,
+  pix_automatic: nullable(pixAutomaticView),
+  /** Códigos das cobranças, ou dos parcelamentos, no Asaas. São dois quando se paga com dois cartões. */
+  charge_ids: array(string),
+  refund: nullable(
+    object({
+      ...refundFields,
+      /** Os dois somem com os dados pessoais. */
+      reason: nullable(oneOf(REFUND_REASONS)),
+      comment: nullable(string),
+      closed_at: nullable(isoDate),
+    }),
+  ),
+});
+export const adminRefundsDecoder = object({
+  open: array(adminOrderDecoder),
+  finished: array(adminOrderDecoder),
 });
 export const adminOrdersDecoder = object({
   orders: array(adminOrderDecoder),
@@ -189,12 +291,18 @@ export type PercentChip = Decoded<typeof percentChip>;
 export type ImmortalTier = Decoded<typeof immortalTier>;
 export type OrderView = Decoded<typeof orderViewDecoder>;
 export type OrderLineView = OrderView['lines'][number];
+export type RefundView = Decoded<typeof refundView>;
+export type RefundAnswer = Decoded<typeof refundAnswerDecoder>;
 export type PixCharge = NonNullable<OrderView['pix']>;
+export type BoletoCharge = NonNullable<OrderView['boleto']>;
+export type PixAutomaticView = Decoded<typeof pixAutomaticView>;
+export type PixAutomaticInstallment = PixAutomaticView['installments'][number];
 export type MuralPage = Decoded<typeof muralPageDecoder>;
 export type MuralEntry = MuralPage['entries'][number];
 export type AdminSummary = Decoded<typeof adminSummaryDecoder>;
 export type AdminOrdersPage = Decoded<typeof adminOrdersDecoder>;
 export type AdminOrder = Decoded<typeof adminOrderDecoder>;
+export type AdminRefunds = Decoded<typeof adminRefundsDecoder>;
 export type AdminMuralPage = Decoded<typeof adminMuralDecoder>;
 export type AdminMuralEntry = Decoded<typeof adminMuralEntryDecoder>;
 
@@ -210,24 +318,47 @@ export interface PayerRequest {
   readonly email: string;
 }
 
+export interface CardRequest {
+  readonly holder_name: string;
+  readonly number: string;
+  readonly expiry_month: string;
+  readonly expiry_year: string;
+  readonly cvv: string;
+}
+
+export interface BillingRequest {
+  readonly postal_code: string;
+  readonly address_number: string;
+  readonly phone: string;
+}
+
 export interface CreditCardRequest {
   readonly method: 'credit_card';
   readonly installments: number;
-  readonly card: {
-    readonly holder_name: string;
-    readonly number: string;
-    readonly expiry_month: string;
-    readonly expiry_year: string;
-    readonly cvv: string;
-  };
-  readonly billing: {
-    readonly postal_code: string;
-    readonly address_number: string;
-    readonly phone: string;
-  };
+  readonly card: CardRequest;
+  readonly billing: BillingRequest;
 }
 
-export type PaymentRequest = { readonly method: 'pix' } | CreditCardRequest;
+export interface CardShareRequest {
+  readonly amount: Cents;
+  readonly installments: number;
+  readonly card: CardRequest;
+}
+
+export interface TwoCardsRequest {
+  readonly method: 'two_cards';
+  /** A soma dos dois valores é o total do pedido. */
+  readonly cards: readonly [CardShareRequest, CardShareRequest];
+  readonly billing: BillingRequest;
+}
+
+export interface PixAutomaticRequest {
+  readonly method: 'pix_automatic';
+  readonly installments: number;
+}
+
+export type PaymentRequest =
+  { readonly method: 'pix' | 'boleto' } | CreditCardRequest | TwoCardsRequest | PixAutomaticRequest;
 
 export interface OrderRequest {
   readonly immortal_tier: ImmortalTierId;
@@ -241,4 +372,11 @@ export interface OrderRequest {
   readonly lines: readonly OrderLineRequest[];
   readonly payer: PayerRequest;
   readonly payment: PaymentRequest;
+}
+
+export interface RefundRequest {
+  readonly order_id: string;
+  readonly email: string;
+  readonly reason: RefundReason;
+  readonly comment: string | null;
 }

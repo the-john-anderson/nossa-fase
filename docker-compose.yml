@@ -1,6 +1,6 @@
 # "docker compose up --build" sobe o site inteiro com pagamento e e-mail simulados, sem configurar nada.
 # Produção: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build (ver docs/DEPLOY.md).
-name: pokemart
+name: nossafase
 
 x-hardening: &hardening
   restart: unless-stopped
@@ -20,18 +20,19 @@ services:
     build:
       context: ./backend
       target: runtime
-    image: pokemart-backend:${POKEMART_IMAGE_TAG:-local}
+    image: nossafase-backend:${NOSSAFASE_IMAGE_TAG:-local}
     environment:
-      POKEMART_ENVIRONMENT: development
-      POKEMART_DATABASE_PATH: /data/pokemart.db
-      POKEMART_PAYMENT_PROVIDER: mock
-      POKEMART_EMAIL_PROVIDER: mock
-      POKEMART_ADMIN_AUTH_MODE: dev
+      NOSSAFASE_ENVIRONMENT: development
+      NOSSAFASE_DATABASE_PATH: /data/nossafase.db
+      NOSSAFASE_PAYMENT_PROVIDER: mock
+      NOSSAFASE_EMAIL_PROVIDER: mock
+      NOSSAFASE_ADMIN_AUTH_MODE: dev
       # O backend só é alcançável pelo nginx, na rede interna; a faixa exata é o Docker que escolhe.
-      POKEMART_TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+      NOSSAFASE_TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
       # Folga para testar à vontade: aqui todos os pedidos saem do mesmo IP. Em produção vale o padrão do app.
-      POKEMART_RATE_LIMIT_ORDERS: "1000"
-      POKEMART_RATE_LIMIT_REQUESTS: "10000"
+      NOSSAFASE_RATE_LIMIT_ORDERS: "1000"
+      NOSSAFASE_RATE_LIMIT_REFUNDS: "1000"
+      NOSSAFASE_RATE_LIMIT_REQUESTS: "10000"
     volumes:
       - data:/data
     tmpfs:
@@ -53,12 +54,12 @@ services:
         LEGAL_CONTROLLER_DOCUMENT: ${LEGAL_CONTROLLER_DOCUMENT:-}
         LEGAL_CONTACT_EMAIL: ${LEGAL_CONTACT_EMAIL:-}
         LEGAL_CONTACT_PHONE: ${LEGAL_CONTACT_PHONE:-}
-    image: pokemart-frontend:${POKEMART_IMAGE_TAG:-local}
+    image: nossafase-frontend:${NOSSAFASE_IMAGE_TAG:-local}
     depends_on:
       backend:
         condition: service_healthy
     ports:
-      - "127.0.0.1:${POKEMART_PORT:-8080}:8080"
+      - "127.0.0.1:${NOSSAFASE_PORT:-8080}:8080"
     tmpfs:
       - /tmp:size=32m,mode=1777
     networks: [internal, edge]
@@ -73,12 +74,12 @@ services:
       target: backup
       additional_contexts:
         scripts: ./scripts
-    image: pokemart-backup:${POKEMART_IMAGE_TAG:-local}
+    image: nossafase-backup:${NOSSAFASE_IMAGE_TAG:-local}
     depends_on:
       backend:
         condition: service_healthy
     environment:
-      DATABASE_PATH: /data/pokemart.db
+      DATABASE_PATH: /data/nossafase.db
       BACKUP_DIR: /backups
       BACKUP_INTERVAL_SECONDS: "86400"
       BACKUP_RETENTION_DAYS: "30"
@@ -94,7 +95,7 @@ services:
     pids_limit: 32
     healthcheck:
       # Saudável = existe um backup com menos de 26 horas.
-      test: ["CMD-SHELL", "find /backups -name 'pokemart-*.db.gz' -mmin -1560 | grep -q ."]
+      test: ["CMD-SHELL", "find /backups -name 'nossafase-*.db.gz' -mmin -1560 | grep -q ."]
       interval: 60s
       timeout: 5s
       start_period: 60s

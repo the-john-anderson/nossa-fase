@@ -7,17 +7,25 @@ import {
 import { type ComponentFixture, TestBed } from '@angular/core/testing';
 
 import { provideAudio } from '../../core/audio/provide-audio';
-import { MURAL_ID, muralEntryJson, ORDER_ID, problemJson } from '../../testing/fixtures';
+import {
+  MURAL_ID,
+  muralEntryJson,
+  ORDER_ID,
+  pixAutomaticPlanJson,
+  problemJson,
+} from '../../testing/fixtures';
 import { Admin } from './admin';
 
 const XSS = '<img src=x onerror="window.pwned=1">';
 const summaryJson = {
   paid_total: '1370.00',
+  received_total: '1370.00',
   gifts_total: '1320.00',
   immortal_total: '50.00',
   paid_orders: 3,
   pending_orders: 1,
   refunded_orders: 0,
+  open_refunds: 0,
   items: [
     { item_id: 'kit-ifood', name: 'Kit Emergência', total: '40.00', contributions: 1 },
     { item_id: 'sofa-soneca', name: 'Sofá', total: '1280.00', contributions: 2 },
@@ -40,6 +48,26 @@ const adminOrderJson = {
   privacy_version: '2026-12-24',
   privacy_accepted_at: '2027-01-01T12:00:00Z',
   anonymized_at: null,
+  cards: [],
+  pix_automatic: null,
+  charge_ids: ['pay_1'],
+  refund: null,
+};
+const pixAutoOrderJson = {
+  ...adminOrderJson,
+  method: 'pix_automatic',
+  installments: 3,
+  pix_automatic: pixAutomaticPlanJson(),
+};
+const twoCardsOrderJson = {
+  ...adminOrderJson,
+  method: 'two_cards',
+  installments: 1,
+  cards: [
+    { amount: '200.00', installments: 1 },
+    { amount: '170.00', installments: 3 },
+  ],
+  charge_ids: ['pay_1', 'ins_2'],
 };
 const erasedOrderJson = {
   ...adminOrderJson,
@@ -111,11 +139,20 @@ describe('Admin', () => {
   it('mostra os totais e os presentes do maior para o menor', async () => {
     await flush('/api/admin/summary', summaryJson);
     expect(root.textContent).toContain('R$\u00a01.370,00');
+    expect(root.querySelector('[data-testid=received-total]')).toBeNull();
     const rows = Array.from(root.querySelectorAll('tbody tr'), (row) => row.textContent);
     expect(rows[0]).toContain('Sofá');
     expect(rows[0]).toContain('R$\u00a01.280,00');
     expect(rows[1]).toContain('Kit Emergência');
     expect(root.querySelector<HTMLElement>('.bar')?.style.width).toBe('100%');
+  });
+
+  it('mostra "Recebido até agora" quando há parcelas futuras do Pix Automático', async () => {
+    await flush('/api/admin/summary', { ...summaryJson, received_total: '1123.34' });
+    const received = root.querySelector('[data-testid=received-total]')?.textContent ?? '';
+    expect(received).toContain('Recebido até agora');
+    expect(received).toContain('R$\u00a01.123,34');
+    expect(received).toContain('Pix Automático');
   });
 
   it('sem sessão, explica o Cloudflare Access e recarrega por navegação completa', async () => {
@@ -176,6 +213,37 @@ describe('Admin', () => {
     expect(root.querySelectorAll('tr.summary')).toHaveLength(2);
     expect(root.textContent).toContain('Pix');
     expect(root.textContent).not.toContain('Carregar mais');
+  });
+
+  it('mostra as novas formas de pagamento, a divisão dos cartões e os códigos', async () => {
+    await openView('Contribuições', '/api/admin/orders?limit=25', {
+      orders: [
+        twoCardsOrderJson,
+        { ...adminOrderJson, id: MURAL_ID, method: 'boleto', installments: 1, charge_ids: [] },
+      ],
+      next_before: null,
+    });
+    const labels = Array.from(root.querySelectorAll('[data-label=Pagamento]'), (cell) =>
+      cell.textContent.trim(),
+    );
+    expect(labels).toEqual(['Dois cartões', 'Boleto']);
+
+    await click('Detalhes');
+    const details = root.querySelector('tr.details');
+    expect(details?.textContent.replace(/\s+/g, ' ')).toContain(
+      'R$ 200,00 à vista + R$ 170,00 em 3x',
+    );
+    expect(details?.textContent).toContain('Cobranças no Asaas');
+    const codes = Array.from(
+      details?.querySelectorAll('[data-testid=charge-ids] span') ?? [],
+      (span) => span.textContent,
+    );
+    expect(codes).toEqual(['pay_1', 'ins_2']);
+
+    await click('Fechar');
+    root.querySelector<HTMLButtonElement>(`[data-order="${MURAL_ID}"] .toggle button`)?.click();
+    await fixture.whenStable();
+    expect(root.querySelector('tr.details')?.textContent).not.toMatch(/Asaas|cada cartão/);
   });
 
   it('mostra o aceite e os pedidos sem recado, sem apelido e com os dados já apagados', async () => {
@@ -331,6 +399,168 @@ describe('Admin', () => {
     });
   });
 
+  describe('Pix Automático nas contribuições', () => {
+    const cancelUrl = `/api/admin/orders/${ORDER_ID}/pix-automatic`;
+
+    async function openPixAutoOrder(overrides: object = {}): Promise<void> {
+      await openView('Contribuições', '/api/admin/orders?limit=25', {
+        orders: [{ ...pixAutoOrderJson, ...overrides }],
+        next_before: null,
+      });
+      await click('Detalhes');
+    }
+
+    it('exibe progresso, situação e cancela próximas parcelas após confirmação', async () => {
+      await openPixAutoOrder();
+      expect(root.querySelector('[data-label=Pagamento]')?.textContent.trim()).toBe(
+        'Pix Automático em 3x',
+      );
+      const progress = root
+        .querySelector('[data-testid=pix-auto-progress]')
+        ?.textContent.replace(/\s+/g, ' ');
+      expect(progress).toContain('1/3 parcelas pagas · R$ 123,34 de R$ 370,00');
+      expect(progress).toContain('Débito automático ativo');
+      expect(progress).toContain('01/02/2027');
+
+      await click('Cancelar próximas parcelas');
+      http.expectNone(cancelUrl);
+      const dialog = root.querySelector<HTMLDialogElement>(
+        '[data-testid=cancel-pix-auto-dialog] dialog',
+      );
+      expect(dialog?.open).toBe(true);
+      await click('Manter parcelas');
+      expect(dialog?.open).toBe(false);
+      http.expectNone(cancelUrl);
+
+      await click('Cancelar próximas parcelas');
+      root.querySelector<HTMLButtonElement>('[data-testid=confirm-cancel-pix-auto]')?.click();
+      await fixture.whenStable();
+      const request = http.expectOne(cancelUrl);
+      expect(request.request.method).toBe('DELETE');
+      request.flush({
+        ...pixAutoOrderJson,
+        pix_automatic: pixAutomaticPlanJson({ status: 'cancelled', next_due_date: null }),
+      });
+      await settle();
+
+      expect(root.querySelector('[data-testid=pix-auto-progress]')?.textContent).toContain(
+        'Débito automático cancelado',
+      );
+      expect(root.querySelector('[data-testid=cancel-pix-auto]')).toBeNull();
+      expect(root.querySelector('app-admin-orders [role="status"]')?.textContent).toContain(
+        'Próximas parcelas do Pix Automático canceladas',
+      );
+    });
+
+    it('em falha no cancelamento, mostra alerta e permite tentar de novo', async () => {
+      await openPixAutoOrder({
+        pix_automatic: pixAutomaticPlanJson({ status: 'created' }),
+      });
+      expect(root.querySelector('[data-testid=pix-auto-progress]')?.textContent).toContain(
+        'Aguardando ativação pelo banco',
+      );
+      await click('Cancelar próximas parcelas');
+      root.querySelector<HTMLButtonElement>('[data-testid=confirm-cancel-pix-auto]')?.click();
+      await fixture.whenStable();
+      await flush(cancelUrl, problemJson('unauthorized', 401), 401);
+      const alert = root.querySelector('[data-testid=cancel-pix-auto-error]');
+      expect(alert?.textContent).toContain('O cancelamento não foi confirmado.');
+      expect(alert?.querySelector('a')?.getAttribute('href')).toBe('/admin');
+    });
+
+    it.each([
+      ['pix-automatic-unavailable', 409, 'Atualize a lista', false],
+      ['not-found', 404, 'Atualize a lista', false],
+      ['payment-unavailable', 503, 'Tentar de novo é seguro', true],
+    ])('cancelamento com %s: diz o que fazer', async (slug, status, advice, retry) => {
+      await openPixAutoOrder();
+      await click('Cancelar próximas parcelas');
+      root.querySelector<HTMLButtonElement>('[data-testid=confirm-cancel-pix-auto]')?.click();
+      await fixture.whenStable();
+      await flush(cancelUrl, problemJson(slug, status), status);
+      const alert = root.querySelector('[data-testid=cancel-pix-auto-error]')?.textContent ?? '';
+      expect(alert.replace(/\s+/g, ' ')).toContain(advice);
+      expect(alert.includes('Tentar de novo é seguro')).toBe(retry);
+      expect(alert).toContain('req-1');
+    });
+
+    it('pedido ainda não pago: avisa que ele será encerrado e atualiza os totais', async () => {
+      const pending = pixAutomaticPlanJson({
+        status: 'created',
+        installments_paid: 0,
+        paid_amount: '0.00',
+        next_due_date: null,
+      });
+      await openPixAutoOrder({ status: 'pending', paid_at: null, pix_automatic: pending });
+      await click('Cancelar próximas parcelas');
+      const dialog = root.querySelector('[data-testid=cancel-pix-auto-dialog] dialog');
+      expect(dialog?.textContent.replace(/\s+/g, ' ')).toContain('o pedido será encerrado');
+      expect(dialog?.textContent).not.toContain('já pagas');
+      root.querySelector<HTMLButtonElement>('[data-testid=confirm-cancel-pix-auto]')?.click();
+      await fixture.whenStable();
+      await flush(cancelUrl, {
+        ...pixAutoOrderJson,
+        status: 'expired',
+        paid_at: null,
+        pix_automatic: { ...pending, status: 'cancelled' },
+      });
+      await flush('/api/admin/summary', { ...summaryJson, pending_orders: 0 });
+      expect(root.querySelector('.status')?.textContent).toBe('Expirado');
+    });
+
+    it('mostra a parcela recusada e a que o convidado cancelou no banco', async () => {
+      const plan = pixAutomaticPlanJson({ next_due_date: null });
+      const [first, second, third] = plan['installments'] as readonly object[];
+      await openPixAutoOrder({
+        pix_automatic: {
+          ...plan,
+          installments: [
+            first,
+            { ...second, status: 'refused' },
+            { ...third, status: 'cancelled' },
+          ],
+        },
+      });
+      const issues = root.querySelector('[data-testid=pix-auto-issues]')?.textContent ?? '';
+      expect(issues).toContain('Parcela 2/3, de 01/02/2027: recusada');
+      expect(issues).toContain('Parcela 3/3, de 01/03/2027: cancelada');
+    });
+
+    it('depois da devolução, diz quanto foi devolvido', async () => {
+      const plan = pixAutomaticPlanJson({
+        status: 'cancelled',
+        installments_paid: 0,
+        paid_amount: '0.00',
+        next_due_date: null,
+      });
+      const [first, second, third] = plan['installments'] as readonly object[];
+      await openPixAutoOrder({
+        status: 'refunded',
+        pix_automatic: {
+          ...plan,
+          installments: [
+            { ...first, status: 'refunded' },
+            { ...second, status: 'cancelled' },
+            { ...third, status: 'cancelled' },
+          ],
+        },
+      });
+      expect(root.querySelector('[data-testid=pix-auto-progress]')?.textContent).toContain(
+        '1 estornada (R$\u00a0123,34)',
+      );
+      // Com a autorização encerrada, as canceladas são o esperado, não um problema.
+      expect(root.querySelector('[data-testid=pix-auto-issues]')).toBeNull();
+    });
+
+    it.each([
+      ['a autorização já terminou', { status: 'expired', next_due_date: null }],
+      ['todas as parcelas foram pagas', { installments_paid: 3, next_due_date: null }],
+    ])('não mostra botão de cancelar quando %s', async (_when, plan) => {
+      await openPixAutoOrder({ pix_automatic: pixAutomaticPlanJson(plan) });
+      expect(root.querySelector('[data-testid=cancel-pix-auto]')).toBeNull();
+    });
+  });
+
   it('oculta só depois de confirmar, já mudando a tela', async () => {
     await openView('Mural', muralUrl, { entries: [entryJson], next_before: null });
     await click('Ocultar');
@@ -370,5 +600,127 @@ describe('Admin', () => {
     const alert = root.querySelector('[data-entry] [role="alert"]');
     expect(alert?.textContent).toContain('Detalhe de unauthorized.');
     expect(alert?.querySelector('a')?.getAttribute('href')).toBe('/admin');
+  });
+
+  describe('devoluções', () => {
+    const URL = '/api/admin/refunds';
+    const refund = {
+      state: 'awaiting_couple',
+      requested_at: new Date().toISOString(),
+      reason: 'wrong_amount',
+      comment: XSS,
+      closed_at: null,
+    };
+    const waiting = { ...adminOrderJson, method: 'pix', installments: 1, refund };
+    const closed = { ...waiting, refund: { ...refund, state: 'closed' } };
+    const card = (): string => root.querySelector('[data-refund]')?.textContent ?? '';
+
+    async function openRefunds(...open: object[]): Promise<void> {
+      await flush('/api/admin/summary', { ...summaryJson, open_refunds: 1 });
+      expect(root.querySelector('nav')?.textContent).toMatch(/Devoluções\s*\(1 esperando vocês\)/);
+      await click('Devoluções');
+      await flush(URL, { open, finished: [] });
+    }
+
+    it('mostra o que é preciso para decidir, sem interpretar HTML', async () => {
+      await openRefunds(waiting);
+      for (const text of ['Maria Convidada', 'Valor digitado errado', 'pay_1', ORDER_ID, XSS]) {
+        expect(card()).toContain(text);
+      }
+      expect(card()).toContain('Respondam até');
+      expect(root.querySelector('[data-refund] img')).toBeNull();
+      expect(root.querySelector('[data-refund] a')?.getAttribute('href')).toContain(
+        'mailto:maria@example.com?subject=',
+      );
+    });
+
+    it('avisa do prazo vencido, do cartão que falhou e do que está em andamento', async () => {
+      const late = { ...refund, requested_at: '2026-01-01T12:00:00Z' };
+      await openRefunds(
+        { ...adminOrderJson, refund: late },
+        { ...adminOrderJson, id: MURAL_ID, refund: { ...refund, state: 'in_progress' } },
+      );
+      const cards = Array.from(root.querySelectorAll('[data-refund]'), (li) => li.textContent);
+      expect(cards[0]).toContain('O prazo de resposta venceu em');
+      expect(cards[0]).toContain('O estorno automático não foi concluído');
+      expect(cards[0]).toContain('Encerrar sem devolver');
+      expect(cards[1]).toContain('Vocês não precisam fazer nada');
+      expect(cards[1]).not.toContain('Encerrar sem devolver');
+    });
+
+    it('dois cartões: o estorno que falhou aponta as duas cobranças; no boleto, não há falha', async () => {
+      await openRefunds(
+        { ...twoCardsOrderJson, refund },
+        { ...waiting, id: MURAL_ID, method: 'boleto' },
+      );
+      const cards = Array.from(root.querySelectorAll('[data-refund]'), (li) =>
+        li.textContent.replace(/\s+/g, ' '),
+      );
+      expect(cards[0]).toContain('confiram as duas cobranças no Asaas.');
+      expect(cards[0]).toContain('R$ 200,00 à vista + R$ 170,00 em 3x');
+      expect(cards[0]).toContain('ins_2');
+      expect(cards[1]).toContain('Boleto');
+      expect(cards[1]).not.toContain('O estorno automático');
+      expect(root.textContent).toContain('No Pix e no boleto, a decisão é de vocês');
+      expect(root.textContent).toContain('confiram se ele recebeu o link e, se não, mandem vocês');
+    });
+
+    it('Pix Automático na devolução: orienta cancelar a autorização e estornar as parcelas pagas', async () => {
+      await openRefunds({ ...pixAutoOrderJson, refund });
+      const text = card().replace(/\s+/g, ' ');
+      expect(text).toContain('Pix Automático em 3x');
+      expect(text).toContain('1/3 (R$ 123,34 de R$ 370,00)');
+      expect(text).toContain(
+        'cancelem a autorização (se ainda estiver ativa) e estornem as parcelas Pix já pagas no painel do Asaas, confirmando com o código',
+      );
+    });
+
+    it('com os dados apagados, continua na lista sem nome nem e-mail', async () => {
+      await openRefunds({
+        ...erasedOrderJson,
+        refund: { ...refund, reason: null, comment: null },
+      });
+      expect(card()).toContain('Dados apagados');
+      expect(card()).toContain('Apagado com os dados pessoais');
+      expect(root.querySelector('[data-refund] a')).toBeNull();
+    });
+
+    it('encerra só depois de confirmar, e dá para reabrir', async () => {
+      await openRefunds(waiting);
+      await click('Encerrar sem devolver');
+      root.querySelector<HTMLButtonElement>('[data-testid=confirm-close-refund]')?.click();
+      await fixture.whenStable();
+      const patch = http.expectOne({ method: 'PATCH', url: `${URL}/${ORDER_ID}` });
+      expect(patch.request.body).toEqual({ closed: true });
+      patch.flush(closed);
+      await settle();
+      http.expectOne(URL).flush({ open: [], finished: [closed] });
+      await flush('/api/admin/summary', summaryJson);
+      expect(root.textContent).toContain('Nenhum pedido de devolução em aberto.');
+      expect(root.querySelector('[data-testid=finished-refunds]')?.textContent).toContain(
+        'Encerrada sem devolver',
+      );
+      expect(root.querySelector('nav')?.textContent).not.toContain('esperando');
+      expect(root.querySelector('[role=status]')?.textContent).toContain('encerrada sem devolver');
+
+      await click('Reabrir');
+      const again = http.expectOne({ method: 'PATCH', url: `${URL}/${ORDER_ID}` });
+      expect(again.request.body).toEqual({ closed: false });
+      again.flush(problemJson('refund-unavailable', 409), { status: 409, statusText: 'x' });
+      await settle();
+      expect(card()).toContain('Nada mudou. Detalhe de refund-unavailable.');
+    });
+
+    it('erro ao carregar deixa tentar de novo', async () => {
+      await flush('/api/admin/summary', summaryJson);
+      await click('Devoluções');
+      await flush(URL, problemJson('internal', 500), 500);
+      await click('Tentar de novo');
+      await flush(URL, {
+        open: [],
+        finished: [{ ...waiting, status: 'refunded', refund: { ...refund, state: 'done' } }],
+      });
+      expect(card()).toContain('Valor devolvido.');
+    });
   });
 });

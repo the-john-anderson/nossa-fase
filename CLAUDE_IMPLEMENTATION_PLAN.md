@@ -1,9 +1,9 @@
-# Plano de Implementação — Poké Mart de Casamento (John & Laila • 29/05/2027)
+# Plano de Implementação — Nossa Fase (John & Laila • 29/05/2027)
 
 > **Documento histórico.** Este é o plano da primeira versão do site. A reforma de dezembro de 2026 trocou várias peças
 > descritas aqui: os vídeos e quadros WebP viraram um mundo desenhado em código, a trilha em arquivo virou um motor
 > musical, o mural passou para antes da lojinha, o recado ficou opcional em três níveis pagos e a barra do topo deu lugar
-> às pílulas. O estado atual está em [README.md](README.md), [docs/API_CONTRACT.md](docs/API_CONTRACT.md) e
+> às pílulas. O pagamento, que aqui é só Pix e cartão de crédito, ganhou boleto e dois cartões. O estado atual está em [README.md](README.md), [docs/API_CONTRACT.md](docs/API_CONTRACT.md) e
 > [docs/ASSETS.md](docs/ASSETS.md).
 
 > **Instrução para o Claude Code:** Execute este plano de ponta a ponta criando o repositório no GitHub, infraestrutura, backend, frontend, suíte de testes adversariais, hooks locais e pipelines de CI/CD. **Não gere nem invente assets finais de arte, vídeo ou música:** utilize placeholders leves e determinísticos para que a aplicação funcione 100% de ponta a ponta. **Somente após concluir todas as etapas com o CI 100% verde**, encerre apresentando ao usuário o checklist final solicitando o envio das imagens, vídeos (Veo) e trilha chiptune gerados no Gemini.
@@ -52,7 +52,7 @@
   - `AsaasPaymentGateway` deve enviar `"notificationDisabled": true` ao criar clientes (`/v3/customers`) para evitar cobrança de notificações nativas, suportar array `split` opcional (`walletId`) e validar `asaas-access-token` com idempotência por `event.id` / `payment.id`.
   - **Separação estrita de dados:** *Nome/Apelido público do mural* separado dos *Dados fiscais de pagamento* (Nome completo, CPF, E-mail). Dados fiscais nunca são expostos em APIs públicas nem em logs.
   - **Tela de sucesso em tempo real:** aguarda confirmação do webhook via SSE (com fallback de polling) e dispara a fanfarra de *Level Up*.
-- **E-mails (Resend API):** Alerta instantâneo para John & Laila + recibo temático **"Nota Fiscal da Poké Mart"** para o convidado (com `MockEmailService` em dev/testes).
+- **E-mails (Resend API):** Alerta instantâneo para John & Laila + recibo temático **"Nota Fiscal do Nossa Fase"** para o convidado (com `MockEmailService` em dev/testes).
 - **Painel `/admin`:** Totais reais, detalhamento de contribuições e botão ocultar/reexibir recados, protegido na borda por **Cloudflare Access (Zero Trust)** com validação de JWT (`Cf-Access-Jwt-Assertion`) no FastAPI.
 
 ---
@@ -200,4 +200,4 @@ Implementar script Python + FFmpeg para receber os 3 vídeos `.mp4` (`16:9`) ger
 1. **3 vídeos Veo (`16:9`, zona segura central)** dos 3 Atos (Encontro, Pedido, Altar "John & Laila • 29/05/2027") + comando pronto para rodar `scripts/pixel_postprocess.py`.
 2. **Lista exata dos 12–16 sprites Pixel Art 16-bit** (nome do arquivo em `frontend/public/assets/sprites/*.webp`, dimensões e fundo transparente) correspondentes ao `catalog.json`.
 3. **1 imagem Open Graph (`og-image.png`, `1200x630`)** em Pixel Art 16-bit para preview no WhatsApp.
-4. **1 arquivo de áudio chiptune 16-bit suave em loop** (`frontend/public/assets/audio/bgm-pokemart.ogg`, ~30–60s).
+4. **1 arquivo de áudio chiptune 16-bit suave em loop** (`frontend/public/assets/audio/bgm-nossafase.ogg`, ~30–60s).

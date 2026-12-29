@@ -1,4 +1,4 @@
-"""Configuração por variáveis de ambiente `POKEMART_*`, validada na inicialização (fail-fast).
+"""Configuração por variáveis de ambiente `NOSSAFASE_*`, validada na inicialização (fail-fast).
 
 Sem nenhuma variável o app sobe em desenvolvimento com pagamento, e-mail e admin simulados.
 """
@@ -25,7 +25,7 @@ from pydantic import (
 )
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
-from app.domain.models import MAX_INSTALLMENTS, Email
+from app.domain.models import MAX_INSTALLMENTS, MAX_PIX_AUTOMATIC_INSTALLMENTS, Email
 from app.domain.money import Money
 
 _BACKEND_DIR: Final = Path(__file__).resolve().parents[2]
@@ -114,8 +114,19 @@ def _without_slash(url: str) -> str:
     return url.rstrip("/")
 
 
+def _format_mobile(value: str) -> str:
+    """As mesmas grafias que o build do site aceita em LEGAL_CONTACT_PHONE."""
+    match = re.fullmatch(r"\(?([1-9][0-9])\)? ?(9[0-9]{4})[- ]?([0-9]{4})", value.strip())
+    if match is None:
+        message = "deve ser um celular com DDD, como (21) 91234-5678"
+        raise ValueError(message)
+    area, prefix, suffix = match.groups()
+    return f"({area}) {prefix}-{suffix}"
+
+
 HeaderSecret = Annotated[SecretStr, AfterValidator(_check_header_secret)]
 Sender = Annotated[str, StringConstraints(max_length=320), AfterValidator(_check_sender)]
+Mobile = Annotated[str, AfterValidator(_format_mobile)]
 SiteUrl = Annotated[
     str, StringConstraints(pattern=r"^https?://[A-Za-z0-9.-]+(?::[0-9]{1,5})?/?$"), AfterValidator(_without_slash)
 ]
@@ -123,7 +134,7 @@ SiteUrl = Annotated[
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_prefix="POKEMART_",
+        env_prefix="NOSSAFASE_",
         extra="forbid",
         frozen=True,
         hide_input_in_errors=True,
@@ -134,13 +145,17 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     port: Annotated[int, Field(ge=1, le=65535)] = 8000
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
-    database_path: Path = _BACKEND_DIR / "var" / "pokemart.db"
+    database_path: Path = _BACKEND_DIR / "var" / "nossafase.db"
     catalog_path: Path = _BACKEND_DIR / "data" / "catalog.json"
 
     payment_provider: Literal["mock", "asaas"] = "mock"
     payment_min_charge: Money = Decimal("5.00")
     payment_min_installment: Money = Decimal("5.00")
     payment_max_installments: Annotated[int, Field(ge=1, le=MAX_INSTALLMENTS)] = MAX_INSTALLMENTS
+    pix_automatic_enabled: bool | None = None
+    pix_automatic_max_installments: Annotated[int, Field(ge=2, le=MAX_PIX_AUTOMATIC_INSTALLMENTS)] = (
+        MAX_PIX_AUTOMATIC_INSTALLMENTS
+    )
     asaas_base_url: Annotated[str, StringConstraints(pattern=r"^https?://[\w.:-]+$")] = "https://api-sandbox.asaas.com"
     asaas_api_key: HeaderSecret | None = None
     asaas_webhook_token: HeaderSecret = Field(default_factory=_random_secret)
@@ -148,11 +163,14 @@ class Settings(BaseSettings):
 
     email_provider: Literal["mock", "resend"] = "mock"
     resend_api_key: HeaderSecret | None = None
-    email_from: Sender = "Poké Mart de Casamento <lojinha@example.com>"
+    email_from: Sender = "Nossa Fase <lojinha@example.com>"
     couple_emails: Annotated[tuple[Email, ...], NoDecode, BeforeValidator(_split_commas)] = ()
-    # Os dois vão no recibo do convidado: o link da Política de Privacidade e o contato.
+    # Fica bem abaixo da cota do Resend, de que os recibos também dependem.
+    boleto_emails_per_day: Annotated[int, Field(ge=1)] = 30
+    # Os três vão no recibo do convidado: os links para o site e o contato, por e-mail e WhatsApp.
     site_url: SiteUrl | None = None
     contact_email: Email | None = None
+    contact_phone: Mobile | None = None
 
     admin_auth_mode: Literal["dev", "cloudflare"] = "dev"
     cf_access_team_domain: Annotated[
@@ -169,6 +187,8 @@ class Settings(BaseSettings):
     rate_limit_orders_window_seconds: Annotated[int, Field(ge=1)] = 600
     rate_limit_card_declines: Annotated[int, Field(ge=1)] = 30
     rate_limit_card_declines_window_seconds: Annotated[int, Field(ge=1)] = 600
+    rate_limit_refunds: Annotated[int, Field(ge=1)] = 10
+    rate_limit_refunds_window_seconds: Annotated[int, Field(ge=1)] = 600
     rate_limit_requests: Annotated[int, Field(ge=1)] = 240
     rate_limit_requests_window_seconds: Annotated[int, Field(ge=1)] = 60
     max_body_bytes: Annotated[int, Field(ge=1024)] = 32 * 1024

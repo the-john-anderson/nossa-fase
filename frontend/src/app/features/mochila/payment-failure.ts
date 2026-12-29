@@ -1,5 +1,5 @@
 import { type ApiError, type ApiErrorKind } from '../../core/api/api-error';
-import { type PaymentMethod } from '../../core/api/models';
+import { isCardMethod, type PaymentMethod } from '../../core/api/models';
 import { type PaymentAttempt } from '../../core/state/payment-attempt.store';
 
 export interface PaymentFailure {
@@ -63,6 +63,7 @@ const NOT_CHARGED = 'Nada foi cobrado, e os presentes continuam na sua Mochila.'
 const UNKNOWN_CHARGE = 'Não foi possível confirmar se este envio foi cobrado.';
 const SAFE_RETRY =
   'Você pode enviar de novo sem alterar os dados: se o pedido já tiver sido registrado, ele será reconhecido, e o sistema não cobra duas vezes.';
+const OR_PIX = ', ou pague com Pix';
 const PLAIN = { offerPix: false, offerReload: false, conflict: null };
 
 export const ORDER_PAGE_FAILED: PaymentFailure = {
@@ -73,29 +74,25 @@ export const ORDER_PAGE_FAILED: PaymentFailure = {
   ],
 };
 
+const CODE_NAMES: Readonly<Record<'pix' | 'boleto' | 'pix_automatic', string>> = {
+  pix: 'o Pix',
+  boleto: 'o boleto',
+  pix_automatic: 'o Pix Automático',
+};
+
 /**
- * O que dizer quando o envio não deu certo. O texto é sempre daqui, pelo tipo do erro: o `detail`
- * do servidor serve o site inteiro e pode ter o humor da lojinha, que não entra no pagamento.
+ * O que dizer quando o envio não deu certo. O texto é daqui, pelo tipo do erro: o `detail` do
+ * servidor serve o site inteiro e pode ter o humor da lojinha, que não entra no pagamento. A exceção
+ * é a recusa de um de dois cartões: só o servidor sabe qual foi, e esse texto é escrito para cá.
  */
 export function toFailure(
   error: ApiError,
   attempt: PaymentAttempt,
   method: PaymentMethod,
 ): PaymentFailure {
-  const isCard = method === 'credit_card';
-  const orPix = isCard ? ', ou pague com Pix' : '';
+  const isCard = isCardMethod(method);
   if (error.kind === 'payment-declined') {
-    return {
-      ...PLAIN,
-      title: isCard ? 'Pagamento não autorizado' : 'Não foi possível gerar o Pix',
-      messages: [
-        NOT_CHARGED,
-        isCard
-          ? 'Confira os dados do cartão e do pagador, use outro cartão ou pague com Pix. Por segurança, os dados do cartão foram apagados desta página.'
-          : 'Confira o nome completo, o CPF e o e-mail do pagador e tente novamente.',
-      ],
-      offerPix: isCard,
-    };
+    return declined(error, method);
   }
   if (error.kind === 'idempotency-conflict') {
     return {
@@ -115,7 +112,7 @@ export function toFailure(
       ...PLAIN,
       title: 'Muitas tentativas em pouco tempo',
       messages: error.notCharged
-        ? [NOT_CHARGED, `${wait} e tente novamente${orPix}.`]
+        ? [NOT_CHARGED, `${wait} e tente novamente${isCard ? OR_PIX : ''}.`]
         : [UNKNOWN_CHARGE, `${wait} antes de tentar novamente.`, SAFE_RETRY],
       offerPix: isCard && error.notCharged,
     };
@@ -136,9 +133,9 @@ export function toFailure(
       title: 'O pagamento não foi concluído',
       messages: [
         NOT_CHARGED,
-        `O processamento está temporariamente indisponível. Tente novamente em alguns minutos${orPix}.`,
+        `O processamento está temporariamente indisponível. Tente novamente em alguns minutos${method === 'pix' ? '' : OR_PIX}.`,
       ],
-      offerPix: isCard,
+      offerPix: method !== 'pix',
     };
   }
   return {
@@ -150,6 +147,46 @@ export function toFailure(
       SAFE_RETRY,
     ],
   };
+}
+
+function declined(error: ApiError, method: PaymentMethod): PaymentFailure {
+  switch (method) {
+    case 'pix':
+    case 'boleto':
+    case 'pix_automatic':
+      return {
+        ...PLAIN,
+        title: `Não foi possível gerar ${CODE_NAMES[method]}`,
+        messages: [
+          NOT_CHARGED,
+          method === 'pix_automatic'
+            ? 'Confira o nome completo, o CPF e o e-mail do pagador e tente novamente, ou pague com Pix.'
+            : 'Confira o nome completo, o CPF e o e-mail do pagador e tente novamente.',
+        ],
+        offerPix: method === 'pix_automatic',
+      };
+    case 'credit_card':
+      return {
+        ...PLAIN,
+        title: 'Pagamento não autorizado',
+        messages: [
+          NOT_CHARGED,
+          'Confira os dados do cartão e do pagador, use outro cartão ou pague com Pix. Por segurança, os dados do cartão foram apagados desta página.',
+        ],
+        offerPix: true,
+      };
+    case 'two_cards':
+      return {
+        ...PLAIN,
+        title: 'Pagamento não autorizado',
+        messages: [
+          error.message,
+          NOT_CHARGED,
+          'Por segurança, os dados dos dois cartões foram apagados desta página.',
+        ],
+        offerPix: true,
+      };
+  }
 }
 
 function waitText(seconds: number | null): string {

@@ -145,13 +145,25 @@ _CHILDREN: Final = (
         [("evt_1", "PAYMENT_CONFIRMED", "pay_1", PAID_AT), ("evt_2", "PAYMENT_CREATED", None, PAID_AT)],
     ),
 )
+# Os índices de tabelas e colunas que nascem depois da versão 2 ficam de fora.
+_OLD_INDEXES: Final = """
+    SELECT name, sql FROM sqlite_schema
+    WHERE type = 'index' AND sql IS NOT NULL AND name NOT IN (
+        'refund_requests_due',
+        'orders_pix_auto_auth',
+        'orders_pix_auto_conciliation',
+        'orders_pix_auto_customer',
+        'order_installments_payment',
+        'order_installments_due'
+    ) ORDER BY name
+"""
 _UNCHANGED: Final = (
     "SELECT * FROM order_lines ORDER BY order_id, position",
     "SELECT * FROM order_tokens ORDER BY order_id",
     "SELECT * FROM mural_entries ORDER BY id",
     "SELECT * FROM email_outbox ORDER BY id",
     "SELECT * FROM webhook_events ORDER BY event_id",
-    "SELECT name, sql FROM sqlite_schema WHERE type = 'index' AND sql IS NOT NULL ORDER BY name",
+    _OLD_INDEXES,
 )
 
 
@@ -202,7 +214,7 @@ async def _opened(path: Path) -> AsyncGenerator[Database]:
 async def test_every_old_row_survives_the_new_schema(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, catalog: Catalog, version: int
 ) -> None:
-    path = tmp_path / "pokemart.db"
+    path = tmp_path / "nossafase.db"
     _create_old_database(path, version=version)
     children = [_read(path, query) for query in _UNCHANGED]
     new_names = {item.id: item.name for item in catalog.items if item.id in RENAMED}
@@ -215,12 +227,34 @@ async def test_every_old_row_survives_the_new_schema(
             async with _opened(path) as database:
                 assert await database.is_ready()
     applied = [vars(record)["version"] for record in caplog.records if record.message == "migration_applied"]
-    assert applied == list(range(version + 1, 4))
+    assert applied == list(range(version + 1, 8))
 
     assert [_read(path, query) for query in _UNCHANGED] == children
     assert all(children)
     assert _read(path, "PRAGMA foreign_key_check") == []
-    added = dict.fromkeys(("charge_attempted_at", "privacy_version", "privacy_accepted_at", "anonymized_at"))
+    boleto = ("boleto_line", "boleto_barcode", "boleto_due_date")
+    pix_auto = (
+        "pix_auto_auth_id",
+        "pix_auto_status",
+        "pix_auto_conciliation_id",
+        "pix_auto_customer_id",
+        "pix_auto_cancellation_reason",
+        "pix_auto_start_date",
+        "pix_auto_finish_date",
+        "pix_auto_first_cents",
+        "pix_auto_installment_cents",
+    )
+    added = dict.fromkeys(
+        (
+            "charge_attempted_at",
+            "privacy_version",
+            "privacy_accepted_at",
+            "anonymized_at",
+            *boleto,
+            "undoing_at",
+            *pix_auto,
+        )
+    )
     # Recado de graça vira o nível comum sem custo; apelido de quem não deixou recado não tem mais uso.
     changed = {
         FREE_MESSAGE: {"immortal_tier": "common"},
@@ -235,7 +269,7 @@ async def test_every_old_row_survives_the_new_schema(
 async def test_the_site_goes_on_from_an_old_database(
     tmp_path: Path, catalog: Catalog, capabilities: PaymentCapabilities
 ) -> None:
-    path = tmp_path / "pokemart.db"
+    path = tmp_path / "nossafase.db"
     _create_old_database(path, version=2)
     async with _opened(path) as database:
         world = build_world(database, catalog, MockPaymentGateway(capabilities))
@@ -276,9 +310,88 @@ async def test_the_site_goes_on_from_an_old_database(
         assert b"Recado antigo" not in path.read_bytes()
 
 
+async def test_boleto_and_two_cards_fit_in_a_database_already_in_use(tmp_path: Path) -> None:
+    """A 0005 refaz as tabelas de pedidos e de e-mails: nada do que a 0003 e a 0004 criaram pode se perder."""
+    path = tmp_path / "nossafase.db"
+    _create_old_database(path, version=2)
+    earlier = _migrations(
+        tmp_path / "ate-a-4",
+        {file.name: file.read_text(encoding="utf-8") for file in MIGRATIONS_DIR.glob("*.sql") if file.name < "0005"},
+    )
+    async with aiosqlite.connect(path, isolation_level=None) as connection:
+        connection.row_factory = sqlite3.Row
+        await migrate(connection, folder=earlier)
+        for statement in (
+            "UPDATE orders SET privacy_version = '2026-12-28', privacy_accepted_at = created_at",
+            (
+                "UPDATE orders SET payer_name = NULL, payer_email = NULL, nickname = NULL, message = NULL, "
+                "fingerprint = '', anonymized_at = paid_at WHERE status = 'refunded'"
+            ),
+            (
+                "INSERT INTO refund_requests (order_id, state, reason, requested_at) "
+                "SELECT id, 'awaiting_couple', 'other', paid_at FROM orders WHERE status = 'paid'"
+            ),
+        ):
+            _ = await connection.execute(statement)
+    kept = (*_UNCHANGED, "SELECT * FROM refund_requests ORDER BY order_id")
+    children, orders = [_read(path, query) for query in kept], _read(path, "SELECT * FROM orders ORDER BY id")
+    async with _opened(path):
+        pass
+    assert [_read(path, query) for query in kept] == children
+    assert all(children)
+    added = dict.fromkeys(
+        (
+            "boleto_line",
+            "boleto_barcode",
+            "boleto_due_date",
+            "undoing_at",
+            "pix_auto_auth_id",
+            "pix_auto_status",
+            "pix_auto_conciliation_id",
+            "pix_auto_customer_id",
+            "pix_auto_cancellation_reason",
+            "pix_auto_start_date",
+            "pix_auto_finish_date",
+            "pix_auto_first_cents",
+            "pix_auto_installment_cents",
+        )
+    )
+    assert _read(path, "SELECT * FROM orders ORDER BY id") == [order | added for order in orders]
+    assert _read(path, "SELECT * FROM order_cards") == []
+    assert _read(path, "SELECT * FROM order_installments") == []
+
+
+async def test_the_database_refuses_half_a_boleto_and_a_third_card(tmp_path: Path) -> None:
+    path = tmp_path / "nossafase.db"
+    _create_old_database(path, version=2)
+    async with _opened(path):
+        pass
+    card = "INSERT INTO order_cards (order_id, position, amount_cents, installments) VALUES (?, ?, ?, ?)"
+    with closing(sqlite3.connect(path)) as connection:
+        _ = connection.execute("PRAGMA foreign_keys = ON")
+        for change in (
+            "boleto_line = '1'",
+            "boleto_line = '1', boleto_barcode = '1'",
+            "method = 'debit_card'",
+            "method = 'boleto', installments = 2",
+            "method = 'two_cards', installments = 2",
+        ):
+            with pytest.raises(sqlite3.IntegrityError):
+                _ = connection.execute(f"UPDATE orders SET {change}")  # noqa: S608 - trechos fixos acima
+        for wrong in ((SILENT, 0, 100, 1), (SILENT, 3, 100, 1), (SILENT, 1, 0, 1), (SILENT, 1, 100, 22)):
+            with pytest.raises(sqlite3.IntegrityError):
+                _ = connection.execute(card, wrong)
+        for position in (1, 2):
+            _ = connection.execute(card, (SILENT, position, 16000, 1))
+        # As partes saem junto com o pedido.
+        _ = connection.execute("DELETE FROM orders WHERE id = ?", (SILENT,))
+        connection.commit()
+    assert _read(path, "SELECT * FROM order_cards") == []
+
+
 async def test_a_broken_database_stops_the_startup_and_stays_as_it_was(tmp_path: Path) -> None:
     """Um item sem pedido é banco estragado: melhor não subir do que confirmar a migração e perder a pista."""
-    path = tmp_path / "pokemart.db"
+    path = tmp_path / "nossafase.db"
     _create_old_database(path, version=2)
     with closing(sqlite3.connect(path)) as connection:
         _ = connection.execute(_INSERT_LINE, ("pedido-que-sumiu", 0, "air-fryer", "Órfão", 100, 100))

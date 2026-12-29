@@ -16,10 +16,11 @@ if TYPE_CHECKING:
     from app.api.order_events import OrderStreams
     from app.application.admin import AdminService
     from app.application.checkout import CheckoutService, OrderLimits
+    from app.application.code_recovery import CodeRecovery
     from app.application.mural import MuralService
     from app.application.orders import OrderQueries
     from app.application.payment_events import PaymentEventService
-    from app.application.pix_recovery import PixRecovery
+    from app.application.refunds import RefundService
     from app.infra.security.rate_limit import ClientLimiter
 
 type ClientIpResolver = Callable[[str | None, Headers], str]
@@ -38,10 +39,11 @@ class ApiOptions:
 
 @dataclass(frozen=True, slots=True)
 class RateLimits:
-    """Por cliente: um limite geral e outro, estrito, para fechar pedidos (freia teste de cartão roubado)."""
+    """Por cliente: um limite geral e dois estritos, para pedidos (freia teste de cartão roubado) e devoluções."""
 
     requests: ClientLimiter
     orders: ClientLimiter
+    refunds: ClientLimiter
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,7 +56,8 @@ class Services:
     order_queries: OrderQueries
     order_streams: OrderStreams
     payment_events: PaymentEventService
-    pix_recovery: PixRecovery
+    code_recovery: CodeRecovery
+    refunds: RefundService
     mural: MuralService
     admin: AdminService
     authenticate_admin: AdminAuthenticate

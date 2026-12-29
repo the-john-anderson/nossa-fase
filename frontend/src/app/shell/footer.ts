@@ -4,7 +4,7 @@ import { RouterLink } from '@angular/router';
 import { Icon } from '../shared';
 
 /** Código do site, aberto para quem quiser ver, copiar a ideia ou apontar um erro. */
-const REPOSITORY_URL = 'https://github.com/the-john-anderson/site-casamento';
+const REPOSITORY_URL = 'https://github.com/the-john-anderson/nossa-fase';
 
 @Component({
   selector: 'app-footer',

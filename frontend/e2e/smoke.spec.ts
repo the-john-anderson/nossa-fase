@@ -258,7 +258,7 @@ test('nem a Mochila, o pagamento e a confirmação do pedido', async ({ page }) 
   await expectEditorial(page);
 
   await page.getByRole('radio', { name: /^Não/ }).check();
-  await page.getByRole('radio', { name: /^Pix/ }).check();
+  await page.getByRole('radio', { name: /^Pix QR Code/ }).check();
   await fillPayer(page);
   await page.getByTestId('pay').click();
   await expect(page.getByRole('button', { name: 'Simular pagamento' })).toBeVisible();

@@ -60,11 +60,12 @@ export const catalogJson = {
     max_order_total: '50000.00',
   },
   payment: {
-    methods: ['pix', 'credit_card'],
+    methods: ['pix', 'credit_card', 'pix_automatic'],
     min_charge: '5.00',
     min_installment: '5.00',
     max_installments: 21,
     max_installments_other_brands: 12,
+    pix_automatic_max_installments: 12,
     sandbox: true,
   },
 };
@@ -80,8 +81,90 @@ export const orderJson = {
   lines: [{ item_id: 'sofa-soneca', name: 'Sofá', amount: '320.00', overkill: false }],
   immortal_tier: 'gold',
   pix: { qr_code_base64: 'iVBORw0KGgo=', copy_paste: '000201', expires_at: '2027-01-02T00:00:00Z' },
+  boleto: null,
+  pix_automatic: null,
+  cards: [],
   created_at: '2027-01-01T00:00:00Z',
   paid_at: null,
+  refund: null,
+};
+
+export function pixAutomaticPlanJson(
+  overrides: Readonly<Record<string, unknown>> = {},
+): Record<string, unknown> {
+  return {
+    status: 'active',
+    first_amount: '123.34',
+    installment_amount: '123.33',
+    installments_paid: 1,
+    paid_amount: '123.34',
+    // Início dos débitos (2ª parcela) e fim da autorização: 10 dias depois da última parcela.
+    start_date: '2027-02-01',
+    finish_date: '2027-03-11',
+    next_due_date: '2027-02-01',
+    installments: [
+      {
+        number: 1,
+        amount: '123.34',
+        due_date: '2027-01-01',
+        status: 'paid',
+        paid_at: '2027-01-01T00:05:00Z',
+      },
+      {
+        number: 2,
+        amount: '123.33',
+        due_date: '2027-02-01',
+        status: 'scheduled',
+        paid_at: null,
+      },
+      {
+        number: 3,
+        amount: '123.33',
+        due_date: '2027-03-01',
+        status: 'scheduled',
+        paid_at: null,
+      },
+    ],
+    ...overrides,
+  };
+}
+
+export const adminSummaryJson = {
+  paid_total: '1370.00',
+  received_total: '1370.00',
+  gifts_total: '1320.00',
+  immortal_total: '50.00',
+  paid_orders: 3,
+  pending_orders: 1,
+  refunded_orders: 0,
+  open_refunds: 0,
+  items: [
+    { item_id: 'kit-ifood', name: 'Kit Emergência', total: '40.00', contributions: 1 },
+    { item_id: 'sofa-soneca', name: 'Sofá', total: '1280.00', contributions: 2 },
+  ],
+};
+
+export const adminOrderJson = {
+  id: ORDER_ID,
+  status: 'paid',
+  nickname: 'Tia do Pavê',
+  payer_name: 'Maria Convidada',
+  payer_email: 'maria@example.com',
+  message: 'Felicidades!',
+  immortal_tier: 'gold',
+  total: '370.00',
+  method: 'credit_card',
+  installments: 3,
+  lines: [{ item_id: 'sofa-soneca', name: 'Sofá', amount: '320.00', percent: '12.50' }],
+  created_at: '2027-01-01T12:00:00Z',
+  paid_at: null,
+  privacy_version: '2026-12-24',
+  privacy_accepted_at: '2027-01-01T12:00:00Z',
+  anonymized_at: null,
+  cards: [],
+  pix_automatic: null,
+  charge_ids: ['pay_1'],
+  refund: null,
 };
 
 export const muralEntryJson = {
@@ -95,7 +178,7 @@ export const muralEntryJson = {
 
 export function problemJson(slug: string, status: number, extra: object = {}): object {
   return {
-    type: `urn:pokemart:error:${slug}`,
+    type: `urn:nossafase:error:${slug}`,
     title: 'Erro',
     status,
     detail: `Detalhe de ${slug}.`,

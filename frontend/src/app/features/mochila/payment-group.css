@@ -1,0 +1,46 @@
+/* Grupo de campos do pagamento: serve ao formulário e aos blocos de cartão. */
+fieldset {
+  min-width: 0;
+}
+
+legend {
+  padding-bottom: 0.25rem;
+  font-size: 1.125rem;
+  font-weight: 700;
+}
+
+.stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+.pair {
+  display: grid;
+  gap: 1rem;
+}
+
+.even {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 1rem;
+}
+
+.even app-payment-field {
+  display: grid;
+  grid-row: span 4;
+  grid-template-rows: subgrid;
+}
+
+@media (width >= 40rem) {
+  .pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 1rem;
+  }
+
+  .pair app-payment-field {
+    display: grid;
+    grid-row: span 4;
+    grid-template-rows: subgrid;
+  }
+}

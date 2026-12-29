@@ -137,6 +137,20 @@ class PaymentAmbiguousError(DomainError):
     default_detail: ClassVar[str] = "Ainda estamos confirmando o pagamento com o banco."
 
 
+class RefundUnavailableError(DomainError):
+    """Não há o que devolver, ou a devolução já está com o gateway."""
+
+    slug: ClassVar[str] = "refund-unavailable"
+    default_detail: ClassVar[str] = "Não é possível pedir a devolução deste pedido."
+
+
+class PixAutomaticUnavailableError(DomainError):
+    """O pedido não tem uma autorização de Pix Automático que possa ser cancelada."""
+
+    slug: ClassVar[str] = "pix-automatic-unavailable"
+    default_detail: ClassVar[str] = "Não é possível cancelar o Pix Automático deste pedido."
+
+
 class RateLimitedError(DomainError):
     slug: ClassVar[str] = "rate-limited"
     default_detail: ClassVar[str] = "Muitas tentativas em pouco tempo. Aguarde um instante e tente de novo."
@@ -172,6 +186,14 @@ class EmailDeliveryError(Exception):
         super().__init__(reason)
         self.reason: str = reason
         self.retryable: bool = retryable
+
+
+class RefundRefusedError(Exception):
+    """O gateway recusou o estorno. `reason` é um código, sem dado pessoal."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason: str = reason
 
 
 class StorageError(Exception):

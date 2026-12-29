@@ -1,5 +1,6 @@
 """Fábricas de dados válidos. Os testes mudam só o campo que interessa."""
 
+import json
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Final
@@ -32,6 +33,8 @@ VALID_CPF: Final = "52998224725"
 VALID_CARD: Final = "4111111111111111"
 DECLINED_CARD: Final = "4000000000000002"
 AMBIGUOUS_CARD: Final = "4000000000000044"
+CAPTURE_REFUSED_CARD: Final = "4000000000000028"
+SECOND_CARD: Final = "5555555555554444"
 
 type Json = dict[str, object]
 
@@ -113,11 +116,15 @@ class OrderFactory(ModelFactory[Order]):
     gateway_payment_id = None
     gateway_installment_id = None
     pix = None
+    boleto = None
+    cards = ()
+    pix_automatic = None
     created_at = datetime(2027, 5, 1, 12, 0, tzinfo=UTC)
     paid_at = None
     privacy_version = PRIVACY_VERSION
     privacy_accepted_at = datetime(2027, 5, 1, 12, 0, tzinfo=UTC)
     anonymized_at = None
+    refund = None
 
     @classmethod
     def id(cls) -> OrderId:
@@ -129,7 +136,15 @@ class PaymentEventFactory(ModelFactory[PaymentEvent]):
     kind = PaymentEventKind.PAID
     payment_id = None
     installment_id = None
+    card_position = None
     value = Decimal("321.00")
+    installment_number = None
+    due_date = None
+    authorization_id = None
+    conciliation_id = None
+    customer_id = None
+    instruction_id = None
+    cancellation_reason = None
 
     @classmethod
     def event_id(cls) -> str:
@@ -166,3 +181,28 @@ def card_payment(number: str = VALID_CARD, installments: int = 1) -> Json:
         },
         "billing": {"postal_code": "01001000", "address_number": "123", "phone": "11999999999"},
     }
+
+
+def two_cards_payment(
+    first: str = VALID_CARD,
+    second: str = SECOND_CARD,
+    *,
+    amounts: tuple[str, str] = ("200.00", "121.00"),
+    installments: tuple[int, int] = (1, 1),
+) -> Json:
+    """O pedido padrão, de R$ 321,00, dividido em dois."""
+    billing = card_payment()["billing"]
+    shares = [
+        {"amount": amount, "installments": count, "card": card_payment(number)["card"]}
+        for number, amount, count in zip((first, second), amounts, installments, strict=True)
+    ]
+    return {"method": "two_cards", "cards": shares, "billing": billing}
+
+
+def pix_automatic_payment(installments: int = 3) -> Json:
+    return {"method": "pix_automatic", "installments": installments}
+
+
+def order_with(payment: Json, **changes: object) -> PlaceOrder:
+    """O comando que a API montaria a partir deste pagamento."""
+    return PlaceOrder.model_validate_json(json.dumps(pix_payload(payment=payment, **changes)))
