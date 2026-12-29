@@ -202,7 +202,7 @@ async def _opened(path: Path) -> AsyncGenerator[Database]:
 async def test_every_old_row_survives_the_new_schema(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, catalog: Catalog, version: int
 ) -> None:
-    path = tmp_path / "pokemart.db"
+    path = tmp_path / "nossafase.db"
     _create_old_database(path, version=version)
     children = [_read(path, query) for query in _UNCHANGED]
     new_names = {item.id: item.name for item in catalog.items if item.id in RENAMED}
@@ -235,7 +235,7 @@ async def test_every_old_row_survives_the_new_schema(
 async def test_the_site_goes_on_from_an_old_database(
     tmp_path: Path, catalog: Catalog, capabilities: PaymentCapabilities
 ) -> None:
-    path = tmp_path / "pokemart.db"
+    path = tmp_path / "nossafase.db"
     _create_old_database(path, version=2)
     async with _opened(path) as database:
         world = build_world(database, catalog, MockPaymentGateway(capabilities))
@@ -278,7 +278,7 @@ async def test_the_site_goes_on_from_an_old_database(
 
 async def test_a_broken_database_stops_the_startup_and_stays_as_it_was(tmp_path: Path) -> None:
     """Um item sem pedido é banco estragado: melhor não subir do que confirmar a migração e perder a pista."""
-    path = tmp_path / "pokemart.db"
+    path = tmp_path / "nossafase.db"
     _create_old_database(path, version=2)
     with closing(sqlite3.connect(path)) as connection:
         _ = connection.execute(_INSERT_LINE, ("pedido-que-sumiu", 0, "air-fryer", "Órfão", 100, 100))

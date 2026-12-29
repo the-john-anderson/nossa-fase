@@ -50,7 +50,7 @@ Renomeou um job do CI? Troque o nome aqui e na proteção: uma checagem que não
 
    ```bash
    az group create --name casamento --location brazilsouth
-   az vm create --resource-group casamento --name pokemart --location brazilsouth \
+   az vm create --resource-group casamento --name nossafase --location brazilsouth \
      --image Ubuntu2404 --size Standard_B2ats_v2 --os-disk-size-gb 64 \
      --admin-username noivos --generate-ssh-keys --public-ip-sku Standard
    ```
@@ -58,7 +58,7 @@ Renomeou um job do CI? Troque o nome aqui e na proteção: uma checagem que não
    Se o tamanho não estiver disponível, liste outros com
    `az vm list-skus --location brazilsouth --size Standard_B --output table`. Baixe a chave `~/.ssh/id_rsa` do Cloud
    Shell para o seu computador e guarde com cuidado.
-4. Em **pokemart > Networking**, edite a regra da porta 22 e troque a origem por **My IP address**. Não crie regra para
+4. Em **nossafase > Networking**, edite a regra da porta 22 e troque a origem por **My IP address**. Não crie regra para
    80 nem 443. Se um dia o SSH parar de responder, o IP da sua internet mudou: atualize a regra.
 5. Entre com `ssh noivos@IP_DA_MAQUINA` e crie memória de troca, porque construir o site usa mais do que a máquina tem:
 
@@ -73,7 +73,7 @@ Renomeou um job do CI? Troque o nome aqui e na proteção: uma checagem que não
 7. Baixe o projeto. Se o repositório for público:
 
    ```bash
-   git clone https://github.com/SEU_USUARIO/SEU_REPOSITORIO.git site-casamento
+   git clone https://github.com/the-john-anderson/nossa-fase.git
    ```
 
    Se for privado, crie antes uma
@@ -81,13 +81,13 @@ Renomeou um job do CI? Troque o nome aqui e na proteção: uma checagem que não
    use o endereço SSH:
 
    ```bash
-   git clone git@github.com:SEU_USUARIO/SEU_REPOSITORIO.git site-casamento
+   git clone git@github.com:the-john-anderson/nossa-fase.git
    ```
 
    Nos dois casos, crie o `.env`:
 
    ```bash
-   cd site-casamento
+   cd nossa-fase
    cp .env.example .env && chmod 600 .env
    ```
 
@@ -95,8 +95,8 @@ O `.env` é preenchido ao longo dos próximos passos. **Mantenha as aspas simple
 elas, chega errada ao site. Já gere os dois segredos aleatórios, um para cada variável:
 
 ```bash
-openssl rand -hex 32   # POKEMART_IDEMPOTENCY_SECRET
-openssl rand -hex 32   # POKEMART_ASAAS_WEBHOOK_TOKEN
+openssl rand -hex 32   # NOSSAFASE_IDEMPOTENCY_SECRET
+openssl rand -hex 32   # NOSSAFASE_ASAAS_WEBHOOK_TOKEN
 ```
 
 ## 2. Domínio
@@ -117,13 +117,13 @@ openssl rand -hex 32   # POKEMART_ASAAS_WEBHOOK_TOKEN
    - `LEGAL_CONTROLLER_DOCUMENT`: opcional, só CNPJ. Fica público no site: nunca coloque CPF.
 
 `SITE_URL` e `LEGAL_CONTACT_EMAIL` vão também para o recibo que o convidado recebe: o Compose os repassa à API como
-`POKEMART_SITE_URL` e `POKEMART_CONTACT_EMAIL`. Não é preciso criar essas duas no `.env`.
+`NOSSAFASE_SITE_URL` e `NOSSAFASE_CONTACT_EMAIL`. Não é preciso criar essas duas no `.env`.
 
 ## 3. Cloudflare
 
 ### Túnel
 
-1. Em **Networking > Tunnels**, crie um túnel chamado `pokemart`.
+1. Em **Networking > Tunnels**, crie um túnel chamado `nossafase`.
 2. Copie só o token do comando de instalação (o texto longo que começa com `eyJ`) para `CLOUDFLARE_TUNNEL_TOKEN`. Não rode
    o comando: o Compose já faz isso. O túnel aparece como desconectado até o passo 6.
 3. Na aba **Routes** do túnel, use **Add route > Published application**: domínio `seu-dominio.com`, sem subdomínio e sem
@@ -134,16 +134,16 @@ openssl rand -hex 32   # POKEMART_ASAAS_WEBHOOK_TOKEN
 O painel tem nome completo e e-mail dos convidados. A tela e a API precisam da tranca, **na mesma aplicação**, porque o
 site confere um único código AUD.
 
-1. Em **Zero Trust > Access controls > Applications**, crie uma aplicação **Self-hosted** chamada `Poké Mart admin`.
+1. Em **Zero Trust > Access controls > Applications**, crie uma aplicação **Self-hosted** chamada `Nossa Fase admin`.
 2. Adicione **dois** endereços públicos: `seu-dominio.com` com path `admin*` e `seu-dominio.com` com path `api/admin*`.
    Não use `admin/*`: a barra deixaria o próprio `/admin` de fora.
 3. Crie uma política **Allow** com a regra **Emails** e só os e-mails de vocês dois. O login por código no e-mail (One-time
    PIN) já basta. Sessão de 24 horas é um bom valor.
 4. Preencha o `.env`:
-   - `POKEMART_CF_ACCESS_AUD`: o **Application Audience (AUD) Tag** da aplicação;
-   - `POKEMART_CF_ACCESS_TEAM_DOMAIN`: `https://SEU-TIME.cloudflareaccess.com`, em minúsculas e sem barra no final (o nome
+   - `NOSSAFASE_CF_ACCESS_AUD`: o **Application Audience (AUD) Tag** da aplicação;
+   - `NOSSAFASE_CF_ACCESS_TEAM_DOMAIN`: `https://SEU-TIME.cloudflareaccess.com`, em minúsculas e sem barra no final (o nome
      do time está nas configurações do Zero Trust);
-   - `POKEMART_ADMIN_EMAILS`: os mesmos e-mails da política, com vírgula entre eles.
+   - `NOSSAFASE_ADMIN_EMAILS`: os mesmos e-mails da política, com vírgula entre eles.
 
 Não proteja `/api/*` inteiro: o checkout e o webhook do Asaas parariam.
 
@@ -181,8 +181,8 @@ Não proteja `/api/*` inteiro: o checkout e o webhook do Asaas parariam.
    (nuvem cinza). Espere o status **Verified**.
 3. Crie também um registro TXT `_dmarc` com `v=DMARC1; p=none;`, que ajuda a não cair no spam.
 4. Em **API Keys**, crie uma chave com permissão **Sending access** só para esse domínio.
-5. No `.env`: `POKEMART_RESEND_API_KEY`, `POKEMART_EMAIL_FROM` (um endereço do domínio verificado, sozinho ou como
-   `Nome <endereço>`; a API não sobe com o domínio de exemplo do modelo) e `POKEMART_COUPLE_EMAILS` (quem recebe o aviso de
+5. No `.env`: `NOSSAFASE_RESEND_API_KEY`, `NOSSAFASE_EMAIL_FROM` (um endereço do domínio verificado, sozinho ou como
+   `Nome <endereço>`; a API não sobe com o domínio de exemplo do modelo) e `NOSSAFASE_COUPLE_EMAILS` (quem recebe o aviso de
    presente).
 
 ## 5. Asaas em modo de teste
@@ -191,8 +191,8 @@ O sandbox é outra conta, com dinheiro de mentira. Teste tudo nele antes.
 
 1. Crie a conta em [sandbox.asaas.com](https://sandbox.asaas.com), cadastre uma **chave Pix** nela e gere uma chave de API
    em **Integrações**. A chave de API aparece uma única vez: guarde no gerenciador de senhas.
-2. No `.env`: `POKEMART_ASAAS_BASE_URL='https://api-sandbox.asaas.com'` (sem `/v3`) e
-   `POKEMART_ASAAS_API_KEY='$aact_...'`.
+2. No `.env`: `NOSSAFASE_ASAAS_BASE_URL='https://api-sandbox.asaas.com'` (sem `/v3`) e
+   `NOSSAFASE_ASAAS_API_KEY='$aact_...'`.
 3. Suba o site (passo 6) e volte para criar o webhook em **Integrações > Webhooks**:
 
    | Campo | Valor |
@@ -200,7 +200,7 @@ O sandbox é outra conta, com dinheiro de mentira. Teste tudo nele antes.
    | URL | `https://seu-dominio.com/api/webhooks/asaas` |
    | E-mail | o de vocês: o Asaas avisa se a fila parar |
    | Versão da API | v3 |
-   | Token de autenticação | o mesmo de `POKEMART_ASAAS_WEBHOOK_TOKEN` |
+   | Token de autenticação | o mesmo de `NOSSAFASE_ASAAS_WEBHOOK_TOKEN` |
    | Tipo de envio | **Sequencial** |
    | Webhook ativo | sim |
    | Fila de sincronização | ativada (não interrompida) |
@@ -217,7 +217,7 @@ dias, porque avisos mais velhos que isso são apagados.
 percentual ou em valor fixo (`fixedValue`, o total por pedido: no parcelado, o Asaas o divide entre as parcelas):
 
 ```dotenv
-POKEMART_ASAAS_SPLIT='[{"walletId":"ID-DA-CARTEIRA","percentualValue":50}]'
+NOSSAFASE_ASAAS_SPLIT='[{"walletId":"ID-DA-CARTEIRA","percentualValue":50}]'
 ```
 
 ## 6. Subir
@@ -250,16 +250,16 @@ Confira:
    verificação em duas etapas e cadastre uma **chave Pix**. Sem ela, o QR Code não é gerado.
 2. Confira em **Minha conta > Taxas** o que é descontado de Pix e cartão: as taxas são de vocês, não do convidado. O site
    oferece até 21x sem juros em Visa e Mastercard e até 12x nas outras bandeiras. Se a taxa das parcelas longas pesar,
-   baixe o máximo no `.env`, por exemplo `POKEMART_PAYMENT_MAX_INSTALLMENTS='12'`.
+   baixe o máximo no `.env`, por exemplo `NOSSAFASE_PAYMENT_MAX_INSTALLMENTS='12'`.
 3. Gere uma chave de API de produção e crie o webhook de novo, igual ao do passo 5, com um **token novo**.
-4. No `.env`, troque `POKEMART_ASAAS_BASE_URL` por `https://api.asaas.com` e atualize a chave, o token e, se usar, o split
+4. No `.env`, troque `NOSSAFASE_ASAAS_BASE_URL` por `https://api.asaas.com` e atualize a chave, o token e, se usar, o split
    (as carteiras do sandbox não valem aqui).
 5. Apague os pedidos de teste. Isto remove o banco, **sem volta**. Os backups ficam em outro volume; os feitos até aqui
    são de teste, não os restaure depois:
 
    ```bash
    docker compose down
-   docker volume rm pokemart_data
+   docker volume rm nossafase_data
    docker compose up --detach --build --wait
    ```
 
@@ -281,9 +281,9 @@ presenteou, então a cópia já sai criptografada com uma senha que o `gpg` pede
 que pode ser Linux, Mac com `gnupg` instalado ou Windows com o Git Bash:
 
 ```bash
-copia="pokemart-$(date +%F).db.gz.gpg"
+copia="nossafase-$(date +%F).db.gz.gpg"
 ssh noivos@IP_DA_MAQUINA \
-  'cd site-casamento && docker compose exec -T backup sh -c "cat \$(ls -1 /backups/pokemart-*.db.gz | tail -n 1)"' \
+  'cd nossa-fase && docker compose exec -T backup sh -c "cat \$(ls -1 /backups/nossafase-*.db.gz | tail -n 1)"' \
   | gpg --symmetric --cipher-algo AES256 --output "$copia"
 gpg --decrypt "$copia" | gzip -t && ls -lh "$copia"
 ```
@@ -305,7 +305,7 @@ Dentro do container, com o nome do backup escolhido:
 
 ```sh
 ls -1 /backups
-arquivo=/backups/pokemart-AAAAMMDDTHHMMSSZ.db.gz
+arquivo=/backups/nossafase-AAAAMMDDTHHMMSSZ.db.gz
 rm -f /data/restaurado.db
 gzip -t "$arquivo" && gzip -dc "$arquivo" > /data/restaurado.db \
   && sqlite3 /data/restaurado.db 'PRAGMA integrity_check; SELECT count(*) FROM orders;'
@@ -316,8 +316,8 @@ saia com `exit` e suba o site como estava. Deu certo? Troque o banco, ainda dent
 
 ```sh
 antes="/data/antes-$(date +%s)"
-test -s /data/restaurado.db && mkdir "$antes" && mv /data/pokemart.db* "$antes"/ \
-  && mv /data/restaurado.db /data/pokemart.db
+test -s /data/restaurado.db && mkdir "$antes" && mv /data/nossafase.db* "$antes"/ \
+  && mv /data/restaurado.db /data/nossafase.db
 exit
 ```
 
@@ -341,19 +341,19 @@ esses avisos e não os repete sozinho. Compare os pendentes e os pagos do `/admi
 Se o backup está só no seu computador, mande-o antes para o servidor:
 
 ```bash
-gpg --decrypt pokemart-2027-05-01.db.gz.gpg | ssh noivos@IP_DA_MAQUINA 'cd site-casamento \
-  && docker compose run --rm --no-deps -T backup sh -c "cat > /backups/pokemart-19700101T000000Z.db.gz"'
+gpg --decrypt nossafase-2027-05-01.db.gz.gpg | ssh noivos@IP_DA_MAQUINA 'cd nossa-fase \
+  && docker compose run --rm --no-deps -T backup sh -c "cat > /backups/nossafase-19700101T000000Z.db.gz"'
 ```
 
 Depois de restaurar, apague essa cópia do servidor, porque ali ela duraria mais 30 dias:
-`docker compose exec -T backup rm /backups/pokemart-19700101T000000Z.db.gz`.
+`docker compose exec -T backup rm /backups/nossafase-19700101T000000Z.db.gz`.
 
 ## 9. Atualizar e voltar atrás
 
 Só atualize com o CI verde, e evite a semana do casamento.
 
 ```bash
-cd site-casamento
+cd nossa-fase
 docker compose exec -e BACKUP_INTERVAL_SECONDS=0 backup sqlite_backup.sh
 git rev-parse --short HEAD          # anote: é para onde voltar
 git pull --ff-only
@@ -395,14 +395,14 @@ sudo reboot
 | Site fora do ar (erro 1033 ou 502 da Cloudflare) | `docker compose ps` e `docker compose logs --tail 50 cloudflared` |
 | "Serviço indisponível" | `docker compose logs --tail 100 backend` |
 | Pix pago, tela parada em pendente | Fila de webhooks no Asaas. Interrompida? Reative: os avisos guardados chegam e o pedido confirma |
-| Webhook com erro 401 | O token no Asaas é diferente de `POKEMART_ASAAS_WEBHOOK_TOKEN` |
+| Webhook com erro 401 | O token no Asaas é diferente de `NOSSAFASE_ASAAS_WEBHOOK_TOKEN` |
 | Webhook com erro 403 | A Cloudflare barrou. Veja **Security > Events** e [libere os IPs do Asaas](https://docs.asaas.com/docs/bloqueio-do-firewall-na-cloudflare) |
 | E-mails não chegam | O domínio no Resend está **Verified**? Olhe também **Emails** no painel. O plano gratuito tem cota por dia, e cada destinatário conta. O site tenta de novo por 3 dias, com intervalos de até 1 hora; depois desiste e registra `email_failed` em `docker compose logs backend` |
-| Cartão "em pausa", Pix normal | Muitos cartões recusados em pouco tempo, provavelmente alguém testando cartões roubados: procure `card_brake_tripped` em `docker compose logs backend`. Volta sozinho em até 10 minutos depois que as recusas param. Uma rede sozinha para antes do site inteiro: se só um convidado reclama, é ela. Para mudar o limite, acrescente `POKEMART_RATE_LIMIT_CARD_DECLINES` ao `backend` em `docker-compose.prod.yml` |
+| Cartão "em pausa", Pix normal | Muitos cartões recusados em pouco tempo, provavelmente alguém testando cartões roubados: procure `card_brake_tripped` em `docker compose logs backend`. Volta sozinho em até 10 minutos depois que as recusas param. Uma rede sozinha para antes do site inteiro: se só um convidado reclama, é ela. Para mudar o limite, acrescente `NOSSAFASE_RATE_LIMIT_CARD_DECLINES` ao `backend` em `docker-compose.prod.yml` |
 | Total do `/admin` diferente do Asaas | Vale o extrato do Asaas. Os totais do site são brutos: não descontam taxas nem estorno **parcial**. E um pedido contestado no cartão fica como estornado mesmo que vocês ganhem a contestação (o log mostra `paid_event_after_refund`) |
-| `/admin` pede login e depois dá erro de acesso | `POKEMART_CF_ACCESS_AUD`, `POKEMART_CF_ACCESS_TEAM_DOMAIN` ou `POKEMART_ADMIN_EMAILS` |
+| `/admin` pede login e depois dá erro de acesso | `NOSSAFASE_CF_ACCESS_AUD`, `NOSSAFASE_CF_ACCESS_TEAM_DOMAIN` ou `NOSSAFASE_ADMIN_EMAILS` |
 | `backup` como *unhealthy* | `docker compose logs --tail 50 backup`. "Espaço insuficiente" quer dizer disco quase cheio: libere espaço antes que o site pare de gravar |
-| Convidados na mesma rede veem "muitas tentativas" | Na festa, todos saem pelo mesmo IP do Wi-Fi. Aumente `POKEMART_RATE_LIMIT_ORDERS` no `backend` em `docker-compose.prod.yml` antes do evento |
+| Convidados na mesma rede veem "muitas tentativas" | Na festa, todos saem pelo mesmo IP do Wi-Fi. Aumente `NOSSAFASE_RATE_LIMIT_ORDERS` no `backend` em `docker-compose.prod.yml` antes do evento |
 
 Mudou o `.env`? Rode `docker compose up --detach` de novo: um `restart` não relê o arquivo. Se mudou `SITE_URL` ou algum
 `LEGAL_...`, acrescente `--build`, porque esses valores são gravados nas páginas durante a construção.
@@ -418,13 +418,13 @@ sozinho: coloquem um lembrete na agenda dos dois. O `scripts/lgpd_purge.py` apag
 resto do que identifica alguém, e deixa presentes, valores e datas. Com o site no ar, no servidor:
 
 ```bash
-cd site-casamento
+cd nossa-fase
 # 1. Simula: só conta, sem mudar nada. Funciona em qualquer data
 docker compose exec -T backend python - --dry-run < scripts/lgpd_purge.py
 # 2. Apaga. Antes do prazo, recusa
 docker compose exec -T backend python - < scripts/lgpd_purge.py
 # 3. Os backups antigos ainda têm os dados: remove todos e faz um novo, já limpo
-docker compose exec -T backup sh -c 'rm -f /backups/pokemart-*.db.gz'
+docker compose exec -T backup sh -c 'rm -f /backups/nossafase-*.db.gz'
 docker compose exec -e BACKUP_INTERVAL_SECONDS=0 backup sqlite_backup.sh
 ```
 

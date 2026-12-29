@@ -86,7 +86,7 @@ dados: o pedido veio do e-mail do pagamento, ou ela sabe o código do pedido. Nu
 Todos os pedidos de um e-mail, no servidor:
 
 ```bash
-docker compose exec -T backup sqlite3 -json /data/pokemart.db "
+docker compose exec -T backup sqlite3 -json /data/nossafase.db "
   SELECT id, status, method, installments, (gifts_cents + immortal_cents) / 100.0 AS total, created_at, paid_at,
          payer_name, payer_email, nickname, message, privacy_version, privacy_accepted_at
   FROM orders WHERE lower(payer_email) = lower('CONVIDADO@EXEMPLO.COM')"
@@ -95,7 +95,7 @@ docker compose exec -T backup sqlite3 -json /data/pokemart.db "
 Corrigir um dado (apóstrofo no nome se escreve dobrado, como em `D''Ávila`):
 
 ```bash
-docker compose exec -T backup sqlite3 /data/pokemart.db "
+docker compose exec -T backup sqlite3 /data/nossafase.db "
   UPDATE orders SET payer_name = 'NOME CERTO' WHERE id = 'CODIGO-DO-PEDIDO' AND anonymized_at IS NULL"
 ```
 
@@ -173,7 +173,7 @@ roubado, servidor invadido, e-mail mandado para a pessoa errada.
    Na dúvida sobre o porte, usem o prazo curto. Digam o que aconteceu, quais dados, os riscos, o que já foi feito, o
    que a pessoa pode fazer e o contato.
 4. **Registrar.** Todo incidente, mesmo o que não precise ser comunicado, com guarda de pelo menos 5 anos (art. 10).
-5. **Voltar.** Trocar `POKEMART_IDEMPOTENCY_SECRET`, `POKEMART_ASAAS_WEBHOOK_TOKEN` e a chave SSH, reconstruir e só
+5. **Voltar.** Trocar `NOSSAFASE_IDEMPOTENCY_SECRET`, `NOSSAFASE_ASAAS_WEBHOOK_TOKEN` e a chave SSH, reconstruir e só
    então religar.
 
 ## 8. Dinheiro, MEI e imposto: para conferir com o contador

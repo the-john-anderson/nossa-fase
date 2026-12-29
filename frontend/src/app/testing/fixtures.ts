@@ -95,7 +95,7 @@ export const muralEntryJson = {
 
 export function problemJson(slug: string, status: number, extra: object = {}): object {
   return {
-    type: `urn:pokemart:error:${slug}`,
+    type: `urn:nossafase:error:${slug}`,
     title: 'Erro',
     status,
     detail: `Detalhe de ${slug}.`,

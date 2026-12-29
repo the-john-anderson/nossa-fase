@@ -50,7 +50,7 @@ async def test_unknown_routes_and_methods(client: httpx.AsyncClient) -> None:
     refused = await client.delete("/api/catalog")
     assert refused.status_code == 405
     assert refused.headers["allow"] == "GET"
-    assert _objects.validate_json(refused.content)["type"] == "urn:pokemart:error:method-not-allowed"
+    assert _objects.validate_json(refused.content)["type"] == "urn:nossafase:error:method-not-allowed"
 
 
 async def test_internal_errors_reveal_nothing(client: httpx.AsyncClient, world: World) -> None:
@@ -80,7 +80,7 @@ async def _write_half_and_fail(database: Database) -> None:
 
 
 async def test_database_reopens_and_rolls_back(tmp_path: Path) -> None:
-    path = tmp_path / "pasta" / "pokemart.db"
+    path = tmp_path / "pasta" / "nossafase.db"
     for _ in range(2):
         database = Database(path)
         await database.open()

@@ -51,7 +51,7 @@ RETENTION_DEADLINE: Final = date(2027, 11, 25)
 # Horário de Brasília, sem horário de verão. A imagem do backend não traz a base de fusos.
 BRASILIA: Final = timezone(timedelta(hours=-3))
 EARLY_NOTICE: Final = f"O expurgo geral só é liberado a partir de {RETENTION_DEADLINE:%d/%m/%Y}."
-DEFAULT_DATABASE: Final = Path("/data/pokemart.db")
+DEFAULT_DATABASE: Final = Path("/data/nossafase.db")
 BUSY_TIMEOUT_MS: Final = 30_000
 
 EXIT_OK: Final = 0

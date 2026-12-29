@@ -1,4 +1,4 @@
-# Poké Mart de Casamento
+# Nossa Fase
 
 Lista de presentes simbólicos e mural de recados do casamento de **John & Laila, 29 de Maio de 2027**. A história dos
 dois em três fases de pixel art, um mural sem filtro (quase), uma lojinha sem nenhuma seriedade e um pagamento por Pix ou

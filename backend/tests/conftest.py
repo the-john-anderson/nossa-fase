@@ -118,7 +118,7 @@ def default_capabilities() -> PaymentCapabilities:
 
 @pytest.fixture
 async def database(tmp_path: Path) -> AsyncGenerator[Database]:
-    opened = Database(tmp_path / "pokemart.db")
+    opened = Database(tmp_path / "nossafase.db")
     await opened.open()
     yield opened
     await opened.close()

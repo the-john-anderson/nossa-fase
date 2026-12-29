@@ -226,12 +226,12 @@ export async function expectNoTrace(page: Page, trail: PageTrail): Promise<void>
   }
   // Só as chaves descritas na Política de Privacidade: dado novo guardado precisa passar por lá.
   const known = [
-    'pokemart.audio.mudo',
-    'pokemart.audio.sem-musica',
-    'pokemart.mochila',
-    'pokemart.pedido',
-    'pokemart.start',
-    'pokemart.tentativa',
+    'nossafase.audio.mudo',
+    'nossafase.audio.sem-musica',
+    'nossafase.mochila',
+    'nossafase.pedido',
+    'nossafase.start',
+    'nossafase.tentativa',
   ];
   const keys = [...kept.local, ...kept.session].map(([key]) => key);
   expect(keys.filter((key) => !known.includes(key))).toEqual([]);

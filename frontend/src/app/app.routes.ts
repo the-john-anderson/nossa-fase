@@ -1,7 +1,7 @@
 import { Service, type Type } from '@angular/core';
 import { type ActivatedRouteSnapshot, BaseRouteReuseStrategy, type Routes } from '@angular/router';
 
-const BRAND = 'Poké Mart de Casamento';
+const BRAND = 'Nossa Fase';
 const loadHome = async (): Promise<Type<unknown>> => (await import('./features/home/home')).Home;
 
 /**

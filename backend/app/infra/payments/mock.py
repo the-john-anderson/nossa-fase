@@ -50,7 +50,7 @@ class MockPaymentGateway:
 
 
 def _pix_code(order: Order) -> PixCode:
-    payload = f"POKEMART-SIMULADO-NAO-PAGAR-{order.id.hex}"
+    payload = f"NOSSAFASE-SIMULADO-NAO-PAGAR-{order.id.hex}"
     return PixCode(
         qr_code_base64=placeholder_qr_base64(payload),
         copy_paste=payload,

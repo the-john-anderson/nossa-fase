@@ -105,7 +105,7 @@ def problem_response(
     context = current_request_context()
     code = status or STATUS_BY_SLUG.get(slug, HTTPStatus.INTERNAL_SERVER_ERROR)
     content: dict[str, object] = {
-        "type": f"urn:pokemart:error:{slug}",
+        "type": f"urn:nossafase:error:{slug}",
         "title": TITLES[slug],
         "status": int(code),
         "detail": detail,

@@ -75,7 +75,7 @@ async function mockAdmin(page: Page, patchStatus = 200): Promise<void> {
             status: patchStatus,
             contentType: 'application/problem+json',
             json: {
-              type: 'urn:pokemart:error:internal',
+              type: 'urn:nossafase:error:internal',
               title: 'Erro',
               status: patchStatus,
               detail: 'O servidor tropeçou.',
@@ -159,7 +159,7 @@ test('sem sessão, o botão recarrega a página inteira para passar pelo login',
       status: 401,
       contentType: 'application/problem+json',
       json: {
-        type: 'urn:pokemart:error:unauthorized',
+        type: 'urn:nossafase:error:unauthorized',
         title: 'Não autorizado',
         status: 401,
         detail: 'Entre com a sua conta para continuar.',

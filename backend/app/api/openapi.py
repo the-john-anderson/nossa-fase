@@ -25,7 +25,7 @@ _SECURITY_SCHEMES: Final[JsonObject] = {
 }
 _TEXT: Final[JsonObject] = {"type": "string"}
 _PROBLEM_FIELDS: Final[JsonObject] = {
-    "type": {"type": "string", "pattern": "^urn:pokemart:error:[a-z-]+$"},
+    "type": {"type": "string", "pattern": "^urn:nossafase:error:[a-z-]+$"},
     "title": _TEXT,
     "status": {"type": "integer", "minimum": 400, "maximum": 599},
     "detail": _TEXT,

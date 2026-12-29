@@ -1,6 +1,6 @@
 // `ng build` com os dados de quem responde pelo site gravados como constantes (`define`). Assim o HTML
 // pré-renderizado e o JavaScript dizem o mesmo, e o hash dos arquivos muda quando esses dados mudam.
-// Uso: SITE_URL=https://meu-dominio npm run build (os LEGAL_ do ambiente trocam os de angular.json)
+// Uso: SITE_URL=https://nossafase.live npm run build (os LEGAL_ do ambiente trocam os de angular.json)
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 

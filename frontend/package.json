@@ -1,8 +1,8 @@
 {
-  "name": "poke-mart-casamento",
+  "name": "nossa-fase",
   "version": "0.0.0",
   "private": true,
-  "description": "Poké Mart de Casamento — lista de presentes de John & Laila",
+  "description": "Nossa Fase — lista de presentes de John & Laila",
   "type": "module",
   "packageManager": "npm@11.20.0",
   "engines": {

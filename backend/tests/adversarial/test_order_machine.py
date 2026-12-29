@@ -97,7 +97,7 @@ class OrderMachine(RuleBasedStateMachine):
         super().__init__()
         self.runner: asyncio.Runner = asyncio.Runner()
         self.folder: tempfile.TemporaryDirectory[str] = tempfile.TemporaryDirectory()
-        self.database: Database = Database(Path(self.folder.name) / "pokemart.db")
+        self.database: Database = Database(Path(self.folder.name) / "nossafase.db")
         self.world: World = build_world(
             self.database, load_catalog(Settings().catalog_path), MockPaymentGateway(default_capabilities())
         )

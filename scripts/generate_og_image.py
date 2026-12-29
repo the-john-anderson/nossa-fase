@@ -99,6 +99,7 @@ FONT = {
     "D": ("11110", "10001", "10001", "10001", "10001", "10001", "11110"),
     "E": ("11111", "10000", "10000", "11110", "10000", "10000", "11111"),
     "É": ("00010", "00100", "00000", "11111", "10000", "10000", "11110", "10000", "10000", "11111"),
+    "F": ("11111", "10000", "10000", "11110", "10000", "10000", "10000"),
     "H": ("10001", "10001", "10001", "11111", "10001", "10001", "10001"),
     "I": ("11111", "00100", "00100", "00100", "00100", "00100", "11111"),
     "J": ("00111", "00010", "00010", "00010", "00010", "10010", "01100"),
@@ -292,11 +293,11 @@ def draw_sign(draw: ImageDraw.ImageDraw) -> None:
 
 
 def draw_ribbon(draw: ImageDraw.ImageDraw) -> None:
-    """Faixa com o nome da loja."""
-    half = text_width("POKÉ MART DE CASAMENTO") // 2 + 6
+    """Faixa com o nome do site."""
+    half = text_width("NOSSA FASE") // 2 + 6
     draw.rectangle((CENTER - half, GRID[1] - 15, CENTER + half, GRID[1] - 1), fill=INK)
     draw.line((CENTER - half + 1, GRID[1] - 14, CENTER + half - 1, GRID[1] - 14), fill=GOLD_DARK)
-    draw_text(draw, GRID[1] - 9, "POKÉ MART DE CASAMENTO", LANTERN_CORE)
+    draw_text(draw, GRID[1] - 9, "NOSSA FASE", LANTERN_CORE)
 
 
 def draw_confetti(draw: ImageDraw.ImageDraw) -> None:

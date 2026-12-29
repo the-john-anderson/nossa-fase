@@ -40,7 +40,7 @@ def assert_problem(response: httpx.Response, status: int, slug: str) -> dict[str
     assert response.status_code == status, response.text
     assert response.headers["content-type"] == PROBLEM
     problem = as_object(response)
-    assert problem["type"] == f"urn:pokemart:error:{slug}"
+    assert problem["type"] == f"urn:nossafase:error:{slug}"
     assert problem["status"] == status
     assert problem["request_id"] == response.headers["x-request-id"]
     return problem

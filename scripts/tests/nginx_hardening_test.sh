@@ -4,7 +4,7 @@
 #
 # Variáveis opcionais:
 #   NGINX_BASE_URL   (padrão: http://127.0.0.1:8080)
-#   COMPOSE_PROJECT  (padrão: vazio; passe pokemart-e2e para o ambiente de teste local)
+#   COMPOSE_PROJECT  (padrão: vazio; passe nossafase-e2e para o ambiente de teste local)
 
 set -euo pipefail
 
@@ -69,7 +69,7 @@ grep -iq '^content-type: *application/problem+json' "$found_429" \
   || die "429 do nginx não veio como application/problem+json"
 grep -iq '^retry-after: *5' "$found_429" \
   || die "429 do nginx não trouxe Retry-After: 5"
-grep -q '"type":"urn:pokemart:error:rate-limited"' "$found_429" \
+grep -q '"type":"urn:nossafase:error:rate-limited"' "$found_429" \
   || die "429 do nginx não trouxe o tipo RFC 9457 esperado"
 pass "limit_req do nginx devolve 429 RFC 9457"
 

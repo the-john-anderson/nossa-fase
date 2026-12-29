@@ -1,9 +1,9 @@
 # Ambiente de desenvolvimento dos scripts (lint, tipos e testes). Os scripts em si são PEP 723 e rodam
 # sozinhos com "uv run scripts/<nome>.py".
 [project]
-name = "pokemart-scripts"
+name = "nossafase-scripts"
 version = "1.0.0"
-description = "Prévia do WhatsApp, backup e expurgo de dados da Poké Mart de Casamento"
+description = "Prévia do WhatsApp, backup e expurgo de dados do Nossa Fase"
 requires-python = ">=3.13"
 dependencies = ["pillow==13.0.0"]
 

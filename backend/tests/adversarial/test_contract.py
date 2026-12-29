@@ -78,7 +78,7 @@ class Contract(Protocol):
 @pytest.fixture(scope="module")
 def operations(tmp_path_factory: pytest.TempPathFactory) -> Generator[dict[str, Operation]]:
     settings = Settings(
-        database_path=tmp_path_factory.mktemp("contrato") / "pokemart.db",
+        database_path=tmp_path_factory.mktemp("contrato") / "nossafase.db",
         asaas_webhook_token=SecretStr(WEBHOOK_TOKEN),
         rate_limit_orders=10**6,
         rate_limit_requests=10**6,

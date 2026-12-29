@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 type Event = MutableMapping[str, object]
 
 _ACCESS_FIELDS: Final = ("ts", "request_id", "trace_id", "email", "method", "path", "status", "duration_ms")
-_ACCESS_LOGGER: Final = "pokemart.access"
+_ACCESS_LOGGER: Final = "nossafase.access"
 # Cópia da mensagem com códigos de cor do terminal, que o uvicorn anexa a cada linha.
 _UVICORN_COLOR_KEY: Final = "color_message"
 _STRUCTURAL_KEYS: Final = frozenset({"ts", "request_id", "trace_id", "level", "logger"})

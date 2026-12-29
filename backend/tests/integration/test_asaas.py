@@ -118,7 +118,7 @@ async def test_pix_charge(capabilities: PaymentCapabilities) -> None:
     assert qr_code.content == b""
     for request in checkout.api.requests:
         assert request.headers["access_token"] == API_KEY
-        assert request.headers["user-agent"] == "pokemart-casamento/1.0"
+        assert request.headers["user-agent"] == "nossa-fase/1.0"
         assert request.url.host == "api-sandbox.asaas.com"
 
 

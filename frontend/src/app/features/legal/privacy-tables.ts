@@ -153,7 +153,7 @@ export const BROWSER_ROWS: readonly LegalRow[] = [
     ],
   },
   {
-    title: 'pokemart.mochila',
+    title: 'nossafase.mochila',
     note: LOCAL,
     cells: [
       [
@@ -163,7 +163,7 @@ export const BROWSER_ROWS: readonly LegalRow[] = [
     ],
   },
   {
-    title: 'pokemart.pedido',
+    title: 'nossafase.pedido',
     note: LOCAL,
     cells: [
       ['Guarda o código do pedido, para você voltar ao Pix depois de fechar a página.'],
@@ -171,7 +171,7 @@ export const BROWSER_ROWS: readonly LegalRow[] = [
     ],
   },
   {
-    title: 'pokemart.tentativa',
+    title: 'nossafase.tentativa',
     note: LOCAL,
     cells: [
       ['Guarda um código aleatório que impede cobrar o mesmo pedido duas vezes.'],
@@ -179,17 +179,17 @@ export const BROWSER_ROWS: readonly LegalRow[] = [
     ],
   },
   {
-    title: 'pokemart.audio.mudo',
+    title: 'nossafase.audio.mudo',
     note: LOCAL,
     cells: [['Lembra se você desligou o som.'], ['Até você limpar os dados do navegador.']],
   },
   {
-    title: 'pokemart.audio.sem-musica',
+    title: 'nossafase.audio.sem-musica',
     note: LOCAL,
     cells: [['Lembra se você desligou só a música.'], ['Até você limpar os dados do navegador.']],
   },
   {
-    title: 'pokemart.start',
+    title: 'nossafase.start',
     note: 'Armazenamento da aba (sessionStorage)',
     cells: [['Lembra que você já passou pela tela inicial.'], ['Até você fechar a aba.']],
   },

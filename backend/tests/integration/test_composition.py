@@ -42,7 +42,7 @@ def keep_logging() -> Generator[None]:
 
 def _settings(tmp_path: Path, **changes: object) -> Settings:
     values: dict[str, object] = {
-        "database_path": tmp_path / "pokemart.db",
+        "database_path": tmp_path / "nossafase.db",
         "asaas_webhook_token": SecretStr(WEBHOOK_TOKEN),
         "couple_emails": "john@example.com",
     }
@@ -198,7 +198,7 @@ async def test_module_entry_point(monkeypatch: pytest.MonkeyPatch) -> None:
         started.update(options, app=app)
 
     monkeypatch.setattr(uvicorn, "run", run)
-    monkeypatch.setenv("POKEMART_PORT", "8123")
+    monkeypatch.setenv("NOSSAFASE_PORT", "8123")
     _ = runpy.run_module("app", run_name="__main__")
     assert started["app"] == "app.main:app"
     assert started["port"] == 8123

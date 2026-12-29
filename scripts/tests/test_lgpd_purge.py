@@ -140,7 +140,7 @@ class Site:
 @pytest.fixture
 def site(tmp_path: Path) -> Iterator[Site]:
     """Banco semeado, com o backend ainda conectado."""
-    planted = Site(tmp_path / "pokemart.db")
+    planted = Site(tmp_path / "nossafase.db")
     with closing(planted.connection):
         yield planted
 

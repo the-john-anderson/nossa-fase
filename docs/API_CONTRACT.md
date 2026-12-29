@@ -1,4 +1,4 @@
-# Contrato da API — Poké Mart de Casamento
+# Contrato da API — Nossa Fase
 
 Fonte da verdade entre `backend/` e `frontend/`. Base: mesma origem, prefixo `/api`.
 
@@ -9,7 +9,7 @@ Fonte da verdade entre `backend/` e `frontend/`. Base: mesma origem, prefixo `/a
 - **Erros**: `application/problem+json` (RFC 9457): `type`, `title`, `status`, `detail`, `instance`, `request_id`,
   `trace_id`, e opcionalmente `errors: [{ "field": "payer.cpf", "message": "..." }]` em 422 e `"not_charged": true`
   em `POST /api/orders` (veja lá).
-  `type` é estável: `urn:pokemart:error:<slug>`. `detail` é em pt-BR e pode ser mostrado ao convidado.
+  `type` é estável: `urn:nossafase:error:<slug>`. `detail` é em pt-BR e pode ser mostrado ao convidado.
   O valor recebido nunca é ecoado (pode ser CPF ou cartão).
 - **Slugs**: `validation` 422, `unknown-item` 422, `message-rejected` 422, `immortal-needs-message` 422,
   `privacy-outdated` 422, `total-changed` 422, `below-floor` 422, `above-limit` 422, `installments-invalid` 422,

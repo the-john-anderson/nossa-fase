@@ -1,4 +1,4 @@
-"""Configuração por variáveis de ambiente `POKEMART_*`, validada na inicialização (fail-fast).
+"""Configuração por variáveis de ambiente `NOSSAFASE_*`, validada na inicialização (fail-fast).
 
 Sem nenhuma variável o app sobe em desenvolvimento com pagamento, e-mail e admin simulados.
 """
@@ -123,7 +123,7 @@ SiteUrl = Annotated[
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_prefix="POKEMART_",
+        env_prefix="NOSSAFASE_",
         extra="forbid",
         frozen=True,
         hide_input_in_errors=True,
@@ -134,7 +134,7 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     port: Annotated[int, Field(ge=1, le=65535)] = 8000
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
-    database_path: Path = _BACKEND_DIR / "var" / "pokemart.db"
+    database_path: Path = _BACKEND_DIR / "var" / "nossafase.db"
     catalog_path: Path = _BACKEND_DIR / "data" / "catalog.json"
 
     payment_provider: Literal["mock", "asaas"] = "mock"
@@ -148,7 +148,7 @@ class Settings(BaseSettings):
 
     email_provider: Literal["mock", "resend"] = "mock"
     resend_api_key: HeaderSecret | None = None
-    email_from: Sender = "Poké Mart de Casamento <lojinha@example.com>"
+    email_from: Sender = "Nossa Fase <lojinha@example.com>"
     couple_emails: Annotated[tuple[Email, ...], NoDecode, BeforeValidator(_split_commas)] = ()
     # Os dois vão no recibo do convidado: o link da Política de Privacidade e o contato.
     site_url: SiteUrl | None = None

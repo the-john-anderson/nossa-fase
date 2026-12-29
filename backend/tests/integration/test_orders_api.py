@@ -64,7 +64,7 @@ async def test_same_key_never_charges_twice(client: httpx.AsyncClient, world: Wo
     conflict = await post_order(client, key, nickname="Outra pessoa", payment=card_payment())
     assert conflict.status_code == 409
     assert conflict.headers["content-type"] == "application/problem+json"
-    assert '"type":"urn:pokemart:error:idempotency-conflict"' in conflict.text
+    assert '"type":"urn:nossafase:error:idempotency-conflict"' in conflict.text
 
 
 async def test_every_replay_gets_a_working_cookie(client: httpx.AsyncClient) -> None:
@@ -82,7 +82,7 @@ async def test_declined_card(client: httpx.AsyncClient, world: World) -> None:
     for _ in range(2):
         response = await post_order(client, key, payment=card_payment(DECLINED_CARD))
         assert response.status_code == 402
-        assert '"type":"urn:pokemart:error:payment-declined"' in response.text
+        assert '"type":"urn:nossafase:error:payment-declined"' in response.text
     assert world.gateway.charges == {}
 
 
@@ -163,7 +163,7 @@ async def test_refused_orders(
 ) -> None:
     response = await post_order(client, str(uuid4()), **changes)
     assert response.status_code == status, response.text
-    assert f'"type":"urn:pokemart:error:{slug}"' in response.text
+    assert f'"type":"urn:nossafase:error:{slug}"' in response.text
     assert world.gateway.charges == {}
 
 
@@ -233,7 +233,7 @@ async def test_privacy_version_mismatch_never_charges_but_keeps_existing_retry_s
 ) -> None:
     refused = await post_order(client, str(uuid4()), privacy_version="2020-01-01")
     assert refused.status_code == 422
-    assert '"type":"urn:pokemart:error:privacy-outdated"' in refused.text
+    assert '"type":"urn:nossafase:error:privacy-outdated"' in refused.text
     assert "Recarregue" in refused.text
     assert world.gateway.charges == {}
 
@@ -254,7 +254,7 @@ async def test_privacy_version_mismatch_never_charges_but_keeps_existing_retry_s
     assert stored.privacy_version == PRIVACY_VERSION
     fresh = await post_order(client, str(uuid4()))
     assert fresh.status_code == 422
-    assert '"type":"urn:pokemart:error:privacy-outdated"' in fresh.text
+    assert '"type":"urn:nossafase:error:privacy-outdated"' in fresh.text
 
 
 async def test_idempotency_covers_new_fields(client: httpx.AsyncClient, world: World) -> None:
@@ -270,7 +270,7 @@ async def test_idempotency_covers_new_fields(client: httpx.AsyncClient, world: W
     ):
         conflict = await post_order(client, key, **changed)
         assert conflict.status_code == 409
-        assert '"type":"urn:pokemart:error:idempotency-conflict"' in conflict.text
+        assert '"type":"urn:nossafase:error:idempotency-conflict"' in conflict.text
     assert _order_id(await post_order(client, key, **body)) == _order_id(created)
     assert len(world.gateway.charges) == 1
 
@@ -337,7 +337,7 @@ async def test_streamed_body_is_counted(client: httpx.AsyncClient) -> None:
 
     response = await client.post("/api/orders", content=chunks(), headers={"Content-Type": "application/json"})
     assert response.status_code == 413
-    assert '"type":"urn:pokemart:error:payload-too-large"' in response.text
+    assert '"type":"urn:nossafase:error:payload-too-large"' in response.text
 
 
 async def test_nothing_sensitive_reaches_the_database(client: httpx.AsyncClient, world: World) -> None:

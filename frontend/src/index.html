@@ -2,7 +2,7 @@
 <html lang="pt-BR">
   <head>
     <meta charset="utf-8" />
-    <title>John &amp; Laila • 29 de Maio de 2027 | Poké Mart de Casamento</title>
+    <title>John &amp; Laila • 29 de Maio de 2027 | Nossa Fase</title>
     <base href="/" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <script>
@@ -11,7 +11,7 @@
       try {
         const [entry] = performance.getEntriesByType('navigation');
         if (
-          sessionStorage.getItem('pokemart.start') === '1' &&
+          sessionStorage.getItem('nossafase.start') === '1' &&
           /^(reload|back_forward)$/.test(entry?.type)
         ) {
           document.documentElement.dataset.started = '';
@@ -31,7 +31,7 @@
     <!-- https://example.invalid é trocado por SITE_URL em scripts/finalize-build.mjs -->
     <meta property="og:type" content="website" />
     <meta property="og:locale" content="pt_BR" />
-    <meta property="og:site_name" content="Poké Mart de Casamento" />
+    <meta property="og:site_name" content="Nossa Fase" />
     <meta property="og:title" content="John &amp; Laila • 29 de Maio de 2027" />
     <meta
       property="og:description"

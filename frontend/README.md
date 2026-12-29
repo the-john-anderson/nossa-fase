@@ -1,4 +1,4 @@
-# Frontend — Poké Mart de Casamento
+# Frontend — Nossa Fase
 
 Angular 22 (standalone, signals, zoneless) pré-renderizado e servido como arquivos estáticos. As regras do
 repositório estão em `../AGENTS.md` e o contrato da API em `../docs/API_CONTRACT.md`.
@@ -13,7 +13,7 @@ repositório estão em `../AGENTS.md` e o contrato da API em `../docs/API_CONTRA
 | `npm run format`    | Prettier (`format:check` só confere)                                          |
 | `npm run typecheck` | `tsc --noEmit` do app, dos testes e do e2e                                    |
 | `npm test`          | Vitest com cobertura mínima                                                   |
-| `npm run build`     | Gera `dist/poke-mart/browser/`                                                |
+| `npm run build`     | Gera `dist/nossa-fase/browser/`                                               |
 | `npm run e2e`       | Playwright contra um site no ar                                               |
 
 ## Variáveis de ambiente

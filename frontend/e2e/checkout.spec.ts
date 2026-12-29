@@ -341,7 +341,7 @@ test.describe('bandeira e parcelas', () => {
         expect(problem[field], field).toEqual(expect.stringMatching(/./));
       }
       if (installments <= 21) {
-        expect(problem['type']).toBe('urn:pokemart:error:installments-invalid');
+        expect(problem['type']).toBe('urn:nossafase:error:installments-invalid');
         expect(problem['detail']).toContain('12x');
       }
       for (const secret of [number, number.slice(0, 6), number.slice(-4), CPF, PAYER.email]) {
@@ -367,7 +367,7 @@ test.describe('nunca cobrar duas vezes', () => {
         status: 503,
         contentType: 'application/problem+json',
         body: JSON.stringify({
-          type: 'urn:pokemart:error:payment-unavailable',
+          type: 'urn:nossafase:error:payment-unavailable',
           title: 'Pagamento indisponível',
           status: 503,
           detail: 'O caixa da lojinha está fora do ar.',

@@ -50,7 +50,7 @@ logger = logging.getLogger(__name__)
 
 type JsonBody = dict[str, object]
 
-_USER_AGENT: Final = "pokemart-casamento/1.0"
+_USER_AGENT: Final = "nossa-fase/1.0"
 _DESCRIPTION: Final = "Presente de casamento - John & Laila"
 # Prazos da chamada inteira: os limites do httpx recomeçam a cada pedaço recebido. A soma dos dois (cliente e
 # cobrança) precisa ficar abaixo do proxy_read_timeout do nginx.

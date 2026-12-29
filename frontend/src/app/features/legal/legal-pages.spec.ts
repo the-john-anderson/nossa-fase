@@ -146,12 +146,12 @@ describe('Conteúdo da Política de Privacidade', () => {
     const names = [...root.querySelectorAll('#cookies .title')].map(textOf);
     expect(names).toEqual([
       'order_token',
-      'pokemart.mochila',
-      'pokemart.pedido',
-      'pokemart.tentativa',
-      'pokemart.audio.mudo',
-      'pokemart.audio.sem-musica',
-      'pokemart.start',
+      'nossafase.mochila',
+      'nossafase.pedido',
+      'nossafase.tentativa',
+      'nossafase.audio.mudo',
+      'nossafase.audio.sem-musica',
+      'nossafase.start',
     ]);
     expect(textOf(root.querySelector('#cookies'))).toContain(
       'não usa cookies de publicidade, de análise de audiência nem de rastreamento',

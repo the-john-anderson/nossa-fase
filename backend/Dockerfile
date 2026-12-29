@@ -54,6 +54,6 @@ EXPOSE 8000
 HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --start-interval=1s --retries=4 \
     CMD ["python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/api/ready', timeout=4).close()"]
 # Um único worker: SQLite e SSE vivem no mesmo processo. O uvicorn não mexe no IP do cliente: quem lê os
-# cabeçalhos do nginx é o app, e só de POKEMART_TRUSTED_PROXIES.
+# cabeçalhos do nginx é o app, e só de NOSSAFASE_TRUSTED_PROXIES.
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--no-server-header", \
      "--no-proxy-headers", "--timeout-graceful-shutdown", "10"]

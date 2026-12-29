@@ -42,7 +42,7 @@ _ROUTES: Final = {
 def production_settings(tmp_path: Path, **changes: object) -> Settings:
     values: dict[str, object] = {
         "environment": "production",
-        "database_path": tmp_path / "pokemart.db",
+        "database_path": tmp_path / "nossafase.db",
         "payment_provider": "asaas",
         "asaas_api_key": SecretStr(ASAAS_KEY),
         "asaas_base_url": "https://api.asaas.com",

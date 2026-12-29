@@ -29,7 +29,7 @@ def create_app(services: Services) -> FastAPI:
 
     options = services.options
     app = FastAPI(
-        title="Poké Mart de Casamento",
+        title="Nossa Fase",
         version="1.0.0",
         lifespan=lifespan,
         openapi_url="/api/openapi.json" if options.docs_enabled else None,

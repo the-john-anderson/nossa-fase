@@ -45,7 +45,7 @@ interface ApiErrorDetails {
   readonly notCharged?: boolean;
 }
 
-const TYPE_PREFIX = 'urn:pokemart:error:';
+const TYPE_PREFIX = 'urn:nossafase:error:';
 const FALLBACK_MESSAGE = 'Algo deu errado por aqui. Tente de novo em instantes.';
 const NETWORK_MESSAGE = 'Sem resposta do servidor. Confira sua conexão e tente de novo.';
 
