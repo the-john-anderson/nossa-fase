@@ -64,7 +64,7 @@ def _message() -> EmailMessage:
     return message
 
 
-def test_receipt_is_sober_symbolic_and_not_fiscal() -> None:
+def test_receipt_celebrates_and_stays_symbolic_and_not_fiscal() -> None:
     composer = ThemedEmailComposer(
         couple_emails=COUPLE,
         site_url="https://casamento.example.com",
@@ -83,8 +83,7 @@ def test_receipt_is_sober_symbolic_and_not_fiscal() -> None:
     assert receipt.to == ("maria@example.com",)
     assert "Recibo" in receipt.subject
     assert "Nota Fiscal" not in receipt.subject
-    privacy_link = '<a href="https://casamento.example.com/privacidade">https://casamento.example.com/privacidade</a>'
-    assert privacy_link in receipt.html
+    assert "R$&nbsp;1.284,50" in receipt.html
     for body in (receipt.html, receipt.text):
         assert "Nota Fiscal" not in body
         assert "contribuição simbólica em dinheiro" in body
@@ -94,7 +93,10 @@ def test_receipt_is_sober_symbolic_and_not_fiscal() -> None:
         assert "Sofá da Soneca Lendária" in body
         assert "Recado Imortal Dourado" in body
         assert "R$ 1.284,50" in body
-        assert "Cartão de crédito em 3x, 01/05/2027 às 22:05" in body
+        assert "Fase concluída!".casefold() in body.casefold()
+        assert "Obrigado, Maria!" in body
+        assert "Cartão de crédito em 3x" in body
+        assert "01/05/2027 às 22:05" in body
         assert str(order.id) in body
 
 
@@ -113,7 +115,8 @@ def test_both_emails_name_the_message_level(tier: ImmortalTier, name: str, price
         email = COMPOSER.compose(_queued(kind), order)
         assert email is not None
         assert f"{name}: R$ {price}" in email.text
-        assert f"Total: R$ {320 + int(total)},00" in email.text
+        label = "Total do seu presente" if kind is EmailKind.GUEST_RECEIPT else "Total"
+        assert f"\n{label}: R$ {320 + int(total)},00" in email.text
         assert "Tia do Pavê" in email.text
 
 
@@ -123,25 +126,94 @@ def test_the_receipt_only_links_to_the_configured_address() -> None:
     plain = COMPOSER.compose(_queued(EmailKind.GUEST_RECEIPT), order)
     assert plain is not None
     assert "<a " not in plain.html
-    for absent in ("Dúvidas", "Política", "None"):
+    for absent in ("dúvida", "Política", "None"):
         assert absent not in plain.text
+        assert absent not in plain.html
     composer = ThemedEmailComposer(couple_emails=COUPLE, site_url="https://casamento.example.com")
     linked = composer.compose(_queued(EmailKind.GUEST_RECEIPT), order)
     assert linked is not None
-    assert linked.html.count("<a ") == 2
-    assert '<a href="https://casamento.example.com/privacidade">' in linked.html
-    assert f'<a href="https://casamento.example.com/devolucao#{order.id}">' in linked.html
+    assert _links(linked.html) == [
+        # O botão, em VML para o Outlook e em HTML para os outros.
+        f"{SITE}/mural",
+        f"{SITE}/mural",
+        SITE,
+        f"{SITE}/privacidade",
+        f"{SITE}/devolucao#{order.id}",
+    ]
+
+
+def _links(html: str) -> list[str]:
+    links: list[str] = re.findall(r'href="([^"]*)"', html)
+    return links
+
+
+def test_the_receipt_offers_only_the_channels_that_exist() -> None:
+    email, phone = "contato@casamento.example.com", "(21) 91234-5678"
+    mailto, whatsapp = f"mailto:{email}", "https://wa.me/5521912345678"
+    for contact, links in (
+        ({"contact_email": email}, [mailto]),
+        ({"contact_phone": phone}, [whatsapp]),
+        ({"contact_email": email, "contact_phone": phone}, [mailto, whatsapp]),
+    ):
+        composer = ThemedEmailComposer(couple_emails=COUPLE, **contact)
+        receipt = composer.compose(_queued(EmailKind.GUEST_RECEIPT), OrderFactory.build())
+        assert receipt is not None
+        assert _links(receipt.html) == links
+        assert ("</a> ou <a " in receipt.html) is (len(links) == 2)
+        for body in (receipt.html, receipt.text):
+            assert "Ficou com alguma dúvida?" in body
+            assert (email in body) is ("contact_email" in contact)
+            assert (phone in body) is ("contact_phone" in contact)
+
+
+def test_the_receipt_escapes_everything_the_guest_wrote() -> None:
+    order = OrderFactory.build(
+        payer_name="<b>Maria</b> da Silva", nickname='<i>"Tia"</i>', message="linha 1\n<script>alert(1)</script>"
+    )
+    receipt = COMPOSER.compose(_queued(EmailKind.GUEST_RECEIPT), order)
+    assert receipt is not None
+    assert "Obrigado, &lt;b&gt;Maria&lt;/b&gt;!" in receipt.html
+    assert "Deu tudo certo, &lt;b&gt;Maria&lt;/b&gt;!" in receipt.html
+    assert "linha 1<br>&lt;script&gt;alert(1)&lt;/script&gt;" in receipt.html
+    assert "Assinado por &lt;i&gt;&quot;Tia&quot;&lt;/i&gt;" in receipt.html
+    for raw in ("<b>", "<i>", "<script"):
+        assert raw not in receipt.html
 
 
 async def test_the_configured_contact_reaches_the_guest(tmp_path: Path) -> None:
-    contact = {"site_url": "https://casamento.example.com/", "contact_email": "privacidade@casamento.example.com"}
+    contact = {
+        "site_url": "https://casamento.example.com/",
+        "contact_email": "privacidade@casamento.example.com",
+        "contact_phone": "21912345678",
+    }
     async with running_production(tmp_path, **contact) as shop:
         _ = await shop.webhook("PAYMENT_CONFIRMED", order_id_of(await shop.order()))
         bodies = [body_of(await shop.next_email()) for _ in PAYMENT_EMAILS]
     (receipt,) = [body for body in bodies if body["to"] == ["maria@example.com"]]
-    for text in ("https://casamento.example.com/privacidade", "privacidade@casamento.example.com"):
+    for text in (
+        "https://casamento.example.com/privacidade",
+        "privacidade@casamento.example.com",
+        "(21) 91234-5678",
+    ):
         assert text in str(receipt["text"])
         assert text in str(receipt["html"])
+    assert 'href="https://wa.me/5521912345678"' in str(receipt["html"])
+
+
+@pytest.mark.parametrize("name", ["golpe.me Silva", "golpe.vc Silva"])
+def test_the_receipt_never_singles_out_an_address(name: str) -> None:
+    """O filtro deixa passar o nome inteiro, mas a primeira palavra sozinha é um endereço."""
+    receipt = COMPOSER.compose(_queued(EmailKind.GUEST_RECEIPT), OrderFactory.build(payer_name=name))
+    assert receipt is not None
+    assert "\nObrigado!\n" in receipt.text
+    assert "golpe" not in receipt.subject + receipt.text + receipt.html
+
+
+@pytest.mark.parametrize("method", PaymentMethod)
+def test_no_receipt_celebrates_a_returned_gift(method: PaymentMethod) -> None:
+    """O envio pode falhar por dias, e a devolução sair antes da nova tentativa."""
+    order = OrderFactory.build(method=method, status=OrderStatus.REFUNDED)
+    assert COMPOSER.compose(_queued(EmailKind.GUEST_RECEIPT), order) is None
 
 
 @pytest.mark.parametrize("name", ["Ganhou acesse golpe.com", "https://golpe.example Maria", "Pix: bit.ly/abc"])
@@ -154,7 +226,8 @@ def test_a_payer_name_never_carries_an_address(name: str) -> None:
     assert alert is not None
     for text in (receipt.subject, receipt.text, receipt.html, alert.subject, alert.text, alert.html):
         assert not re.search(r"golpe|bit\.ly|https?://", text)
-    assert "Olá." in receipt.text
+    assert "\nObrigado!\n" in receipt.text
+    assert "Deu tudo certo! Recebemos" in receipt.html
     assert "Alguém que pôs um endereço de site no lugar do nome enviou um presente" in alert.text
 
 
@@ -176,7 +249,7 @@ def test_emails_handle_without_message_anonymous_and_anonymized_orders() -> None
     anon_alert = COMPOSER.compose(_queued(EmailKind.COUPLE_ALERT), anonymous)
     assert anon_receipt is not None
     assert anon_alert is not None
-    assert "assinatura Anônimo" in anon_receipt.text
+    assert "Assinado por Anônimo" in anon_receipt.text
     assert "Recado Comum: R$ 1,00" in anon_receipt.text
     assert "Assinatura no mural: Anônimo" in anon_alert.text
 
@@ -198,17 +271,21 @@ def test_emails_handle_without_message_anonymous_and_anonymized_orders() -> None
 @pytest.mark.parametrize(
     ("method", "label"),
     [
-        (PaymentMethod.PIX, "Pagamento: Pix"),
-        (PaymentMethod.CREDIT_CARD, "à vista"),
-        (PaymentMethod.BOLETO, "Pagamento: Boleto"),
-        (PaymentMethod.TWO_CARDS, "Pagamento: Dois cartões de crédito"),
-        (PaymentMethod.PIX_AUTOMATIC, "Pagamento: Pix Automático"),
+        (PaymentMethod.PIX, "Pix"),
+        (PaymentMethod.CREDIT_CARD, "Cartão de crédito à vista"),
+        (PaymentMethod.BOLETO, "Boleto"),
+        (PaymentMethod.TWO_CARDS, "Dois cartões de crédito"),
+        (PaymentMethod.PIX_AUTOMATIC, "Pix Automático à vista"),
     ],
 )
 def test_payment_labels(method: PaymentMethod, label: str) -> None:
-    receipt = COMPOSER.compose(_queued(EmailKind.GUEST_RECEIPT), OrderFactory.build(message=None, method=method))
+    order = OrderFactory.build(message=None, method=method)
+    receipt = COMPOSER.compose(_queued(EmailKind.GUEST_RECEIPT), order)
+    alert = COMPOSER.compose(_queued(EmailKind.COUPLE_ALERT), order)
     assert receipt is not None
-    assert label in receipt.text
+    assert alert is not None
+    assert f"\nForma de pagamento: {label}\n" in receipt.text
+    assert f"\nPagamento: {label}" in alert.text
     assert "mural" not in receipt.text
 
 
@@ -269,10 +346,17 @@ def test_pix_automatic_emails_cover_receipt_stopped_and_couple_alert() -> None:
     )
     receipt = COMPOSER.compose(_queued(EmailKind.GUEST_RECEIPT), order)
     assert receipt is not None
-    assert "Pix Automático em 3x, 01/05/2027 às 22:05" in receipt.text
+    assert "Data do pagamento: 01/05/2027 às 22:05\nForma de pagamento: Pix Automático em 3x" in receipt.text
+    # Só a primeira parcela saiu da conta: o recibo não pode dizer que o total foi pago.
+    assert "Valor pago: R$ 107,01" in receipt.text
+    assert "Total do seu presente: R$ 321,01" in receipt.text
     assert "Parcelas: 1ª de R$ 107,01 e 2x de R$ 107,00" in receipt.text
     assert "Pagas até agora: 1 de 3 (R$ 107,01)" in receipt.text
     assert "cancelar a autorização quando quiser pelo aplicativo do seu banco" in receipt.text
+    assert "<strong>Parcelas:</strong> 1ª de R$&nbsp;107,01 e 2x de R$&nbsp;107,00<" in receipt.html
+    assert "<strong>Pagas até agora:</strong> 1 de 3 (R$&nbsp;107,01)<" in receipt.html
+    assert "cancelar a autorização quando quiser pelo aplicativo do seu banco" in receipt.html
+    _assert_well_formed(receipt.html)
 
     refused = order.model_copy(update={"pix_automatic": _pix_auto_plan(PixAutoAuthStatus.REFUSED)})
     stopped = COMPOSER.compose(_queued(EmailKind.PIX_AUTO_STOPPED), refused)
@@ -311,6 +395,8 @@ def test_pix_automatic_emails_tell_what_was_missed_and_promise_no_debit_that_end
     ended = COMPOSER.compose(_queued(EmailKind.GUEST_RECEIPT), cancelled)
     assert ended is not None
     assert "cancelar a autorização quando quiser" not in ended.text
+    assert "cancelar a autorização quando quiser" not in ended.html
+    assert "Pagas até agora: 1 de 3" in ended.text
 
     plan = _pix_auto_plan(PixAutoAuthStatus.ACTIVE)
     second = plan.installments[1].model_copy(update={"status": InstallmentStatus.REFUSED})
@@ -341,7 +427,12 @@ def test_two_cards_show_the_amount_and_installments_of_each_one() -> None:
     for kind in PAYMENT_EMAILS:
         email = COMPOSER.compose(_queued(kind), order)
         assert email is not None
-        assert "Pagamento: Dois cartões de crédito, 01/05/2027 às 22:05" in email.text
+        payment = (
+            "Data do pagamento: 01/05/2027 às 22:05\nForma de pagamento: Dois cartões de crédito\n"
+            if kind is EmailKind.GUEST_RECEIPT
+            else "Pagamento: Dois cartões de crédito, 01/05/2027 às 22:05\n"
+        )
+        assert payment in email.text
         assert "Cartão 1: R$ 200,00 em 3x\nCartão 2: R$ 121,00 à vista" in email.text
         assert "R$ 200,00 em 3x" in email.html
         assert "R$ 121,00 à vista" in email.html
@@ -415,7 +506,10 @@ def test_the_boleto_email_needs_a_boleto_and_a_recipient_and_never_carries_an_ad
 
 def _every_email() -> list[EmailMessage]:
     composer = ThemedEmailComposer(
-        couple_emails=COUPLE, site_url=SITE, contact_email="privacidade@casamento.example.com"
+        couple_emails=COUPLE,
+        site_url=SITE,
+        contact_email="privacidade@casamento.example.com",
+        contact_phone="(21) 91234-5678",
     )
     order = _boleto_order(message="linha 1\nlinha 2", refund=_refund(), status=OrderStatus.DECLINED)
     emails = [composer.compose(_queued(kind), order) for kind in EmailKind]
@@ -426,13 +520,15 @@ def test_the_layout_fetches_nothing_and_runs_nothing() -> None:
     emails = _every_email()
     assert {email.kind for email in emails} == set(EmailKind)
     for email in emails:
-        assert email.html.startswith('<!DOCTYPE html><html lang="pt-BR">')
+        assert re.match(r'<!DOCTYPE html><html lang="pt-BR"[ >]', email.html)
         assert '<meta name="color-scheme" content="light dark">' in email.html
         assert not re.search(
             r"(?i)<(?:script|img|link|iframe|object|form|svg)\b|\bsrc=|url\(|@import|\son\w+=", email.html
         )
-        # Fora dos links para o site configurado, não sobra endereço nenhum.
+        # Fora dos links para o site e o WhatsApp configurados, não sobra endereço nenhum.
         links = re.compile(rf'<a href="({re.escape(SITE)}/[^"]+)">\1</a>')
+        if email.kind is EmailKind.GUEST_RECEIPT:
+            links = re.compile(rf'href="(?:{re.escape(SITE)}(?:/[^"]+)?|https://wa\.me/5521912345678)"')
         assert "://" not in links.sub("", email.html)
 
 
@@ -443,18 +539,41 @@ def test_the_hidden_preview_comes_first() -> None:
         assert re.match(r'<div style="display:none;[^"]*mso-hide:all">[^<&]{20,}', body)
 
 
-def test_the_header_rows_fill_the_whole_width() -> None:
-    header = _message().html.partition("<h1")[0]
-    rows: list[str] = re.findall(r'table-layout:fixed"><tr>(.*?)</tr>', header)
-    assert len(rows) == 10
-    for row in rows:
-        widths: list[str] = re.findall(r'width="(\d+)%"', row)
-        assert sum(map(int, widths)) == 100
+def test_the_pixel_rows_fill_the_whole_width() -> None:
+    for email in _every_email():
+        rows: list[str] = re.findall(r'table-layout:fixed"><tr>(.*?)</tr>', email.html)
+        assert len(rows) == (16 if email.kind is EmailKind.GUEST_RECEIPT else 10)
+        for row in rows:
+            widths: list[str] = re.findall(r'width="(\d+)%"', row)
+            assert sum(map(int, widths)) == 100
+
+
+def test_the_receipt_opens_and_closes_every_tag() -> None:
+    (receipt,) = [email.html for email in _every_email() if email.kind is EmailKind.GUEST_RECEIPT]
+    assert len(receipt.encode()) < 100_000, "o Gmail corta a mensagem em 102 KB"
+    _assert_well_formed(receipt)
+
+
+def _assert_well_formed(receipt: str) -> None:
+    """Uma célula sem fechar passa no navegador e desmonta a tabela no Outlook. Vale também para o que só ele lê."""
+    for_outlook = re.sub(r"<!--\[if !mso\]><!-->.*?<!--<!\[endif\]-->", "", receipt)
+    for_outlook = re.sub(r"<!--\[if mso\]>|<!\[endif\]-->", "", for_outlook)
+    for html in (re.sub(r"<!--.*?-->", "", receipt), for_outlook):
+        opened: list[str] = []
+        tags: list[tuple[str, str, str]] = re.findall(r"<(/?)([a-z][\w:]*)[^>]*?(/?)>", html, re.IGNORECASE)
+        for closing, name, self_closing in tags:
+            if closing:
+                assert opened.pop() == name
+            elif not self_closing and name not in {"meta", "br"}:
+                opened.append(name)
+        assert opened == []
 
 
 def test_the_plain_text_says_the_same_as_the_html() -> None:
     for email in _every_email():
-        visible = unescape(re.sub(r"<[^>]+>", " ", email.html)).casefold()
+        # No recibo, o endereço fica no link, e o texto puro o escreve por extenso.
+        shown = f"{re.sub(r'<[^>]+>', ' ', email.html)} {' '.join(_links(email.html))}"
+        visible = unescape(shown).casefold()
         words: list[str] = re.findall(r"[^\s:|]+", email.text.casefold())
         assert [word for word in words if word not in visible] == []
 

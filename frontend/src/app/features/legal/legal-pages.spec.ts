@@ -114,7 +114,9 @@ describe('Conteúdo da Política de Privacidade', () => {
     expect(rowOf(root, 'Pedido')).toMatch(
       /código Pix ou boleto.*dois cartões, o valor e as parcelas.*Pix Automático.*cronograma de parcelas/,
     );
-    expect(rowOf(root, 'Apelido e recado')).toMatch(/consentimento \(art\. 7º, I\).*retirar/);
+    expect(rowOf(root, 'Apelido e recado')).toMatch(
+      /repetir no seu recibo.*consentimento \(art\. 7º, I\).*retirar.*por e-mail, o seu recibo e o aviso aos noivos/,
+    );
     expect(rowOf(root, 'Endereço IP')).toMatch(/art\. 7º, IX\).*Marco Civil.*art\. 7º, II\)/);
     expect(rowOf(root, 'Aceite dos Termos e desta Política')).toContain('Versão, data e hora');
   });
@@ -125,7 +127,7 @@ describe('Conteúdo da Política de Privacidade', () => {
       /CPF.*Pix Automático.*autorização de débito recorrente.*endereço IP.*devolução de um boleto.*documentos que o Asaas exigir.*dez anos/,
     );
     expect(rowOf(root, 'Resend')).toMatch(
-      /recibo.*linha digitável.*dois cartões for desfeito.*nada ficou cobrado.*Pix Automático.*novos débitos automáticos.*Estados Unidos/,
+      /recibo.*código do pedido.*data do pagamento.*deixar um recado, o recibo traz também o texto e o apelido.*linha digitável.*dois cartões for desfeito.*nada ficou cobrado.*Pix Automático.*novos débitos automáticos.*Estados Unidos/,
     );
     expect(rowOf(root, 'Cloudflare')).toContain('Estados Unidos');
     expect(rowOf(root, 'Microsoft Azure')).toContain('Brasil');

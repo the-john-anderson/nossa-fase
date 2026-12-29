@@ -94,7 +94,10 @@ def build_services(settings: Settings) -> Services:
         outbox=SqliteEmailOutbox(database),
         orders=orders,
         composer=ThemedEmailComposer(
-            couple_emails=settings.couple_emails, site_url=settings.site_url, contact_email=settings.contact_email
+            couple_emails=settings.couple_emails,
+            site_url=settings.site_url,
+            contact_email=settings.contact_email,
+            contact_phone=settings.contact_phone,
         ),
         service=_build_email_service(settings, client),
         order_locks=order_locks,

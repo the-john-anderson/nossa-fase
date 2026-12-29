@@ -119,8 +119,10 @@ openssl rand -hex 32   # NOSSAFASE_ASAAS_WEBHOOK_TOKEN
    - `LEGAL_CONTACT_PHONE`: opcional, celular com DDD que atende no WhatsApp, como `(21) 91234-5678`;
    - `LEGAL_CONTROLLER_DOCUMENT`: opcional, só CNPJ. Fica público no site: nunca coloque CPF.
 
-`SITE_URL` e `LEGAL_CONTACT_EMAIL` vão também para o recibo que o convidado recebe: o Compose os repassa à API como
-`NOSSAFASE_SITE_URL` e `NOSSAFASE_CONTACT_EMAIL`. Não é preciso criar essas duas no `.env`.
+`SITE_URL`, `LEGAL_CONTACT_EMAIL` e `LEGAL_CONTACT_PHONE` vão também para o recibo que o convidado recebe: o Compose os
+repassa à API como `NOSSAFASE_SITE_URL`, `NOSSAFASE_CONTACT_EMAIL` e `NOSSAFASE_CONTACT_PHONE`. Não é preciso criar essas
+três no `.env`. O recibo não usa o padrão de `frontend/angular.json`: com `LEGAL_CONTACT_PHONE` em branco, ele sai só com
+o e-mail.
 
 ## 3. Cloudflare
 

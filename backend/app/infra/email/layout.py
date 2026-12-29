@@ -51,14 +51,15 @@ DONE: Final = Tone(ink="#0c3d20", paper="#dcf3e2", edge="#1d6b3c")
 WAITING: Final = Tone(ink="#5b3a00", paper="#ffe9bf", edge="#d99a1c")
 PROBLEM: Final = Tone(ink="#5a120d", paper="#fce4e1", edge="#b3261e")
 
-_BRAND: Final = "Nossa Fase"
-_COUPLE: Final = "John & Laila"
-_SIGNATURE: Final = f"{_COUPLE}, 29 de maio de 2027"
+BRAND: Final = "Nossa Fase"
+COUPLE: Final = "John & Laila"
+WEDDING_DAY: Final = "29 de maio de 2027"
+_SIGNATURE: Final = f"{COUPLE}, {WEDDING_DAY}"
 _URL: Final = re.compile(r"https?://\S+")
 
-_SANS: Final = "font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
-_MONO: Final = "font-family:Consolas,Menlo,'Courier New',Courier,monospace"
-_TABLE: Final = '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"'
+SANS: Final = "font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
+MONO: Final = "font-family:Consolas,Menlo,'Courier New',Courier,monospace"
+TABLE: Final = '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"'
 _NIGHT: Final = "#1c1838"
 
 _DUSK: Final = (
@@ -100,6 +101,15 @@ _SCENE: Final = (
     "kdkkkdkkkdkkkdkkkdkkkdkkkdkkkdkkkdkkkdkkkdkkkdkkkd",
 )
 
+HEAD_META: Final = (
+    '<meta charset="utf-8">'
+    '<meta name="viewport" content="width=device-width,initial-scale=1">'
+    '<meta name="color-scheme" content="light dark">'
+    '<meta name="supported-color-schemes" content="light dark">'
+    # Sem isto, o celular transforma a linha digitável e o código do pedido em telefone.
+    '<meta name="format-detection" content="telephone=no,date=no,address=no,email=no,url=no">'
+)
+
 # As classes só servem ao modo escuro: sem suporte a <style>, o e-mail fica como na folha clara.
 _STYLE: Final = (
     ":root{color-scheme:light dark;supported-color-schemes:light dark}"
@@ -120,7 +130,7 @@ _PREVIEW_PADDING: Final = "&#847;&zwnj;&nbsp;" * 60
 
 def to_text(letter: Letter) -> str:
     blocks: list[tuple[str, ...]] = [
-        (f"{_BRAND.upper()} | {_COUPLE}",),
+        (f"{BRAND.upper()} | {COUPLE}",),
         (letter.label.upper(), letter.title),
         letter.intro,
     ]
@@ -141,28 +151,23 @@ def _lines(rows: tuple[Row, ...]) -> tuple[str, ...]:
 
 def to_html(letter: Letter) -> str:
     return (
-        '<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        '<meta name="color-scheme" content="light dark">'
-        '<meta name="supported-color-schemes" content="light dark">'
-        # Sem isto, o celular transforma a linha digitável e o código do pedido em telefone.
-        '<meta name="format-detection" content="telephone=no,date=no,address=no,email=no,url=no">'
+        f'<!DOCTYPE html><html lang="pt-BR"><head>{HEAD_META}'
         f"<title>{escape(letter.subject)}</title><style>{_STYLE}</style></head>"
         '<body class="page" style="margin:0;padding:0;background-color:#e7e7f1">'
-        f"{_preview(letter.preview)}"
-        f'{_TABLE} class="page" style="background-color:#e7e7f1"><tr><td align="center" style="padding:16px 8px">'
+        f"{hidden_preview(letter.preview)}"
+        f'{TABLE} class="page" style="background-color:#e7e7f1"><tr><td align="center" style="padding:16px 8px">'
         # O Outlook do Windows não entende max-width.
         '<!--[if mso]><table role="presentation" width="600" align="center"><tr><td><![endif]-->'
-        f'{_TABLE} class="card" style="max-width:600px;margin:0 auto;background-color:#ffffff;text-align:left">'
+        f'{TABLE} class="card" style="max-width:600px;margin:0 auto;background-color:#ffffff;text-align:left">'
         f"<tr><td>{_HEADER}</td></tr>"
-        f'<tr><td class="ink" style="padding:28px 24px;{_SANS};font-size:16px;line-height:24px;color:#1a1a23">'
+        f'<tr><td class="ink" style="padding:28px 24px;{SANS};font-size:16px;line-height:24px;color:#1a1a23">'
         f"{_body(letter)}</td></tr></table>"
         "<!--[if mso]></td></tr></table><![endif]-->"
         "</td></tr></table></body></html>"
     )
 
 
-def _preview(text: str) -> str:
+def hidden_preview(text: str) -> str:
     return (
         '<div style="display:none;max-height:0;overflow:hidden;opacity:0;font-size:1px;line-height:1px;mso-hide:all">'
         f"{escape(text)}{_PREVIEW_PADDING}</div>"
@@ -177,16 +182,16 @@ def _strip(colors: tuple[str, ...], *, height: int) -> str:
         f'style="background-color:{color};height:{height}px;font-size:0;line-height:0"></td>'
         for color, run in groupby(colors)
     )
-    return f'{_TABLE} style="table-layout:fixed"><tr>{cells}</tr></table>'
+    return f'{TABLE} style="table-layout:fixed"><tr>{cells}</tr></table>'
 
 
 _HEADER: Final = (
     f'<div aria-hidden="true">{_strip(_DUSK, height=8)}</div>'
-    f'{_TABLE} style="background-color:{_NIGHT}"><tr>'
+    f'{TABLE} style="background-color:{_NIGHT}"><tr>'
     f'<td align="center" style="padding:24px 16px 20px;background-color:{_NIGHT}">'
-    f'<p style="margin:0;{_MONO};font-size:30px;line-height:36px;font-weight:bold;letter-spacing:3px;color:#ffc24b">'
-    f"{_BRAND}</p>"
-    f'<p style="margin:4px 0 0;{_SANS};font-size:16px;line-height:24px;color:#fcf1de">{escape(_COUPLE)}</p>'
+    f'<p style="margin:0;{MONO};font-size:30px;line-height:36px;font-weight:bold;letter-spacing:3px;color:#ffc24b">'
+    f"{BRAND}</p>"
+    f'<p style="margin:4px 0 0;{SANS};font-size:16px;line-height:24px;color:#fcf1de">{escape(COUPLE)}</p>'
     "</td></tr></table>"
     '<div aria-hidden="true">'
     f"{''.join(_strip(tuple(_PIXELS[pixel] for pixel in row), height=10) for row in _SCENE)}</div>"
@@ -217,10 +222,10 @@ def _body(letter: Letter) -> str:
 def _code(code: Row) -> str:
     label, value = code
     return (
-        f'{_TABLE} style="margin:20px 0 0"><tr>'
+        f'{TABLE} style="margin:20px 0 0"><tr>'
         '<td class="box line" style="padding:16px;background-color:#f6f6fb;border:2px dashed #6c6e80">'
         f'<p class="soft" style="margin:0 0 8px;font-size:14px;line-height:20px;color:#454754">{escape(label)}</p>'
-        f'<p class="ink" style="margin:0;{_MONO};font-size:19px;line-height:30px;font-weight:bold;color:#1a1a23;'
+        f'<p class="ink" style="margin:0;{MONO};font-size:19px;line-height:30px;font-weight:bold;color:#1a1a23;'
         f'word-break:break-word">{escape(value)}</p></td></tr></table>'
     )
 
@@ -233,7 +238,7 @@ def _highlights(rows: tuple[Row, ...], tone: Tone) -> str:
         for label, value in rows
     )
     return (
-        f'{_TABLE} style="margin:20px 0 0"><tr><td class="box" style="padding:14px 16px 8px;background-color:#f0f0f7;'
+        f'{TABLE} style="margin:20px 0 0"><tr><td class="box" style="padding:14px 16px 8px;background-color:#f0f0f7;'
         f'border-left:6px solid {tone.edge}">{lines}</td></tr></table>'
     )
 
@@ -256,19 +261,19 @@ def _section(section: Section) -> str:
         f"{_value(value, priced=section.priced)}</td></tr>"
         for label, value in section.rows
     )
-    return f"{_heading(section.title)}{_TABLE}>{rows}</table>"
+    return f"{_heading(section.title)}{TABLE}>{rows}</table>"
 
 
 def _value(value: str, *, priced: bool) -> str:
-    rendered = _multiline(value)
+    rendered = multiline(value)
     return rendered.replace(" ", "&nbsp;") if priced else rendered
 
 
 def _quote(quote: Quote) -> str:
     return (
-        f"{_heading(quote.title)}{_TABLE}><tr>"
+        f"{_heading(quote.title)}{TABLE}><tr>"
         '<td class="box ink" style="padding:14px 16px;background-color:#f6f6fb;border-left:6px solid #ff93b4;'
-        f'font-size:16px;line-height:24px;color:#1a1a23;word-break:break-word">{_multiline(quote.text)}</td></tr></table>'
+        f'font-size:16px;line-height:24px;color:#1a1a23;word-break:break-word">{multiline(quote.text)}</td></tr></table>'
         '<p class="soft" style="margin:8px 0 0;font-size:14px;line-height:20px;color:#454754;word-break:break-word">'
         f"{escape(quote.caption)}</p>"
     )
@@ -281,13 +286,13 @@ def _closing(notes: tuple[str, ...]) -> str:
         for note in notes
     )
     return (
-        f'{_TABLE} style="margin:28px 0 0"><tr><td class="line" style="padding:20px 0 0;border-top:2px solid #c9c9d6">'
+        f'{TABLE} style="margin:28px 0 0"><tr><td class="line" style="padding:20px 0 0;border-top:2px solid #c9c9d6">'
         f'{small_print}<p class="ink" style="margin:6px 0 0;font-size:16px;line-height:24px;font-weight:bold;'
         f'color:#1a1a23">{escape(_SIGNATURE)}</p></td></tr></table>'
     )
 
 
-def _multiline(value: str) -> str:
+def multiline(value: str) -> str:
     return escape(value).replace("\n", "<br>")
 
 

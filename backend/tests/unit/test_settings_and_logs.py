@@ -56,12 +56,21 @@ def test_development_starts_without_configuration() -> None:
 
 def test_the_public_contact_is_optional(monkeypatch: pytest.MonkeyPatch) -> None:
     """O compose passa a variável vazia quando ninguém a preencheu."""
-    for name in ("NOSSAFASE_SITE_URL", "NOSSAFASE_CONTACT_EMAIL"):
+    for name in ("NOSSAFASE_SITE_URL", "NOSSAFASE_CONTACT_EMAIL", "NOSSAFASE_CONTACT_PHONE"):
         monkeypatch.setenv(name, "")
     settings = Settings()
-    assert (settings.site_url, settings.contact_email) == (None, None)
+    assert (settings.site_url, settings.contact_email, settings.contact_phone) == (None, None, None)
     monkeypatch.setenv("NOSSAFASE_SITE_URL", "http://localhost:8080/")
     assert Settings().site_url == "http://localhost:8080"
+
+
+@pytest.mark.parametrize("phone", ["(21) 91234-5678", "21912345678", " 21 91234 5678 "])
+def test_the_contact_phone_is_a_mobile_with_area_code(phone: str) -> None:
+    """Vira link do WhatsApp no recibo, com as grafias que o build do site também aceita."""
+    assert Settings.model_validate({"contact_phone": phone}).contact_phone == "(21) 91234-5678"
+    for wrong in ("91234-5678", "(21) 1234-5678", "+55 21 91234-5678", "(01) 91234-5678"):
+        with pytest.raises(ValidationError):
+            _ = Settings.model_validate({"contact_phone": wrong})
 
 
 def test_production_accepts_a_complete_configuration() -> None:

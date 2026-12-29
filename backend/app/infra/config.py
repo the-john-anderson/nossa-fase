@@ -114,8 +114,19 @@ def _without_slash(url: str) -> str:
     return url.rstrip("/")
 
 
+def _format_mobile(value: str) -> str:
+    """As mesmas grafias que o build do site aceita em LEGAL_CONTACT_PHONE."""
+    match = re.fullmatch(r"\(?([1-9][0-9])\)? ?(9[0-9]{4})[- ]?([0-9]{4})", value.strip())
+    if match is None:
+        message = "deve ser um celular com DDD, como (21) 91234-5678"
+        raise ValueError(message)
+    area, prefix, suffix = match.groups()
+    return f"({area}) {prefix}-{suffix}"
+
+
 HeaderSecret = Annotated[SecretStr, AfterValidator(_check_header_secret)]
 Sender = Annotated[str, StringConstraints(max_length=320), AfterValidator(_check_sender)]
+Mobile = Annotated[str, AfterValidator(_format_mobile)]
 SiteUrl = Annotated[
     str, StringConstraints(pattern=r"^https?://[A-Za-z0-9.-]+(?::[0-9]{1,5})?/?$"), AfterValidator(_without_slash)
 ]
@@ -156,9 +167,10 @@ class Settings(BaseSettings):
     couple_emails: Annotated[tuple[Email, ...], NoDecode, BeforeValidator(_split_commas)] = ()
     # Fica bem abaixo da cota do Resend, de que os recibos também dependem.
     boleto_emails_per_day: Annotated[int, Field(ge=1)] = 30
-    # Os dois vão no recibo do convidado: o link da Política de Privacidade e o contato.
+    # Os três vão no recibo do convidado: os links para o site e o contato, por e-mail e WhatsApp.
     site_url: SiteUrl | None = None
     contact_email: Email | None = None
+    contact_phone: Mobile | None = None
 
     admin_auth_mode: Literal["dev", "cloudflare"] = "dev"
     cf_access_team_domain: Annotated[

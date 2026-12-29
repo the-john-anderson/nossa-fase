@@ -1,4 +1,7 @@
-"""Textos dos e-mails, em tom sóbrio. A forma e o escape do que vem do convidado ficam em `layout`."""
+"""Textos dos e-mails, em tom sóbrio. A forma e o escape do que vem do convidado ficam em `layout`.
+
+O recibo do convidado é a exceção: comemora, com texto e forma próprios em `receipt`.
+"""
 
 from datetime import timedelta
 from typing import TYPE_CHECKING, Final
@@ -19,6 +22,7 @@ from app.domain.models import (
 )
 from app.domain.moderation import contains_link
 from app.domain.money import format_money
+from app.infra.email import receipt
 from app.infra.email.layout import DONE, PROBLEM, WAITING, Letter, Quote, Row, Section, to_html, to_text
 from app.infra.payments.dates import SAO_PAULO
 
@@ -27,8 +31,6 @@ if TYPE_CHECKING:
     from decimal import Decimal
 
 _ILLUSTRATIVE: Final = "Os presentes da lista são ilustrativos: não há venda nem entrega de produtos."
-_SYMBOLIC: Final = f"Este recibo confirma uma contribuição simbólica em dinheiro para John & Laila. {_ILLUSTRATIVE}"
-_NOT_FISCAL: Final = "Este recibo não é documento fiscal."
 _BOLETO_UNPAID: Final = (
     "Se o boleto vencer sem pagamento, nada é cobrado. O banco ainda pode aceitá-lo por alguns dias, e o presente vale "
     "se ele for pago. Se fizer um novo pedido, não pague este boleto."
@@ -64,20 +66,23 @@ _BOLETO_LINE_LENGTH: Final = 47
 
 class ThemedEmailComposer:
     def __init__(
-        self, *, couple_emails: tuple[str, ...], site_url: str | None = None, contact_email: str | None = None
+        self,
+        *,
+        couple_emails: tuple[str, ...],
+        site_url: str | None = None,
+        contact_email: str | None = None,
+        contact_phone: str | None = None,
     ) -> None:
         self._couple_emails: tuple[str, ...] = couple_emails
-        self._site_url: str | None = site_url
+        self._contact: receipt.Contact = receipt.Contact(site_url, contact_email, contact_phone)
         self._contact_notes: tuple[str, ...] = tuple(_contact_notes(site_url, contact_email))
 
     def compose(self, email: OutboxEmail, order: Order) -> EmailMessage | None:
         if (for_couple := _FOR_COUPLE.get(email.kind)) is not None:
             return for_couple(email, order, self._couple_emails) if self._couple_emails else None
-        notes = self._contact_notes
         if email.kind is EmailKind.GUEST_RECEIPT:
-            refund_note = () if self._site_url is None else (_refund_note(self._site_url, order),)
-            notes = (_SYMBOLIC, _NOT_FISCAL, *refund_note, *notes)
-        return _FOR_GUEST[email.kind](email, order, notes)
+            return _receipt(email, order, self._contact)
+        return _FOR_GUEST[email.kind](email, order, self._contact_notes)
 
 
 def _contact_notes(site_url: str | None, contact_email: str | None) -> list[str]:
@@ -89,31 +94,55 @@ def _contact_notes(site_url: str | None, contact_email: str | None) -> list[str]
     return notes
 
 
-def _refund_note(site_url: str, order: Order) -> str:
-    # Depois do "#", o código não chega ao servidor nem aos registros de acesso.
-    return f"Para pedir a devolução do valor: {site_url}/devolucao#{order.id}"
-
-
-def _receipt(email: OutboxEmail, order: Order, notes: tuple[str, ...]) -> EmailMessage | None:
-    if order.payer_name is None or order.payer_email is None:
+def _receipt(email: OutboxEmail, order: Order, contact: receipt.Contact) -> EmailMessage | None:
+    if order.payer_name is None or order.payer_email is None or order.status is OrderStatus.REFUNDED:
+        # Preso na fila até depois da devolução, ele comemoraria um presente que já voltou e um recado fora do mural.
         return None
-    published = f"O seu recado foi publicado no mural do site com a assinatura {_signature(order)}."
-    plan = order.pix_automatic
-    has_debits_ahead = plan is not None and plan.status in {PixAutoAuthStatus.CREATED, PixAutoAuthStatus.ACTIVE}
-    letter = Letter(
-        subject="Recibo do seu presente para John & Laila",
-        preview=f"O seu pagamento de {_brl(order.paid_amount)} foi confirmado. Obrigado pelo presente.",
-        tone=DONE,
-        label="Recibo",
-        title="Pagamento confirmado",
-        intro=(_greeting(order.payer_name), "O seu pagamento foi confirmado. Obrigado pelo presente."),
-        highlights=(("Total", _brl(order.total)),),
-        items=_gifts(order),
-        quote=None if order.message is None else Quote("Seu recado", order.message, published),
-        details=_details(order),
-        notes=(_PIX_AUTO_CANCEL_NOTE, *notes) if has_debits_ahead else notes,
+    content = receipt.Receipt(
+        # "Recibo" é o nome que o site usa ao mandar procurar este e-mail.
+        subject="Fase concluída! Recibo do seu presente para John & Laila",
+        first_name=_first_name(order.payer_name),
+        order_id=str(order.id),
+        details=_receipt_details(order),
+        items=_gifts(order).rows,
+        total=_brl(order.total),
+        contact=contact,
+        plan=_receipt_plan(order),
+        message=None if order.message is None else receipt.Message(order.message, _signature(order)),
     )
-    return _message(email, (order.payer_email,), letter)
+    return EmailMessage(
+        id=email.id,
+        kind=email.kind,
+        to=(order.payer_email,),
+        subject=content.subject,
+        html=receipt.to_html(content),
+        text=receipt.to_text(content),
+    )
+
+
+def _first_name(name: str) -> str | None:
+    first = name.split(maxsplit=1)[0]
+    # "golpe.me Silva" passa inteiro, porque "me" também é palavra, mas sozinho "golpe.me" é um endereço.
+    return None if contains_link(name) or contains_link(first) else first
+
+
+def _receipt_details(order: Order) -> tuple[Row, ...]:
+    paid_at = () if order.paid_at is None else (("Data do pagamento", _moment(order.paid_at)),)
+    return (
+        ("Número do pedido", str(order.id)),
+        *paid_at,
+        ("Forma de pagamento", _method_label(order)),
+        ("Valor pago", _brl(order.paid_amount)),
+        *_card_rows(order),
+    )
+
+
+def _receipt_plan(order: Order) -> receipt.Plan | None:
+    plan = order.pix_automatic
+    if plan is None:
+        return None
+    has_debits_ahead = plan.status in {PixAutoAuthStatus.CREATED, PixAutoAuthStatus.ACTIVE}
+    return receipt.Plan(tuple(_pix_auto_rows(order)), _PIX_AUTO_CANCEL_NOTE if has_debits_ahead else None)
 
 
 def _boleto_issued(email: OutboxEmail, order: Order, notes: tuple[str, ...]) -> EmailMessage | None:
@@ -460,25 +489,32 @@ def _details(order: Order, *first: Row) -> Section:
 
 
 def _payment_rows(order: Order) -> list[Row]:
+    label = _method_label(order)
+    if order.paid_at is not None:
+        label += f", {_moment(order.paid_at)}"
+    return [("Pagamento", label), *_card_rows(order), *_pix_auto_rows(order)]
+
+
+def _method_label(order: Order) -> str:
     match order.method:
         case PaymentMethod.PIX:
-            label = "Pix"
+            return "Pix"
         case PaymentMethod.BOLETO:
-            label = "Boleto"
+            return "Boleto"
         case PaymentMethod.TWO_CARDS:
-            label = "Dois cartões de crédito"
+            return "Dois cartões de crédito"
         case PaymentMethod.CREDIT_CARD:
-            label = f"Cartão de crédito {_times(order.installments)}"
+            return f"Cartão de crédito {_times(order.installments)}"
         case PaymentMethod.PIX_AUTOMATIC:
-            label = f"Pix Automático {_times(order.installments)}"
-    if order.paid_at is not None:
-        label += order.paid_at.astimezone(SAO_PAULO).strftime(", %d/%m/%Y às %H:%M")
-    extra: list[Row] = [
-        (f"Cartão {card.position}", f"{_brl(card.amount)} {_times(card.installments)}") for card in order.cards
-    ]
-    if order.pix_automatic is not None:
-        extra += _pix_auto_rows(order)
-    return [("Pagamento", label), *extra]
+            return f"Pix Automático {_times(order.installments)}"
+
+
+def _moment(when: datetime) -> str:
+    return when.astimezone(SAO_PAULO).strftime("%d/%m/%Y às %H:%M")
+
+
+def _card_rows(order: Order) -> list[Row]:
+    return [(f"Cartão {card.position}", f"{_brl(card.amount)} {_times(card.installments)}") for card in order.cards]
 
 
 def _pix_auto_rows(order: Order) -> list[Row]:
@@ -516,7 +552,6 @@ def _message(email: OutboxEmail, recipients: tuple[str, ...], letter: Letter) ->
 
 
 _FOR_GUEST: Final = {
-    EmailKind.GUEST_RECEIPT: _receipt,
     EmailKind.BOLETO_ISSUED: _boleto_issued,
     EmailKind.PAYMENT_UNDONE: _payment_undone,
     EmailKind.PIX_AUTO_STOPPED: _pix_auto_stopped,

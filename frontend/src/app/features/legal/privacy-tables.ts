@@ -66,10 +66,10 @@ export const DATA_ROWS: readonly LegalRow[] = [
     note: 'Só se você quiser deixar um recado',
     cells: [
       [
-        'Publicar no mural depois do pagamento e mostrar aos noivos.',
+        'Publicar no mural depois do pagamento, repetir no seu recibo e mostrar aos noivos.',
         'Seu consentimento (art. 7º, I), que você pode retirar a qualquer momento.',
       ],
-      ['Banco de dados do site, mural público e aviso por e-mail aos noivos.'],
+      ['Banco de dados do site, mural público e, por e-mail, o seu recibo e o aviso aos noivos.'],
     ],
   },
   {
@@ -116,7 +116,7 @@ export const SERVICE_ROWS: readonly LegalRow[] = [
     note: 'Envio de e-mails',
     cells: [
       [
-        'Envia o recibo para você, com nome, presentes, valores e forma de pagamento.',
+        'Envia o recibo para você, com nome, código do pedido, presentes, valores, forma e data do pagamento. Se você deixar um recado, o recibo traz também o texto e o apelido.',
         'Se você escolher boleto, envia antes a linha digitável, o vencimento e o valor.',
         'Se o pagamento com dois cartões for desfeito, envia a você um aviso de que nada ficou cobrado, com nome, presentes, valores e forma de pagamento.',
         'Se a autorização do Pix Automático for recusada depois da primeira parcela ou cancelada no meio, envia a você um aviso confirmando que as parcelas já pagas valem e que não haverá novos débitos automáticos.',

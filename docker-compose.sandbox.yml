@@ -22,6 +22,7 @@ services:
       NOSSAFASE_BOLETO_EMAILS_PER_DAY: ${NOSSAFASE_BOLETO_EMAILS_PER_DAY:-30}
       NOSSAFASE_SITE_URL: ${SITE_URL:-http://127.0.0.1:8081}
       NOSSAFASE_CONTACT_EMAIL: ${LEGAL_CONTACT_EMAIL:-}
+      NOSSAFASE_CONTACT_PHONE: ${LEGAL_CONTACT_PHONE:-}
     # "egress" dá saída para o Asaas e o Resend. O túnel fica em outra rede e não alcança o backend.
     networks: [internal, egress]
 

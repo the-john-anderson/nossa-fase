@@ -24,8 +24,10 @@ services:
       # Vazio = padrão do app (30 e-mails de boleto por dia).
       NOSSAFASE_BOLETO_EMAILS_PER_DAY: ${NOSSAFASE_BOLETO_EMAILS_PER_DAY:-}
       # O recibo do convidado traz o mesmo endereço e o mesmo contato das páginas legais.
+      # Sem LEGAL_CONTACT_PHONE no .env, ele sai só com o e-mail.
       NOSSAFASE_SITE_URL: ${SITE_URL:?defina SITE_URL no .env}
       NOSSAFASE_CONTACT_EMAIL: ${LEGAL_CONTACT_EMAIL:?defina LEGAL_CONTACT_EMAIL no .env}
+      NOSSAFASE_CONTACT_PHONE: ${LEGAL_CONTACT_PHONE:-}
       NOSSAFASE_ADMIN_AUTH_MODE: cloudflare
       NOSSAFASE_ADMIN_EMAILS: ${NOSSAFASE_ADMIN_EMAILS:?defina NOSSAFASE_ADMIN_EMAILS no .env}
       NOSSAFASE_CF_ACCESS_TEAM_DOMAIN: ${NOSSAFASE_CF_ACCESS_TEAM_DOMAIN:?defina NOSSAFASE_CF_ACCESS_TEAM_DOMAIN no .env}

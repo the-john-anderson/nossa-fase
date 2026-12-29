@@ -54,6 +54,7 @@ Por padrão, `NOSSAFASE_EMAIL_PROVIDER=mock` só registra os e-mails no log. Par
   no Outlook). Desligue-os obrigatoriamente antes de ir para produção;
 - `NOSSAFASE_COUPLE_EMAILS`: opcional, quem recebe os avisos ao casal (com vírgula entre os endereços);
 - `LEGAL_CONTACT_EMAIL`: opcional, repassado à API como `NOSSAFASE_CONTACT_EMAIL` para aparecer no rodapé dos e-mails;
+- `LEGAL_CONTACT_PHONE`: opcional, repassado à API como `NOSSAFASE_CONTACT_PHONE` para o link de WhatsApp do recibo;
 - `NOSSAFASE_BOLETO_EMAILS_PER_DAY`: opcional, padrão `30`, limita os e-mails de boleto por dia no site inteiro (além
   do teto de 3 por endereço em 24 horas);
 - `SITE_URL` (`http://127.0.0.1:8081`) é repassado à API como `NOSSAFASE_SITE_URL` para montar os links nos e-mails.
