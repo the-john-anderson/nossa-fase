@@ -11,7 +11,7 @@ import pytest
 import time_machine
 
 from app.domain.errors import EmailDeliveryError
-from app.domain.models import EmailKind, EmailMessage, OrderStatus, OutboxEmail, PaymentEventKind
+from app.domain.models import PAYMENT_EMAILS, EmailKind, EmailMessage, OrderStatus, OutboxEmail, PaymentEventKind
 from app.infra.db.database import Database
 from app.infra.db.mural import SqliteMuralRepository
 from app.infra.db.outbox import SqliteEmailOutbox
@@ -92,7 +92,7 @@ async def test_an_email_read_from_the_queue_before_the_erasure_never_leaves(worl
     _ = await outbox.has_read.wait()
     _ = await world.admin.anonymize(order.id)
     outbox.proceed.set()
-    assert await sending == len(EmailKind)
+    assert await sending == len(PAYMENT_EMAILS)
     assert mail.sent == []
 
 

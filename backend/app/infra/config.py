@@ -25,7 +25,7 @@ from pydantic import (
 )
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
-from app.domain.models import MAX_INSTALLMENTS, Email
+from app.domain.models import MAX_INSTALLMENTS, MAX_PIX_AUTOMATIC_INSTALLMENTS, Email
 from app.domain.money import Money
 
 _BACKEND_DIR: Final = Path(__file__).resolve().parents[2]
@@ -141,6 +141,10 @@ class Settings(BaseSettings):
     payment_min_charge: Money = Decimal("5.00")
     payment_min_installment: Money = Decimal("5.00")
     payment_max_installments: Annotated[int, Field(ge=1, le=MAX_INSTALLMENTS)] = MAX_INSTALLMENTS
+    pix_automatic_enabled: bool | None = None
+    pix_automatic_max_installments: Annotated[int, Field(ge=2, le=MAX_PIX_AUTOMATIC_INSTALLMENTS)] = (
+        MAX_PIX_AUTOMATIC_INSTALLMENTS
+    )
     asaas_base_url: Annotated[str, StringConstraints(pattern=r"^https?://[\w.:-]+$")] = "https://api-sandbox.asaas.com"
     asaas_api_key: HeaderSecret | None = None
     asaas_webhook_token: HeaderSecret = Field(default_factory=_random_secret)
@@ -150,6 +154,8 @@ class Settings(BaseSettings):
     resend_api_key: HeaderSecret | None = None
     email_from: Sender = "Nossa Fase <lojinha@example.com>"
     couple_emails: Annotated[tuple[Email, ...], NoDecode, BeforeValidator(_split_commas)] = ()
+    # Fica bem abaixo da cota do Resend, de que os recibos também dependem.
+    boleto_emails_per_day: Annotated[int, Field(ge=1)] = 30
     # Os dois vão no recibo do convidado: o link da Política de Privacidade e o contato.
     site_url: SiteUrl | None = None
     contact_email: Email | None = None
@@ -169,6 +175,8 @@ class Settings(BaseSettings):
     rate_limit_orders_window_seconds: Annotated[int, Field(ge=1)] = 600
     rate_limit_card_declines: Annotated[int, Field(ge=1)] = 30
     rate_limit_card_declines_window_seconds: Annotated[int, Field(ge=1)] = 600
+    rate_limit_refunds: Annotated[int, Field(ge=1)] = 10
+    rate_limit_refunds_window_seconds: Annotated[int, Field(ge=1)] = 600
     rate_limit_requests: Annotated[int, Field(ge=1)] = 240
     rate_limit_requests_window_seconds: Annotated[int, Field(ge=1)] = 60
     max_body_bytes: Annotated[int, Field(ge=1024)] = 32 * 1024

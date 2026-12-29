@@ -25,7 +25,7 @@ from app.domain.models import Card, ImmortalTier, LineInput, Payer, PixPayment
 from app.domain.moderation import clean_message, clean_nickname
 from app.domain.money import Money
 from app.domain.pricing import (
-    check_installments,
+    check_payment,
     check_total,
     matches_expected_value,
     percent_of,
@@ -155,7 +155,7 @@ def test_total_limits_are_inclusive_and_explained(capabilities: PaymentCapabilit
 
 def test_paying_at_once_has_no_installment_rules(capabilities: PaymentCapabilities) -> None:
     for payment in (PixPayment(method="pix"), CardPaymentFactory.build(installments=1)):
-        check_installments(Decimal("1.00"), payment, capabilities=capabilities)
+        check_payment(Decimal("1.00"), payment, capabilities=capabilities)
 
 
 def test_installment_errors_point_to_the_field(capabilities: PaymentCapabilities) -> None:
@@ -164,7 +164,7 @@ def test_installment_errors_point_to_the_field(capabilities: PaymentCapabilities
     with_amex = {
         count: CardPaymentFactory.build(installments=count, card=Card.model_validate(amex)) for count in (12, 13)
     }
-    check_installments(Decimal("5000.00"), with_amex[12], capabilities=capabilities)
+    check_payment(Decimal("5000.00"), with_amex[12], capabilities=capabilities)
     cases = (
         ("5000.00", CardPaymentFactory.build(installments=13), capped, "O parcelamento vai até 12x."),
         (
@@ -182,7 +182,7 @@ def test_installment_errors_point_to_the_field(capabilities: PaymentCapabilities
     )
     for total, payment, allowed, text in cases:
         with pytest.raises(InstallmentsInvalidError) as caught:
-            check_installments(Decimal(total), payment, capabilities=allowed)
+            check_payment(Decimal(total), payment, capabilities=allowed)
         assert caught.value.detail == text
         assert caught.value.errors == (("payment.installments", text),)
         assert "Visa" not in caught.value.detail

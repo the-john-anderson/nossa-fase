@@ -1,6 +1,7 @@
 """Serviço HTTP de mentira: respostas roteirizadas por rota e registro do que foi pedido."""
 
 from dataclasses import dataclass, field
+from typing import Final
 
 import httpx
 from pydantic import JsonValue, TypeAdapter
@@ -8,6 +9,8 @@ from pydantic import JsonValue, TypeAdapter
 _objects: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 
 type Reply = httpx.Response | Exception
+
+BANK_REFUSAL: Final = "Transação não autorizada. Verifique os dados do cartão de crédito e tente novamente."
 
 
 @dataclass
@@ -26,10 +29,14 @@ class FakeHttp:
     def _answer(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         script = self.replies[_route(request)]
-        reply = script.pop(0) if len(script) > 1 else script[0]
-        if isinstance(reply, Exception):
-            raise reply
-        return httpx.Response(reply.status_code, headers=reply.headers, content=reply.content)
+        return play(script.pop(0) if len(script) > 1 else script[0])
+
+
+def play(reply: Reply) -> httpx.Response:
+    """Levanta a falha ou devolve uma cópia: o httpx não deixa ler a mesma resposta duas vezes."""
+    if isinstance(reply, Exception):
+        raise reply
+    return httpx.Response(reply.status_code, headers=reply.headers, content=reply.content)
 
 
 def _route(request: httpx.Request) -> str:
@@ -46,6 +53,11 @@ def reply(status: int = 200, body: object = None) -> httpx.Response:
 
 def errors(*codes: str, status: int = 400) -> httpx.Response:
     return reply(status, {"errors": [{"code": code, "description": "Texto com CPF 52998224725"} for code in codes]})
+
+
+def bank_refusal() -> httpx.Response:
+    """Como o sandbox do Asaas devolve a recusa do banco."""
+    return reply(400, {"errors": [{"code": "invalid_action", "description": BANK_REFUSAL}]})
 
 
 def number_text(request: httpx.Request, name: str) -> str:

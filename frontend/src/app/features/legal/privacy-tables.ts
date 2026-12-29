@@ -8,7 +8,7 @@ export const DATA_ROWS: readonly LegalRow[] = [
     title: 'Nome completo e e-mail de quem paga',
     cells: [
       [
-        'Identificar quem deu o presente, emitir a cobrança, enviar o recibo, avisar os noivos e tratar de estorno.',
+        'Identificar quem deu o presente, emitir a cobrança, enviar o boleto, o recibo, o aviso de pagamento desfeito e o aviso de interrupção do Pix Automático, avisar os noivos e tratar de estorno.',
         `${CONTRACT} e obrigação legal ou regulatória ligada ao pagamento (art. 7º, II).`,
       ],
       ['Banco de dados do site, Asaas e Resend. Nunca no mural.'],
@@ -39,10 +39,10 @@ export const DATA_ROWS: readonly LegalRow[] = [
   },
   {
     title: 'Pedido',
-    note: 'Presentes, valores, forma de pagamento, parcelas, datas, código Pix e código da cobrança',
+    note: 'Presentes, valores, forma de pagamento, parcelas, datas, código Pix ou boleto e código da cobrança. Com dois cartões, o valor e as parcelas de cada um; no Pix Automático, o código da autorização, o código de cliente no Asaas e o cronograma de parcelas',
     cells: [
       [
-        'Mostrar a situação do pagamento, conferir valores e impedir cobrança repetida.',
+        'Mostrar a situação do pagamento, agendar parcelas futuras do Pix Automático sem guardar seu CPF, conferir valores e impedir cobrança repetida.',
         `${CONTRACT}.`,
       ],
       [
@@ -73,6 +73,14 @@ export const DATA_ROWS: readonly LegalRow[] = [
     ],
   },
   {
+    title: 'Pedido de devolução',
+    note: 'Motivo, comentário e datas, só se você pedir a devolução',
+    cells: [
+      ['Analisar o pedido, devolver o valor e responder a você.', `${CONTRACT}.`],
+      ['Banco de dados do site e aviso por e-mail aos noivos. O comentário nunca fica público.'],
+    ],
+  },
+  {
     title: 'Endereço IP',
     cells: [
       [
@@ -89,11 +97,13 @@ export const DATA_ROWS: readonly LegalRow[] = [
 export const SERVICE_ROWS: readonly LegalRow[] = [
   {
     title: 'Asaas',
-    note: 'Pagamento por Pix e cartão',
+    note: 'Pagamento por Pix, Pix Automático, boleto e cartão',
     cells: [
       [
         'Recebe nome, CPF, e-mail, valor e código do pedido.',
-        'No cartão, recebe também os dados do cartão, o CEP, o número do endereço, o telefone e o endereço IP.',
+        'No Pix Automático, recebe também a autorização de débito recorrente e os pedidos de agendamento das parcelas mensais seguintes.',
+        'No cartão, recebe também os dados de cada cartão, o CEP, o número do endereço, o telefone e o endereço IP.',
+        'Na devolução de um boleto, pede a você os dados da conta para receber e os documentos que o Asaas exigir. Eles não passam por este site.',
       ],
       [
         'Instituição de pagamento brasileira. Guarda os registros da operação por pelo menos dez anos, como manda o Banco Central (Circular nº 3.978/2020, art. 67).',
@@ -107,7 +117,12 @@ export const SERVICE_ROWS: readonly LegalRow[] = [
     cells: [
       [
         'Envia o recibo para você, com nome, presentes, valores e forma de pagamento.',
+        'Se você escolher boleto, envia antes a linha digitável, o vencimento e o valor.',
+        'Se o pagamento com dois cartões for desfeito, envia a você um aviso de que nada ficou cobrado, com nome, presentes, valores e forma de pagamento.',
+        'Se a autorização do Pix Automático for recusada depois da primeira parcela ou cancelada no meio, envia a você um aviso confirmando que as parcelas já pagas valem e que não haverá novos débitos automáticos.',
+        'Se a autorização acabar antes da última parcela ou uma parcela falhar, avisa os noivos, com o seu nome e o valor já pago.',
         'Envia o aviso aos noivos, com o seu nome, apelido, presentes, valores e recado.',
+        'Se você pedir uma devolução, envia a você e aos noivos os avisos sobre ela. O dos noivos leva o motivo e o comentário.',
         'Não recebe CPF nem dados do cartão.',
       ],
       [
@@ -147,9 +162,9 @@ export const BROWSER_ROWS: readonly LegalRow[] = [
     note: 'Cookie',
     cells: [
       [
-        'Permite que só este navegador acompanhe o pedido e veja o código Pix. É um código aleatório, enviado apenas ao consultar esse pedido.',
+        'Permite que só este navegador acompanhe o pedido e veja o código Pix ou o boleto. É um código aleatório, enviado apenas ao consultar esse pedido.',
       ],
-      ['7 dias.'],
+      ['7 dias; 30 no boleto.'],
     ],
   },
   {
@@ -166,7 +181,7 @@ export const BROWSER_ROWS: readonly LegalRow[] = [
     title: 'nossafase.pedido',
     note: LOCAL,
     cells: [
-      ['Guarda o código do pedido, para você voltar ao Pix depois de fechar a página.'],
+      ['Guarda o código do pedido, para você voltar ao pagamento depois de fechar a página.'],
       ['Até o site mostrar o resultado do pagamento.'],
     ],
   },

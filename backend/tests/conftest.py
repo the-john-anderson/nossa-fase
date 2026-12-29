@@ -12,12 +12,16 @@ from app.api.application import create_app
 from app.api.order_events import OrderStreams
 from app.api.services import ApiOptions, RateLimits, Services
 from app.application.admin import AdminService
-from app.application.checkout import CheckoutService, OrderLimits
+from app.application.card_capture import CardCaptureWorker, CardQueue
+from app.application.checkout import CardControls, CheckoutService, OrderLimits
+from app.application.code_recovery import CodeRecovery
 from app.application.keyed_lock import KeyedLock
 from app.application.mural import MuralService
 from app.application.orders import OrderQueries
 from app.application.payment_events import PaymentEventService
-from app.application.pix_recovery import PixRecovery
+from app.application.pix_automatic_worker import PixAutomaticSignal, PixAutomaticWorker
+from app.application.refund_worker import RefundWorker
+from app.application.refunds import RefundService
 from app.domain.errors import UnauthorizedError
 from app.domain.models import Catalog, OrderId, PaymentCapabilities, PaymentEvent, PaymentMethod
 from app.infra.catalog import load_catalog
@@ -27,6 +31,7 @@ from app.infra.db.database import Database
 from app.infra.db.mural import SqliteMuralRepository
 from app.infra.db.orders import SqliteOrderRepository
 from app.infra.db.outbox import SqliteEmailOutbox
+from app.infra.db.refunds import SqliteRefundRepository
 from app.infra.notifier import InProcessNotifier
 from app.infra.payments.mock import MockPaymentGateway
 from app.infra.security.rate_limit import ClientLimiter, SlidingWindowCardBrake, StreamSlots
@@ -86,12 +91,18 @@ class World:
     gateway: MockPaymentGateway
     checkout: CheckoutService
     payment_events: PaymentEventService
-    pix_recovery: PixRecovery
+    code_recovery: CodeRecovery
+    card_queue: CardQueue
+    card_capture: CardCaptureWorker
     signals: SignalRecorder
     streams: OrderStreams
     rate_limits: RateLimits
     order_locks: KeyedLock[OrderId]
     admin: AdminService
+    refunds: SqliteRefundRepository
+    refund_worker: RefundWorker
+    pix_auto_worker: PixAutomaticWorker
+    pix_auto_signal: PixAutomaticSignal
 
 
 @pytest.fixture(scope="session")
@@ -107,7 +118,7 @@ def capabilities() -> PaymentCapabilities:
 def default_capabilities() -> PaymentCapabilities:
     config = Settings()
     return PaymentCapabilities(
-        methods=(PaymentMethod.PIX, PaymentMethod.CREDIT_CARD),
+        methods=tuple(PaymentMethod),
         min_charge=config.payment_min_charge,
         min_installment=config.payment_min_installment,
         max_installments=config.payment_max_installments,
@@ -136,27 +147,40 @@ def build_world(
     *,
     docs_enabled: bool = False,
     card_brake: SlidingWindowCardBrake | None = None,
+    boleto_emails_per_day: int | None = None,
 ) -> World:
     """Montar o OpenAPI custa dez vezes mais que o resto, então só o monta quem o testa."""
     config = Settings()
     signals = SignalRecorder()
-    orders = SqliteOrderRepository(database)
+    boleto_cap = config.boleto_emails_per_day if boleto_emails_per_day is None else boleto_emails_per_day
+    orders = SqliteOrderRepository(database, boleto_emails_per_day=boleto_cap)
     limits = OrderLimits(
         message_max_length=config.message_max_length,
         nickname_max_length=config.nickname_max_length,
         max_lines=config.max_lines,
         max_order_total=config.max_order_total,
     )
+    card_queue = CardQueue()
     checkout = CheckoutService(
         catalog=catalog,
         limits=limits,
         orders=orders,
         gateway=gateway,
         fingerprint_key=SecretStr("chave-de-teste"),
-        card_brake=card_brake or SlidingWindowCardBrake(limit=1_000, window_seconds=60),
+        card_controls=CardControls(
+            brake=card_brake or SlidingWindowCardBrake(limit=1_000, window_seconds=60), queue=card_queue
+        ),
     )
-    payment_events = PaymentEventService(orders=orders, notifier=signals, email_worker=signals)
-    pix_recovery = PixRecovery(checkout)
+    payment_events = PaymentEventService(orders=orders, notifier=signals, email_worker=signals, pix_auto_worker=signals)
+    code_recovery = CodeRecovery(checkout)
+    card_capture = CardCaptureWorker(
+        queue=card_queue,
+        orders=orders,
+        gateway=gateway,
+        checkout=checkout,
+        payment_events=payment_events,
+        notifier=signals,
+    )
     queries = OrderQueries(orders)
     order_locks: KeyedLock[OrderId] = KeyedLock()
     streams = OrderStreams(
@@ -166,8 +190,22 @@ def build_world(
     rate_limits = RateLimits(
         requests=ClientLimiter(limit=10_000, window_seconds=60),
         orders=ClientLimiter(limit=1_000, window_seconds=60),
+        refunds=ClientLimiter(limit=1_000, window_seconds=60),
     )
-    admin = AdminService(SqliteAdminRepository(database), order_locks=order_locks)
+    admin = AdminService(
+        SqliteAdminRepository(database),
+        order_locks=order_locks,
+        orders=orders,
+        gateway=gateway,
+        notifier=signals,
+        email_worker=signals,
+    )
+    refunds = SqliteRefundRepository(database)
+    refund_worker = RefundWorker(orders=orders, refunds=refunds, gateway=gateway, email_worker=signals)
+    pix_auto_signal = PixAutomaticSignal()
+    pix_auto_worker = PixAutomaticWorker(
+        signal=pix_auto_signal, orders=orders, gateway=gateway, payment_events=payment_events, notifier=signals
+    )
     services = Services(
         options=ApiOptions(
             cookie_secure=False,
@@ -183,7 +221,8 @@ def build_world(
         order_queries=queries,
         order_streams=streams,
         payment_events=payment_events,
-        pix_recovery=pix_recovery,
+        code_recovery=code_recovery,
+        refunds=RefundService(orders=orders, refunds=refunds, email_worker=signals, refund_worker=signals),
         mural=MuralService(SqliteMuralRepository(database)),
         admin=admin,
         authenticate_admin=_authenticate,
@@ -201,12 +240,18 @@ def build_world(
         gateway=gateway,
         checkout=checkout,
         payment_events=payment_events,
-        pix_recovery=pix_recovery,
+        code_recovery=code_recovery,
+        card_queue=card_queue,
+        card_capture=card_capture,
         signals=signals,
         streams=streams,
         rate_limits=rate_limits,
         order_locks=order_locks,
         admin=admin,
+        refunds=refunds,
+        refund_worker=refund_worker,
+        pix_auto_worker=pix_auto_worker,
+        pix_auto_signal=pix_auto_signal,
     )
 
 

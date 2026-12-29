@@ -50,6 +50,7 @@ def _production(**changes: object) -> dict[str, object]:
 def test_development_starts_without_configuration() -> None:
     settings = Settings()
     assert settings.payment_provider == settings.email_provider == "mock"
+    assert settings.boleto_emails_per_day == 30
     assert settings.catalog_path.exists()
 
 
@@ -115,6 +116,7 @@ def test_production_accepts_a_complete_configuration() -> None:
         {"environment": "prod"},
         {"max_body_bytes": 0},
         {"rate_limit_orders": 0},
+        {"boleto_emails_per_day": 0},
         {"desconhecido": 1},
     ],
 )
@@ -142,7 +144,7 @@ def test_production_requires_explicit_values(missing: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "sender", ["lojinha@loja.test", "Lojinha <lojinha@loja.test>", "Nossa Fase <a@mail.loja.test>"]
+    "sender", ["lojinha@loja.test", "Lojinha <lojinha@loja.test>", "Estação Nossa Fase <a@mail.loja.test>"]
 )
 def test_production_accepts_a_real_sender(sender: str) -> None:
     assert Settings.model_validate(_production(email_from=sender)).email_from == sender

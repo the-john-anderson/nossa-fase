@@ -28,26 +28,37 @@ from app.domain.errors import (
     TotalChangedError,
 )
 from app.domain.models import (
+    CARD_METHODS,
     PRIVACY_VERSION,
     CardPayment,
     Catalog,
     ChargeState,
     ImmortalTier,
+    InstallmentStatus,
     NewOrder,
     Order,
+    OrderCard,
     OrderId,
+    OrderInstallment,
     OrderStatus,
     PaymentMethod,
+    PixAutoAuthStatus,
+    PixAutomaticPayment,
+    PixAutomaticPlan,
     PlaceOrder,
+    TwoCardsPayment,
 )
 from app.domain.moderation import clean_message, clean_nickname
-from app.domain.pricing import check_installments, check_total, price_lines, sum_lines
+from app.domain.pricing import check_payment, check_total, pix_automatic_amounts, price_lines, sum_lines
+from app.domain.schedule import pix_automatic_finish_date, pix_automatic_schedule
 
 if TYPE_CHECKING:
     from decimal import Decimal
 
     from pydantic import SecretStr
 
+    from app.application.card_capture import CardQueue
+    from app.domain.models import Card, Payment
     from app.domain.ports import CardBrake, OrderRepository, PaymentGateway
 
 logger = logging.getLogger(__name__)
@@ -59,7 +70,8 @@ _CARDS_PAUSED: Final = (
     "Por segurança, o pagamento com cartão está suspenso por alguns minutos. "
     "Nada foi cobrado, e o Pix continua disponível."
 )
-_PIX_DECLINED: Final = "O banco não aceitou este pedido. Confira nome, CPF e e-mail e faça um novo pedido."
+_PAYER_DECLINED: Final = "O banco não aceitou este pedido. Confira nome, CPF e e-mail e faça um novo pedido."
+_NO_METHOD: Final = "Esta forma de pagamento não está disponível."
 _NO_MESSAGE: Final = "Sem recado no mural, este campo precisa ficar vazio."
 
 
@@ -69,6 +81,14 @@ class OrderLimits:
     nickname_max_length: int
     max_lines: int
     max_order_total: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class CardControls:
+    """O que só o cartão usa: o freio contra teste de cartões e a fila que cobra ou solta as reservas."""
+
+    brake: CardBrake
+    queue: CardQueue
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,14 +106,15 @@ class CheckoutService:
         orders: OrderRepository,
         gateway: PaymentGateway,
         fingerprint_key: SecretStr,
-        card_brake: CardBrake,
+        card_controls: CardControls,
     ) -> None:
         self._catalog: Catalog = catalog
         self._limits: OrderLimits = limits
         self._orders: OrderRepository = orders
         self._gateway: PaymentGateway = gateway
         self._fingerprint_key: bytes = fingerprint_key.get_secret_value().encode()
-        self._card_brake: CardBrake = card_brake
+        self._card_brake: CardBrake = card_controls.brake
+        self._card_queue: CardQueue = card_controls.queue
         self._locks: KeyedLock[UUID] = KeyedLock()
 
     async def place_order(self, command: PlaceOrder, *, idempotency_key: UUID, client_ip: str) -> PlacedOrder:
@@ -146,8 +167,10 @@ class CheckoutService:
         immortal_total = self._catalog.immortal_price(command.immortal_tier)
         total = gifts_total + immortal_total
         capabilities = self._gateway.capabilities
+        if command.method not in capabilities.methods:
+            raise InvalidInputError(errors=(FieldError("payment.method", _NO_METHOD),))
         check_total(total, capabilities=capabilities, max_total=limits.max_order_total)
-        check_installments(total, command.payment, capabilities=capabilities)
+        check_payment(total, command.payment, capabilities=capabilities)
         now = datetime.now(UTC)
         return Order(
             id=OrderId(uuid7()),
@@ -161,6 +184,8 @@ class CheckoutService:
             immortal_total=immortal_total,
             method=command.method,
             installments=command.installments,
+            cards=_order_cards(command.payment),
+            pix_automatic=_pix_automatic_plan(command.payment, total, now=now),
             payer_name=command.payer.full_name,
             payer_email=command.payer.email,
             created_at=now,
@@ -184,8 +209,10 @@ class CheckoutService:
         return clean_nickname(command.nickname, max_length=self._limits.nickname_max_length), message
 
     async def _charge(self, order: Order, command: PlaceOrder, *, client_ip: str) -> None:
-        is_card = order.method is PaymentMethod.CREDIT_CARD
-        if is_card and (wait := self._card_brake.start(client_ip)) is not None:
+        is_card = order.method in CARD_METHODS
+        # A recusa testou os dois cartões, mesmo quando só um foi recusado.
+        cards = max(len(order.cards), 1)
+        if is_card and (wait := self._card_brake.start(client_ip, cards=cards)) is not None:
             await self._orders.set_charge_state(order.id, ChargeState.NOT_CHARGED)
             raise RateLimitedError(_CARDS_PAUSED, retry_after=wait, not_charged=True)
         declined = False
@@ -207,8 +234,10 @@ class CheckoutService:
         else:
             await self._orders.save_charge(order.id, charge)
         finally:
-            if is_card and self._card_brake.finish(client_ip, declined=declined):
+            if is_card and self._card_brake.finish(client_ip, cards=cards, declined=declined):
                 logger.error("card_brake_tripped")
+            if order.cards:
+                self._card_queue.follow_up(await self._reload(order.id))
 
     async def is_known_uncharged(self, idempotency_key: UUID) -> bool:
         """Diz se é certo que nenhum envio recebido com esta chave cobrou ou está cobrando. Na dúvida, `False`."""
@@ -224,35 +253,65 @@ class CheckoutService:
     async def _resume(self, order: Order, command: PlaceOrder, *, client_ip: str) -> None:
         """Mesma chave de novo: devolve o que existe e só cobra se a tentativa anterior comprovadamente não cobrou."""
         if order.status is OrderStatus.DECLINED:
-            raise PaymentDeclinedError(_PIX_DECLINED if order.method is PaymentMethod.PIX else None)
+            raise PaymentDeclinedError(None if order.method in CARD_METHODS else _PAYER_DECLINED)
         if order.status is not OrderStatus.PENDING:
             return
+        if order.method is PaymentMethod.TWO_CARDS and order.charge_state is not ChargeState.CREATED:
+            order = await self._drop_reservations(order)
         if order.charge_state is ChargeState.NOT_CHARGED:
-            # O pedido guardado tem o preço de quando foi feito, que pode não ser mais o da tela.
-            if command.expected_total not in {None, order.total}:
-                raise TotalChangedError
-            if await self._orders.claim_charge(order.id):
-                await self._charge(order, command, client_ip=client_ip)
+            await self._charge_again(order, command, client_ip=client_ip)
             return
-        if order.charge_state is ChargeState.CREATED and not order.lacks_pix_code:
+        if order.charge_state is ChargeState.CREATED and not order.lacks_payment_code:
             return
-        # Ambíguo, interrompido no meio (in_flight sem dono) ou Pix sem QR Code: só consulta, nunca cobra de novo.
+        # Ambíguo, interrompido no meio (in_flight sem dono) ou sem o código para pagar: só consulta, nunca recobra.
         if not await self._reconcile(order) and order.charge_state is ChargeState.IN_FLIGHT:
             await self._orders.set_charge_state(order.id, ChargeState.AMBIGUOUS)
 
-    async def recover_pix_code(self, order_id: OrderId) -> None:
-        """Consulta de novo o Pix que ficou sem QR Code. Nunca cria cobrança."""
+    async def _charge_again(self, order: Order, command: PlaceOrder, *, client_ip: str) -> None:
+        # O pedido guardado tem o preço de quando foi feito, que pode não ser mais o da tela.
+        if command.expected_total not in {None, order.total}:
+            raise TotalChangedError
+        if await self._orders.claim_charge(order.id):
+            await self._charge(order, command, client_ip=client_ip)
+
+    async def _drop_reservations(self, order: Order) -> Order:
+        """Até as duas reservas serem gravadas nada foi cobrado. As que sobraram só prenderiam o limite do cartão."""
+        try:
+            await self._gateway.release_cards(order)
+        except PaymentUnavailableError as exc:
+            exc.not_charged = True
+            raise
+        await self._orders.set_charge_state(order.id, ChargeState.NOT_CHARGED)
+        return await self._reload(order.id)
+
+    async def recover_payment_code(self, order_id: OrderId) -> None:
+        """Consulta de novo o Pix ou o boleto que ficou sem o código para pagar. Nunca cria cobrança."""
         key = await self._orders.idempotency_key(order_id)
         # Com a trava ocupada já há uma cobrança ou consulta deste pedido em andamento: entrar na fila só a alongaria.
         if key is None or self._locks.is_held(key):
             return
         async with self._locks.hold(key):
             order = await self._reload(order_id)
-            if order.lacks_pix_code:
+            if order.lacks_payment_code:
                 _ = await self._reconcile(order)
+
+    async def release_cards(self, order_id: OrderId) -> None:
+        """Solta as reservas de uma tentativa com dois cartões que não foi adiante."""
+        key = await self._orders.idempotency_key(order_id)
+        # Com a trava ocupada o convidado está tentando de novo, e é essa tentativa que solta as reservas antigas.
+        if key is None or self._locks.is_held(key):
+            return
+        async with self._locks.hold(key):
+            order = await self._reload(order_id)
+            if order.charge_state is ChargeState.NOT_CHARGED:
+                await self._gateway.release_cards(order)
 
     async def _reconcile(self, order: Order) -> bool:
         """Procura a cobrança no gateway pela referência do pedido e guarda o que achar."""
+        if order.method is PaymentMethod.TWO_CARDS:
+            # Só pode haver reservas, e sem as duas gravadas o pedido não vai adiante.
+            await self._gateway.release_cards(order)
+            return False
         charge = await self._gateway.find_charge(order)
         if charge is None:
             return False
@@ -302,11 +361,50 @@ class CheckoutService:
                 "privacy_version": True,
                 "expected_total": True,
                 "payer": {"cpf"},
-                "payment": {"card", "billing"},
+                "payment": {"card": True, "billing": True, "cards": {"__all__": {"card"}}},
             },
         )
         if isinstance(command.payment, CardPayment):
-            body["card_last_digits"] = command.payment.card.number.get_secret_value()[-4:]
+            body["card_last_digits"] = _last_digits(command.payment.card)
+        elif isinstance(command.payment, TwoCardsPayment):
+            body["card_last_digits"] = [_last_digits(share.card) for share in command.payment.cards]
         canonical = json.dumps(body, sort_keys=True, ensure_ascii=False)
         message = _FINGERPRINT_VERSION + canonical.encode()
         return hmac.new(self._fingerprint_key, message, hashlib.sha256).hexdigest()
+
+
+def _last_digits(card: Card) -> str:
+    return card.number.get_secret_value()[-4:]
+
+
+def _order_cards(payment: Payment) -> tuple[OrderCard, ...]:
+    if not isinstance(payment, TwoCardsPayment):
+        return ()
+    return tuple(
+        OrderCard(position=position, amount=share.amount, installments=share.installments)
+        for position, share in enumerate(payment.cards, start=1)
+    )
+
+
+def _pix_automatic_plan(payment: Payment, total: Decimal, *, now: datetime) -> PixAutomaticPlan | None:
+    if not isinstance(payment, PixAutomaticPayment):
+        return None
+    first_amount, installment_amount = pix_automatic_amounts(total, payment.installments)
+    due_dates = pix_automatic_schedule(now, payment.installments)
+    installments = tuple(
+        OrderInstallment(
+            number=number,
+            amount=first_amount if number == 1 else installment_amount,
+            due_date=due_date,
+            status=InstallmentStatus.CREATED if number == 1 else InstallmentStatus.SCHEDULED,
+        )
+        for number, due_date in enumerate(due_dates, start=1)
+    )
+    return PixAutomaticPlan(
+        status=PixAutoAuthStatus.CREATED,
+        start_date=due_dates[1],
+        finish_date=pix_automatic_finish_date(due_dates[-1]),
+        first_amount=first_amount,
+        installment_amount=installment_amount,
+        installments=installments,
+    )

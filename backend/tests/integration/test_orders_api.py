@@ -19,6 +19,7 @@ from tests.factories import (
     Json,
     card_payment,
     pix_payload,
+    two_cards_payment,
 )
 
 if TYPE_CHECKING:
@@ -53,6 +54,23 @@ async def test_pix_order_can_be_followed_only_with_the_cookie(client: httpx.Asyn
     assert (await client.get(path)).status_code == 404
     wrong = await client.get(path, headers={"Cookie": "order_token=errado"})
     assert wrong.status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("payment", "max_age"),
+    [
+        ({"method": "boleto"}, 2_592_000),
+        ({"method": "pix"}, 604_800),
+        (card_payment(), 604_800),
+        (two_cards_payment(), 604_800),
+    ],
+)
+async def test_order_cookie_max_age_matches_the_payment_method(
+    client: httpx.AsyncClient, payment: Json, max_age: int
+) -> None:
+    created = await post_order(client, str(uuid4()), payment=payment)
+    assert created.status_code == 201, created.text
+    assert f"Max-Age={max_age}" in created.headers["set-cookie"]
 
 
 async def test_same_key_never_charges_twice(client: httpx.AsyncClient, world: World) -> None:
@@ -154,7 +172,7 @@ async def test_interrupted_charge_is_never_repeated(client: httpx.AsyncClient, w
         ({"payment": card_payment("378282246310005", installments=21)}, 422, "installments-invalid"),
         ({"lines": [{"item_id": "air-fryer", "amount": 50}]}, 422, "validation"),
         ({"extra": 1}, 422, "validation"),
-        ({"payment": {"method": "boleto"}}, 422, "validation"),
+        ({"payment": {"method": "debit_card"}}, 422, "validation"),
         ({"lines": []}, 422, "validation"),
     ],
 )

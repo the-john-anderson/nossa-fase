@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
 from app.domain.errors import DomainError, FieldError, InvalidInputError, RateLimitedError
+from app.domain.models import PaymentMethod
 from app.infra.request_context import current_request_context
 
 if TYPE_CHECKING:
@@ -41,6 +42,8 @@ STATUS_BY_SLUG: Final = {
     "idempotency-key-missing": HTTPStatus.BAD_REQUEST,
     "idempotency-conflict": HTTPStatus.CONFLICT,
     "order-pending": HTTPStatus.CONFLICT,
+    "refund-unavailable": HTTPStatus.CONFLICT,
+    "pix-automatic-unavailable": HTTPStatus.CONFLICT,
     "payment-declined": HTTPStatus.PAYMENT_REQUIRED,
     "payment-unavailable": HTTPStatus.SERVICE_UNAVAILABLE,
     "rate-limited": HTTPStatus.TOO_MANY_REQUESTS,
@@ -62,6 +65,8 @@ TITLES: Final = {
     "idempotency-key-missing": "Faltou a chave de idempotência",
     "idempotency-conflict": "Pedido em conflito",
     "order-pending": "Pedido aguardando pagamento",
+    "refund-unavailable": "Devolução indisponível",
+    "pix-automatic-unavailable": "Pix Automático indisponível",
     "payment-declined": "Pagamento recusado",
     "payment-unavailable": "Pagamento indisponível",
     "rate-limited": "Muitas tentativas",
@@ -87,10 +92,10 @@ _FIELD_MESSAGES: Final = {
 }
 # Erros criados por nós já trazem um texto seguro em pt-BR.
 _OWN_ERRORS: Final = frozenset(
-    {"money_format", "plain_text", "cpf", "card_number", "cvv", "card_expired", "duplicate_item"}
+    {"money_format", "plain_text", "cpf", "card_number", "cvv", "card_expired", "duplicate_item", "same_card"}
 )
 # O Pydantic põe a variante da união no caminho; para o cliente o campo é `payment.card`.
-_UNION_TAGS: Final = frozenset({"pix", "credit_card"})
+_UNION_TAGS: Final = frozenset(PaymentMethod)
 
 
 def problem_response(

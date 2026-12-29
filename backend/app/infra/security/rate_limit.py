@@ -102,28 +102,29 @@ class SlidingWindowCardBrake:
         )
         self._in_flight: Counter[str] = Counter()
 
-    def start(self, client_ip: str) -> int | None:
+    def start(self, client_ip: str, *, cards: int) -> int | None:
         network = widest_network(client_ip)
         wait = self._total.retry_after(_ALL_CARDS) or self._clients.retry_after(network)
         if wait is not None:
             return wait
         if (
-            self._total.recent(_ALL_CARDS) + self._in_flight.total() >= self._limit
-            or self._clients.recent(network) + self._in_flight[network] >= self._client_limit
+            self._total.recent(_ALL_CARDS) + self._in_flight.total() + cards > self._limit
+            or self._clients.recent(network) + self._in_flight[network] + cards > self._client_limit
         ):
             return _IN_FLIGHT_WAIT_SECONDS
-        self._in_flight[network] += 1
+        self._in_flight[network] += cards
         return None
 
-    def finish(self, client_ip: str, *, declined: bool) -> bool:
+    def finish(self, client_ip: str, *, cards: int, declined: bool) -> bool:
         network = widest_network(client_ip)
-        self._in_flight[network] -= 1
+        self._in_flight[network] -= cards
         if self._in_flight[network] <= 0:
             del self._in_flight[network]
         if not declined:
             return False
-        _ = self._clients.hit(network)
-        _ = self._total.hit(_ALL_CARDS)
+        for _ in range(cards):
+            _ = self._clients.hit(network)
+            _ = self._total.hit(_ALL_CARDS)
         return self._total.retry_after(_ALL_CARDS) is not None
 
 

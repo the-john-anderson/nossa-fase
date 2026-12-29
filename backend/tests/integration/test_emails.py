@@ -1,7 +1,8 @@
 import logging
 import re
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
+from html import unescape
 from typing import TYPE_CHECKING
 from uuid import uuid7
 
@@ -10,7 +11,28 @@ import pytest
 from pydantic import SecretStr
 
 from app.domain.errors import EmailDeliveryError
-from app.domain.models import EmailKind, EmailMessage, ImmortalTier, OrderId, OutboxEmail, OutboxId, PaymentMethod
+from app.domain.models import (
+    CARD_METHODS,
+    PAYMENT_EMAILS,
+    Boleto,
+    EmailKind,
+    EmailMessage,
+    ImmortalTier,
+    InstallmentStatus,
+    Order,
+    OrderCard,
+    OrderId,
+    OrderInstallment,
+    OrderStatus,
+    OutboxEmail,
+    OutboxId,
+    PaymentMethod,
+    PixAutoAuthStatus,
+    PixAutomaticPlan,
+    RefundReason,
+    RefundRequest,
+    RefundState,
+)
 from app.infra.email.composer import ThemedEmailComposer
 from app.infra.email.services import MockEmailService, ResendEmailService
 from tests.adversarial.production import running_production
@@ -26,6 +48,8 @@ pytestmark = pytest.mark.anyio
 ROUTE = "POST /emails"
 COUPLE = ("john@example.com", "laila@example.com")
 COMPOSER = ThemedEmailComposer(couple_emails=COUPLE)
+SITE = "https://casamento.example.com"
+BOLETO_LINE = "00190000090312345678901234567891800000000032100"
 
 
 def _queued(kind: EmailKind) -> OutboxEmail:
@@ -85,7 +109,7 @@ def test_receipt_is_sober_symbolic_and_not_fiscal() -> None:
 def test_both_emails_name_the_message_level(tier: ImmortalTier, name: str, price: str) -> None:
     total = Decimal(price.replace(",", "."))
     order = OrderFactory.build(immortal_tier=tier, immortal_total=total)
-    for kind in EmailKind:
+    for kind in PAYMENT_EMAILS:
         email = COMPOSER.compose(_queued(kind), order)
         assert email is not None
         assert f"{name}: R$ {price}" in email.text
@@ -104,15 +128,16 @@ def test_the_receipt_only_links_to_the_configured_address() -> None:
     composer = ThemedEmailComposer(couple_emails=COUPLE, site_url="https://casamento.example.com")
     linked = composer.compose(_queued(EmailKind.GUEST_RECEIPT), order)
     assert linked is not None
-    assert linked.html.count("<a ") == 1
+    assert linked.html.count("<a ") == 2
     assert '<a href="https://casamento.example.com/privacidade">' in linked.html
+    assert f'<a href="https://casamento.example.com/devolucao#{order.id}">' in linked.html
 
 
 async def test_the_configured_contact_reaches_the_guest(tmp_path: Path) -> None:
     contact = {"site_url": "https://casamento.example.com/", "contact_email": "privacidade@casamento.example.com"}
     async with running_production(tmp_path, **contact) as shop:
         _ = await shop.webhook("PAYMENT_CONFIRMED", order_id_of(await shop.order()))
-        bodies = [body_of(await shop.next_email()) for _ in EmailKind]
+        bodies = [body_of(await shop.next_email()) for _ in PAYMENT_EMAILS]
     (receipt,) = [body for body in bodies if body["to"] == ["maria@example.com"]]
     for text in ("https://casamento.example.com/privacidade", "privacidade@casamento.example.com"):
         assert text in str(receipt["text"])
@@ -171,13 +196,267 @@ def test_emails_handle_without_message_anonymous_and_anonymized_orders() -> None
 
 
 @pytest.mark.parametrize(
-    ("method", "label"), [(PaymentMethod.PIX, "Pagamento: Pix"), (PaymentMethod.CREDIT_CARD, "à vista")]
+    ("method", "label"),
+    [
+        (PaymentMethod.PIX, "Pagamento: Pix"),
+        (PaymentMethod.CREDIT_CARD, "à vista"),
+        (PaymentMethod.BOLETO, "Pagamento: Boleto"),
+        (PaymentMethod.TWO_CARDS, "Pagamento: Dois cartões de crédito"),
+        (PaymentMethod.PIX_AUTOMATIC, "Pagamento: Pix Automático"),
+    ],
 )
 def test_payment_labels(method: PaymentMethod, label: str) -> None:
     receipt = COMPOSER.compose(_queued(EmailKind.GUEST_RECEIPT), OrderFactory.build(message=None, method=method))
     assert receipt is not None
     assert label in receipt.text
     assert "mural" not in receipt.text
+
+
+def test_priced_item_cells_keep_currency_and_amount_together_in_html() -> None:
+    """No Outlook Webmail escuro, `white-space:nowrap` sozinho quebrava `R$` do valor sem `nowrap` + `&nbsp;`."""
+    receipt = COMPOSER.compose(_queued(EmailKind.GUEST_RECEIPT), OrderFactory.build())
+    assert receipt is not None
+    assert 'align="right" nowrap' in receipt.html
+    assert "R$&nbsp;320,00" in receipt.html
+    assert "R$&nbsp;1,00" in receipt.html
+    assert "Sofá da Soneca Lendária: R$ 320,00" in receipt.text
+    assert "&nbsp;" not in receipt.text
+
+
+def _pix_auto_plan(status: PixAutoAuthStatus = PixAutoAuthStatus.ACTIVE) -> PixAutomaticPlan:
+    return PixAutomaticPlan(
+        authorization_id="auth_1",
+        status=status,
+        conciliation_id="conc_1",
+        customer_id="cus_1",
+        start_date=date(2027, 6, 1),
+        finish_date=date(2027, 8, 11),
+        first_amount=Decimal("107.01"),
+        installment_amount=Decimal("107.00"),
+        installments=(
+            OrderInstallment(
+                number=1,
+                amount=Decimal("107.01"),
+                due_date=date(2027, 5, 1),
+                status=InstallmentStatus.PAID,
+                payment_id="pay_1",
+                paid_at=datetime(2027, 5, 1, 12, 5, tzinfo=UTC),
+            ),
+            OrderInstallment(
+                number=2,
+                amount=Decimal("107.00"),
+                due_date=date(2027, 6, 1),
+                status=InstallmentStatus.SCHEDULED,
+            ),
+            OrderInstallment(
+                number=3,
+                amount=Decimal("107.00"),
+                due_date=date(2027, 7, 1),
+                status=InstallmentStatus.SCHEDULED,
+            ),
+        ),
+    )
+
+
+def test_pix_automatic_emails_cover_receipt_stopped_and_couple_alert() -> None:
+    order = OrderFactory.build(
+        method=PaymentMethod.PIX_AUTOMATIC,
+        installments=3,
+        gifts_total=Decimal("320.01"),
+        immortal_total=Decimal("1.00"),
+        pix_automatic=_pix_auto_plan(PixAutoAuthStatus.ACTIVE),
+        paid_at=datetime(2027, 5, 2, 1, 5, tzinfo=UTC),
+    )
+    receipt = COMPOSER.compose(_queued(EmailKind.GUEST_RECEIPT), order)
+    assert receipt is not None
+    assert "Pix Automático em 3x, 01/05/2027 às 22:05" in receipt.text
+    assert "Parcelas: 1ª de R$ 107,01 e 2x de R$ 107,00" in receipt.text
+    assert "Pagas até agora: 1 de 3 (R$ 107,01)" in receipt.text
+    assert "cancelar a autorização quando quiser pelo aplicativo do seu banco" in receipt.text
+
+    refused = order.model_copy(update={"pix_automatic": _pix_auto_plan(PixAutoAuthStatus.REFUSED)})
+    stopped = COMPOSER.compose(_queued(EmailKind.PIX_AUTO_STOPPED), refused)
+    alert = COMPOSER.compose(_queued(EmailKind.PIX_AUTO_ALERT), refused)
+    assert stopped is not None
+    assert alert is not None
+    assert stopped.to == ("maria@example.com",)
+    assert alert.to == COUPLE
+    assert "recusou a autorização" in stopped.text
+    assert "R$ 107,01" in stopped.text
+    assert "recusou a autorização" in alert.text
+
+    cancelled = order.model_copy(update={"pix_automatic": _pix_auto_plan(PixAutoAuthStatus.CANCELLED)})
+    stopped_cancel = COMPOSER.compose(_queued(EmailKind.PIX_AUTO_STOPPED), cancelled)
+    alert_cancel = COMPOSER.compose(_queued(EmailKind.PIX_AUTO_ALERT), cancelled)
+    assert stopped_cancel is not None
+    assert alert_cancel is not None
+    assert "cancelada" in stopped_cancel.text
+    assert "cancelada" in alert_cancel.text
+
+    erased = refused.model_copy(update={"payer_name": None, "payer_email": None})
+    assert COMPOSER.compose(_queued(EmailKind.PIX_AUTO_STOPPED), erased) is None
+    assert COMPOSER.compose(_queued(EmailKind.PIX_AUTO_ALERT), erased) is not None
+
+
+def test_pix_automatic_emails_tell_what_was_missed_and_promise_no_debit_that_ended() -> None:
+    order = OrderFactory.build(
+        method=PaymentMethod.PIX_AUTOMATIC,
+        installments=3,
+        gifts_total=Decimal("320.01"),
+        immortal_total=Decimal("1.00"),
+        pix_automatic=_pix_auto_plan(PixAutoAuthStatus.ACTIVE),
+        paid_at=datetime(2027, 5, 2, 1, 5, tzinfo=UTC),
+    )
+    cancelled = order.model_copy(update={"pix_automatic": _pix_auto_plan(PixAutoAuthStatus.CANCELLED)})
+    ended = COMPOSER.compose(_queued(EmailKind.GUEST_RECEIPT), cancelled)
+    assert ended is not None
+    assert "cancelar a autorização quando quiser" not in ended.text
+
+    plan = _pix_auto_plan(PixAutoAuthStatus.ACTIVE)
+    second = plan.installments[1].model_copy(update={"status": InstallmentStatus.REFUSED})
+    missed = plan.model_copy(update={"installments": (plan.installments[0], second, *plan.installments[2:])})
+    alert_missed = COMPOSER.compose(
+        _queued(EmailKind.PIX_AUTO_ALERT), order.model_copy(update={"pix_automatic": missed})
+    )
+    assert alert_missed is not None
+    assert "Uma parcela do Pix Automático não foi paga" in alert_missed.text
+    assert f"2ª parcela: não foi paga ({second.due_date.strftime('%d/%m/%Y')})" in alert_missed.text
+    assert "3ª parcela" not in alert_missed.text
+
+    late = order.model_copy(update={"status": OrderStatus.REFUNDED})
+    alert_late = COMPOSER.compose(_queued(EmailKind.PIX_AUTO_ALERT), late)
+    assert alert_late is not None
+    assert "debitada depois da devolução" in alert_late.text
+
+
+def test_two_cards_show_the_amount_and_installments_of_each_one() -> None:
+    order = OrderFactory.build(
+        method=PaymentMethod.TWO_CARDS,
+        cards=(
+            OrderCard(position=1, amount=Decimal("200.00"), installments=3),
+            OrderCard(position=2, amount=Decimal("121.00"), installments=1),
+        ),
+        paid_at=datetime(2027, 5, 2, 1, 5, tzinfo=UTC),
+    )
+    for kind in PAYMENT_EMAILS:
+        email = COMPOSER.compose(_queued(kind), order)
+        assert email is not None
+        assert "Pagamento: Dois cartões de crédito, 01/05/2027 às 22:05" in email.text
+        assert "Cartão 1: R$ 200,00 em 3x\nCartão 2: R$ 121,00 à vista" in email.text
+        assert "R$ 200,00 em 3x" in email.html
+        assert "R$ 121,00 à vista" in email.html
+
+
+def _boleto_order(**changes: object) -> Order:
+    boleto = Boleto(digitable_line=BOLETO_LINE, barcode="0" * 44, due_date=date(2027, 5, 4))
+    return OrderFactory.build(method=PaymentMethod.BOLETO, boleto=boleto).model_copy(update=changes)
+
+
+def test_the_boleto_email_brings_all_it_takes_to_pay() -> None:
+    order = _boleto_order(payer_name="Zenobia Quintaneiro")
+    email = COMPOSER.compose(_queued(EmailKind.BOLETO_ISSUED), order)
+    assert email is not None
+    assert email.to == ("maria@example.com",)
+    assert email.subject == "Boleto do seu presente para John & Laila"
+    for body in (email.text, email.html):
+        # Nos grupos do banco: é nos espaços entre eles que a linha quebra no celular.
+        assert "00190.00009 03123.456789 01234.567891 8 00000000032100" in body
+        for text in (
+            "Olá.",
+            "04/05/2027",
+            "R$ 321,00",
+            "até 3 dias úteis",
+            "Sofá da Soneca Lendária",
+            "O banco ainda pode aceitá-lo por alguns dias",
+            str(order.id),
+        ):
+            assert text in body
+        # Sai antes de qualquer pagamento, para um endereço que ninguém conferiu: sem nome nem recado.
+        assert "Zenobia" not in body
+        assert "Quintaneiro" not in body
+        assert "Olá," not in body
+        assert "Felicidades!" not in body
+        assert "foi confirmado" not in body
+        assert "não pague o boleto" in body
+    assert "Zenobia" not in email.subject
+
+
+def test_the_undone_payment_email_says_that_nothing_was_charged() -> None:
+    queued = _queued(EmailKind.PAYMENT_UNDONE)
+    order = OrderFactory.build(method=PaymentMethod.TWO_CARDS, status=OrderStatus.DECLINED)
+    email = COMPOSER.compose(queued, order)
+    assert email is not None
+    assert email.to == ("maria@example.com",)
+    for body in (email.text, email.html):
+        assert "Nada ficou cobrado" in body
+        assert "Felicidades!" not in body
+    assert COMPOSER.compose(queued, order.model_copy(update={"payer_name": None, "payer_email": None})) is None
+    # Se o pedido acabou pago por outro caminho, o aviso seria mentira.
+    assert COMPOSER.compose(queued, order.model_copy(update={"status": OrderStatus.PAID})) is None
+
+
+def test_an_unusual_digitable_line_is_kept_as_it_came() -> None:
+    line = "836200000005667800481000180975657313001589636081"
+    boleto = Boleto(digitable_line=line, barcode="0" * 44, due_date=date(2027, 5, 4))
+    email = COMPOSER.compose(_queued(EmailKind.BOLETO_ISSUED), _boleto_order(boleto=boleto))
+    assert email is not None
+    assert f"Linha digitável: {line}" in email.text
+
+
+def test_the_boleto_email_needs_a_boleto_and_a_recipient_and_never_carries_an_address() -> None:
+    queued = _queued(EmailKind.BOLETO_ISSUED)
+    assert COMPOSER.compose(queued, _boleto_order(boleto=None)) is None
+    assert COMPOSER.compose(queued, _boleto_order(payer_name=None, payer_email=None)) is None
+    bait = COMPOSER.compose(queued, _boleto_order(payer_name="Ganhou acesse golpe.com"))
+    assert bait is not None
+    assert "golpe" not in bait.subject + bait.text + bait.html
+    assert "Olá." in bait.text
+
+
+def _every_email() -> list[EmailMessage]:
+    composer = ThemedEmailComposer(
+        couple_emails=COUPLE, site_url=SITE, contact_email="privacidade@casamento.example.com"
+    )
+    order = _boleto_order(message="linha 1\nlinha 2", refund=_refund(), status=OrderStatus.DECLINED)
+    emails = [composer.compose(_queued(kind), order) for kind in EmailKind]
+    return [email for email in emails if email is not None]
+
+
+def test_the_layout_fetches_nothing_and_runs_nothing() -> None:
+    emails = _every_email()
+    assert {email.kind for email in emails} == set(EmailKind)
+    for email in emails:
+        assert email.html.startswith('<!DOCTYPE html><html lang="pt-BR">')
+        assert '<meta name="color-scheme" content="light dark">' in email.html
+        assert not re.search(
+            r"(?i)<(?:script|img|link|iframe|object|form|svg)\b|\bsrc=|url\(|@import|\son\w+=", email.html
+        )
+        # Fora dos links para o site configurado, não sobra endereço nenhum.
+        links = re.compile(rf'<a href="({re.escape(SITE)}/[^"]+)">\1</a>')
+        assert "://" not in links.sub("", email.html)
+
+
+def test_the_hidden_preview_comes_first() -> None:
+    """É a linha que a caixa de entrada mostra ao lado do assunto."""
+    for email in _every_email():
+        body = email.html.partition("<body")[2].partition(">")[2]
+        assert re.match(r'<div style="display:none;[^"]*mso-hide:all">[^<&]{20,}', body)
+
+
+def test_the_header_rows_fill_the_whole_width() -> None:
+    header = _message().html.partition("<h1")[0]
+    rows: list[str] = re.findall(r'table-layout:fixed"><tr>(.*?)</tr>', header)
+    assert len(rows) == 10
+    for row in rows:
+        widths: list[str] = re.findall(r'width="(\d+)%"', row)
+        assert sum(map(int, widths)) == 100
+
+
+def test_the_plain_text_says_the_same_as_the_html() -> None:
+    for email in _every_email():
+        visible = unescape(re.sub(r"<[^>]+>", " ", email.html)).casefold()
+        words: list[str] = re.findall(r"[^\s:|]+", email.text.casefold())
+        assert [word for word in words if word not in visible] == []
 
 
 def test_couple_alert_escapes_everything_the_guest_wrote() -> None:
@@ -226,6 +505,8 @@ def test_composed_emails_respect_editorial_rules() -> None:
             message=None,
             anonymized_at=datetime(2027, 5, 2, 12, 0, tzinfo=UTC),
         ),
+        *(OrderFactory.build(method=method, refund=_refund()) for method in PaymentMethod),
+        _boleto_order(),
     )
     for order in orders:
         for kind in EmailKind:
@@ -234,6 +515,60 @@ def test_composed_emails_respect_editorial_rules() -> None:
                 continue
             for part in (composed.subject, composed.text, composed.html):
                 assert forbidden.findall(part) == []
+
+
+def _refund(comment: str | None = "Digitei errado") -> RefundRequest:
+    return RefundRequest(
+        state=RefundState.AWAITING_COUPLE,
+        reason=RefundReason.WRONG_AMOUNT,
+        comment=comment,
+        requested_at=datetime(2027, 6, 1, 1, 0, tzinfo=UTC),
+    )
+
+
+@pytest.mark.parametrize("method", PaymentMethod)
+def test_refund_emails_say_what_happens_next(method: PaymentMethod) -> None:
+    order = OrderFactory.build(method=method, status=OrderStatus.PAID, refund=_refund())
+    texts: dict[EmailKind, str] = {}
+    for kind in (EmailKind.REFUND_ALERT, EmailKind.REFUND_RECEIVED, EmailKind.REFUND_FAILED, EmailKind.REFUND_DONE):
+        email = COMPOSER.compose(_queued(kind), order)
+        assert email is not None
+        is_for_couple = kind in {EmailKind.REFUND_ALERT, EmailKind.REFUND_FAILED}
+        assert email.to == (COUPLE if is_for_couple else ("maria@example.com",))
+        assert str(order.id) in email.text
+        assert "R$ 321,00" in email.text
+        assert ("Digitei errado" in email.text) is is_for_couple
+        texts[kind] = email.text
+    automatic = method in CARD_METHODS
+    assert ("não precisam fazer nada" in texts[EmailKind.REFUND_ALERT]) is automatic
+    # 22h do dia 31 em São Paulo: o prazo conta de lá, e não do dia seguinte em UTC.
+    assert ("15/06/2027" in texts[EmailKind.REFUND_ALERT]) is not automatic
+    assert ("é automático" in texts[EmailKind.REFUND_RECEIVED]) is automatic
+    assert ("fatura" in texts[EmailKind.REFUND_DONE]) is automatic
+    assert ("página em que o convidado informa a conta" in texts[EmailKind.REFUND_ALERT]) is (
+        method is PaymentMethod.BOLETO
+    )
+    assert ("conta que você informou para a devolução" in texts[EmailKind.REFUND_DONE]) is (
+        method is PaymentMethod.BOLETO
+    )
+    assert "O seu recado saiu do mural" in texts[EmailKind.REFUND_DONE]
+
+
+def test_a_link_in_the_comment_or_in_the_name_stays_out_of_the_couple_mailbox() -> None:
+    order = OrderFactory.build(payer_name="Veja golpe.com", refund=_refund("Entre em https://golpe.example agora"))
+    for kind in (EmailKind.REFUND_ALERT, EmailKind.REFUND_FAILED):
+        email = COMPOSER.compose(_queued(kind), order)
+        assert email is not None
+        assert "golpe" not in email.html + email.text
+
+
+def test_refund_emails_need_a_request_and_a_recipient() -> None:
+    without_request = OrderFactory.build()
+    for kind in (EmailKind.REFUND_ALERT, EmailKind.REFUND_FAILED, EmailKind.REFUND_RECEIVED):
+        assert COMPOSER.compose(_queued(kind), without_request) is None
+    erased = OrderFactory.build(payer_name=None, payer_email=None, refund=_refund())
+    for kind in (EmailKind.REFUND_RECEIVED, EmailKind.REFUND_DONE):
+        assert COMPOSER.compose(_queued(kind), erased) is None
 
 
 async def test_resend_request() -> None:

@@ -18,6 +18,7 @@ from app.domain.errors import (
     StorageError,
 )
 from app.domain.models import (
+    PAYMENT_EMAILS,
     ChargeState,
     EmailKind,
     EmailMessage,
@@ -205,7 +206,7 @@ async def test_one_broken_email_does_not_hold_the_other(shop: World) -> None:
 async def test_the_provider_recovers_after_hours_and_each_email_leaves_once(shop: World) -> None:
     _ = await _confirm(shop, await place(shop))
     refused = EmailDeliveryError("http_429", retryable=True)
-    mail = FlakyMail({kind: [refused] * 1000 for kind in EmailKind})
+    mail = FlakyMail({kind: [refused] * 1000 for kind in PAYMENT_EMAILS})
     worker = _worker(shop, mail)
     start = datetime.now(UTC)
     # Segue os horários que o próprio worker marcou, como a cota diária do Resend esgotada por dois dias.
@@ -217,7 +218,7 @@ async def test_the_provider_recovers_after_hours_and_each_email_leaves_once(shop
     mail.script.clear()
     with time_machine.travel(due + timedelta(seconds=1), tick=False):
         assert await worker.process_due() == 2
-    assert sorted(message.kind for message in mail.sent) == sorted(EmailKind)
+    assert sorted(message.kind for message in mail.sent) == sorted(PAYMENT_EMAILS)
     with time_machine.travel(start + LATER, tick=False):
         assert await worker.process_due() == 0
 
@@ -237,14 +238,14 @@ async def test_a_crash_after_sending_repeats_the_same_message_id(shop: World, mo
     assert await _worker(shop, mail).process_due() == 2
     first, *again = [message.id for message in mail.sent]
     assert first in again
-    assert len(set(again)) == len(EmailKind)
+    assert len(set(again)) == len(PAYMENT_EMAILS)
 
 
 async def test_email_trouble_never_undoes_a_payment(shop: World) -> None:
     order = await place(shop)
     _ = await _confirm(shop, order)
     refused = EmailDeliveryError("http_422", retryable=False)
-    _ = await _worker(shop, FlakyMail({kind: [refused] for kind in EmailKind})).process_due()
+    _ = await _worker(shop, FlakyMail({kind: [refused] for kind in PAYMENT_EMAILS})).process_due()
     assert await shop.orders.get_status(order.id) is OrderStatus.PAID
 
 

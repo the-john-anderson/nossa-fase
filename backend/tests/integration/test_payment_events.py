@@ -9,6 +9,7 @@ import pytest
 from app.api.schemas import AdminOrdersView
 from app.application.mural import MuralService
 from app.domain.models import (
+    PAYMENT_EMAILS,
     EmailKind,
     ImmortalTier,
     Order,
@@ -51,7 +52,7 @@ async def test_payment_publishes_and_queues_emails_once(client: httpx.AsyncClien
     assert sorted(results, key=str) == [None] * 4 + [OrderStatus.PAID]
     later = PaymentEventFactory.build(order_id=order.id, type="PAYMENT_RECEIVED")
     assert await world.payment_events.handle(later) is None
-    assert await _due_kinds(world) == sorted(EmailKind)
+    assert await _due_kinds(world) == sorted(PAYMENT_EMAILS)
     assert world.signals.notified == [order.id]
     assert world.signals.wakes == 1
     mural = await client.get("/api/mural")
@@ -68,7 +69,7 @@ async def test_a_paid_order_without_message_is_only_missing_from_the_mural(
     assert await _pay(world, order) is OrderStatus.PAID
     assert (await client.get("/api/mural")).json() == {"hall_of_fame": [], "entries": [], "next_before": None}
     assert (await client.get("/api/admin/mural", headers=ADMIN)).json() == {"entries": [], "next_before": None}
-    assert await _due_kinds(world) == sorted(EmailKind)
+    assert await _due_kinds(world) == sorted(PAYMENT_EMAILS)
     page = AdminOrdersView.model_validate_json((await client.get("/api/admin/orders", headers=ADMIN)).content)
     (listed,) = page.orders
     assert (listed.id, listed.status, listed.total) == (order.id, OrderStatus.PAID, Decimal("320.00"))
@@ -192,17 +193,19 @@ async def test_admin_totals_and_orders(client: httpx.AsyncClient, world: World) 
     summary = await client.get("/api/admin/summary", headers=ADMIN)
     assert summary.json() == {
         "paid_total": "370.00",
+        "received_total": "370.00",
         "gifts_total": "320.00",
         "immortal_total": "50.00",
         "paid_orders": 1,
         "pending_orders": 1,
         "refunded_orders": 0,
+        "open_refunds": 0,
         "items": [{"item_id": "sofa-soneca", "name": "Sofá da Soneca Lendária", "total": "320.00", "contributions": 1}],
     }
     orders = await client.get("/api/admin/orders", headers=ADMIN, params={"limit": 1})
     assert "Ainda não pagou" in orders.text
     assert '"percent":"10.00"' in orders.text
-    assert '"privacy_version":"2026-12-27"' in orders.text
+    assert '"privacy_version":"2026-12-28"' in orders.text
     assert '"privacy_accepted_at":null' not in orders.text
     assert '"anonymized_at":null' in orders.text
     assert '"next_before":null' not in orders.text

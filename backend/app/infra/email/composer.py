@@ -1,50 +1,65 @@
-"""Textos dos e-mails, em tom sóbrio. Tudo que vem do convidado passa por escape antes de entrar no HTML."""
+"""Textos dos e-mails, em tom sóbrio. A forma e o escape do que vem do convidado ficam em `layout`."""
 
-import re
-from html import escape
-from typing import TYPE_CHECKING, Final, NamedTuple
+from datetime import timedelta
+from typing import TYPE_CHECKING, Final
 
 from app.domain.models import (
     ANONYMOUS_NICKNAME,
+    CARD_METHODS,
     EmailKind,
     EmailMessage,
     ImmortalTier,
     Order,
+    OrderInstallment,
+    OrderStatus,
     OutboxEmail,
     PaymentMethod,
+    PixAutoAuthStatus,
+    RefundReason,
 )
 from app.domain.moderation import contains_link
 from app.domain.money import format_money
+from app.infra.email.layout import DONE, PROBLEM, WAITING, Letter, Quote, Row, Section, to_html, to_text
 from app.infra.payments.dates import SAO_PAULO
 
 if TYPE_CHECKING:
+    from datetime import datetime
     from decimal import Decimal
 
-_SYMBOLIC: Final = (
-    "Este recibo confirma uma contribuição simbólica em dinheiro para John & Laila. Os presentes da lista são "
-    "ilustrativos: não há venda nem entrega de produtos."
-)
+_ILLUSTRATIVE: Final = "Os presentes da lista são ilustrativos: não há venda nem entrega de produtos."
+_SYMBOLIC: Final = f"Este recibo confirma uma contribuição simbólica em dinheiro para John & Laila. {_ILLUSTRATIVE}"
 _NOT_FISCAL: Final = "Este recibo não é documento fiscal."
+_BOLETO_UNPAID: Final = (
+    "Se o boleto vencer sem pagamento, nada é cobrado. O banco ainda pode aceitá-lo por alguns dias, e o presente vale "
+    "se ele for pago. Se fizer um novo pedido, não pague este boleto."
+)
+_BOLETO_UNKNOWN: Final = "Se você não fez este pedido, ignore este e-mail e não pague o boleto."
+_PIX_AUTO_CANCEL_NOTE: Final = (
+    "As próximas parcelas do Pix Automático saem direto da sua conta nas datas combinadas. "
+    "Você pode cancelar a autorização quando quiser pelo aplicativo do seu banco."
+)
+_PIX_AUTO_PANEL: Final = "Os detalhes do Pix Automático ficam no painel /admin."
 _MODERATION: Final = "Para ocultar o recado do mural, use o painel /admin."
+_REFUND_PANEL: Final = "Os pedidos de devolução ficam no painel /admin, na aba Devoluções."
 _ANONYMIZED: Final = "Um presente foi confirmado. Os dados pessoais deste pedido já tinham sido apagados."
 _NAME_WITH_LINK: Final = "Alguém que pôs um endereço de site no lugar do nome"
-_SIGNATURE: Final = "John & Laila, 29 de maio de 2027"
 _TIER_NAMES: Final = {
     ImmortalTier.COMMON: "Recado Comum",
     ImmortalTier.GOLD: "Recado Imortal Dourado",
     ImmortalTier.LEGENDARY: "Modo Lendário",
 }
-_URL: Final = re.compile(r"https?://\S+")
-
-type Row = tuple[str, str]
-
-
-class _Letter(NamedTuple):
-    subject: str
-    title: str
-    intro: list[str]
-    rows: list[Row]
-    notes: tuple[str, ...]
+_REFUND_REASONS: Final = {
+    RefundReason.DUPLICATE: "Pagamento em duplicidade",
+    RefundReason.WRONG_AMOUNT: "Valor digitado errado",
+    RefundReason.SITE_FAILURE: "Falha do site ou do pagamento",
+    RefundReason.UNRECOGNIZED: "Não reconhece a cobrança",
+    RefundReason.CHANGED_MIND: "Desistência",
+    RefundReason.OTHER: "Outro motivo",
+}
+_COMMENT_WITH_LINK: Final = "O comentário traz um endereço de site. Leiam no painel, com cuidado ao abrir."
+# O prazo que os Termos de Uso prometem.
+_REFUND_ANSWER_TIME: Final = timedelta(days=15)
+_BOLETO_LINE_LENGTH: Final = 47
 
 
 class ThemedEmailComposer:
@@ -52,12 +67,17 @@ class ThemedEmailComposer:
         self, *, couple_emails: tuple[str, ...], site_url: str | None = None, contact_email: str | None = None
     ) -> None:
         self._couple_emails: tuple[str, ...] = couple_emails
-        self._receipt_notes: tuple[str, ...] = (_SYMBOLIC, _NOT_FISCAL, *_contact_notes(site_url, contact_email))
+        self._site_url: str | None = site_url
+        self._contact_notes: tuple[str, ...] = tuple(_contact_notes(site_url, contact_email))
 
     def compose(self, email: OutboxEmail, order: Order) -> EmailMessage | None:
+        if (for_couple := _FOR_COUPLE.get(email.kind)) is not None:
+            return for_couple(email, order, self._couple_emails) if self._couple_emails else None
+        notes = self._contact_notes
         if email.kind is EmailKind.GUEST_RECEIPT:
-            return _receipt(email, order, self._receipt_notes)
-        return _couple_alert(email, order, self._couple_emails) if self._couple_emails else None
+            refund_note = () if self._site_url is None else (_refund_note(self._site_url, order),)
+            notes = (_SYMBOLIC, _NOT_FISCAL, *refund_note, *notes)
+        return _FOR_GUEST[email.kind](email, order, notes)
 
 
 def _contact_notes(site_url: str | None, contact_email: str | None) -> list[str]:
@@ -69,53 +89,414 @@ def _contact_notes(site_url: str | None, contact_email: str | None) -> list[str]
     return notes
 
 
+def _refund_note(site_url: str, order: Order) -> str:
+    # Depois do "#", o código não chega ao servidor nem aos registros de acesso.
+    return f"Para pedir a devolução do valor: {site_url}/devolucao#{order.id}"
+
+
 def _receipt(email: OutboxEmail, order: Order, notes: tuple[str, ...]) -> EmailMessage | None:
     if order.payer_name is None or order.payer_email is None:
         return None
-    greeting = "Olá." if contains_link(order.payer_name) else f"Olá, {order.payer_name}."
-    intro = [greeting, "O seu pagamento foi confirmado. Obrigado pelo presente."]
-    if order.message is not None:
-        intro.append(f"O seu recado foi publicado no mural do site com a assinatura {_signature(order)}.")
-    letter = _Letter("Recibo do seu presente para John & Laila", "Recibo", intro, _rows(order), notes)
+    published = f"O seu recado foi publicado no mural do site com a assinatura {_signature(order)}."
+    plan = order.pix_automatic
+    has_debits_ahead = plan is not None and plan.status in {PixAutoAuthStatus.CREATED, PixAutoAuthStatus.ACTIVE}
+    letter = Letter(
+        subject="Recibo do seu presente para John & Laila",
+        preview=f"O seu pagamento de {_brl(order.paid_amount)} foi confirmado. Obrigado pelo presente.",
+        tone=DONE,
+        label="Recibo",
+        title="Pagamento confirmado",
+        intro=(_greeting(order.payer_name), "O seu pagamento foi confirmado. Obrigado pelo presente."),
+        highlights=(("Total", _brl(order.total)),),
+        items=_gifts(order),
+        quote=None if order.message is None else Quote("Seu recado", order.message, published),
+        details=_details(order),
+        notes=(_PIX_AUTO_CANCEL_NOTE, *notes) if has_debits_ahead else notes,
+    )
     return _message(email, (order.payer_email,), letter)
+
+
+def _boleto_issued(email: OutboxEmail, order: Order, notes: tuple[str, ...]) -> EmailMessage | None:
+    """Quando o boleto já foi pago ou venceu, a linha digitável já saiu do pedido e não há o que enviar.
+
+    Sai antes de qualquer pagamento, para um endereço que ninguém conferiu: por isso não repete o nome nem o recado,
+    que são texto livre de quem fez o pedido.
+    """
+    if order.payer_name is None or order.payer_email is None or order.boleto is None:
+        return None
+    due_date = order.boleto.due_date.strftime("%d/%m/%Y")
+    letter = Letter(
+        subject="Boleto do seu presente para John & Laila",
+        preview=f"{_brl(order.total)}, com vencimento em {due_date}. A linha digitável está neste e-mail.",
+        tone=WAITING,
+        label="Boleto",
+        title="Falta pagar o boleto",
+        intro=(
+            "Olá.",
+            f"O boleto do seu presente vence em {due_date}. Para pagar, cole a linha digitável no aplicativo do banco.",
+            "Depois do pagamento, o banco leva até 3 dias úteis para confirmar. Você recebe o recibo por e-mail.",
+        ),
+        code=("Linha digitável", _digitable_line(order.boleto.digitable_line)),
+        highlights=(("Valor", _brl(order.total)), ("Vencimento", due_date)),
+        items=_gifts(order),
+        details=_details(order),
+        notes=(_BOLETO_UNPAID, _BOLETO_UNKNOWN, _ILLUSTRATIVE, *notes),
+    )
+    return _message(email, (order.payer_email,), letter)
+
+
+def _payment_undone(email: OutboxEmail, order: Order, notes: tuple[str, ...]) -> EmailMessage | None:
+    if order.payer_name is None or order.payer_email is None or order.status is not OrderStatus.DECLINED:
+        return None
+    undone = "Um dos dois cartões não concluiu a cobrança, então desfizemos o pagamento inteiro."
+    letter = Letter(
+        subject="O pagamento do seu presente não foi concluído",
+        preview=f"{undone} Nada ficou cobrado.",
+        tone=PROBLEM,
+        label="Pagamento desfeito",
+        title="O pagamento não foi concluído",
+        intro=(
+            _greeting(order.payer_name),
+            f"{undone} Nada ficou cobrado em nenhum deles.",
+            "Se o valor ainda aparecer no extrato, o banco o retira em alguns dias.",
+            "Para presentear, faça um novo pedido no site com outro cartão, Pix ou boleto.",
+        ),
+        highlights=(("Valor", _brl(order.total)),),
+        items=_gifts(order),
+        details=_details(order),
+        notes=notes,
+    )
+    return _message(email, (order.payer_email,), letter)
+
+
+def _pix_auto_stopped(email: OutboxEmail, order: Order, notes: tuple[str, ...]) -> EmailMessage | None:
+    if order.payer_name is None or order.payer_email is None:
+        return None
+    plan = order.pix_automatic
+    status = None if plan is None else plan.status
+    paid_amount = plan.paid_amount if plan is not None else order.total
+    if status is PixAutoAuthStatus.REFUSED:
+        subject = "O Pix Automático do seu presente não foi ativado"
+        title = "Autorização não ativada"
+        lead = (
+            "A primeira parcela foi paga, mas o banco recusou a autorização das parcelas seguintes. "
+            "Nenhuma outra cobrança será feita."
+        )
+    elif status is PixAutoAuthStatus.EXPIRED:
+        subject = "O Pix Automático do seu presente terminou"
+        title = "Pix Automático encerrado"
+        lead = "O prazo do Pix Automático terminou, e as parcelas que faltavam não serão mais cobradas."
+    else:
+        subject = "O Pix Automático do seu presente foi cancelado"
+        title = "Cobranças futuras canceladas"
+        lead = "A autorização do Pix Automático foi cancelada e nenhuma nova parcela será cobrada."
+    letter = Letter(
+        subject=subject,
+        preview=lead,
+        tone=WAITING,
+        label="Pix Automático",
+        title=title,
+        intro=(_greeting(order.payer_name), lead, "O presente continua valendo com o valor já pago."),
+        highlights=(("Pago até agora", _brl(paid_amount)), ("Total do pedido", _brl(order.total))),
+        details=_details(order),
+        notes=notes,
+    )
+    return _message(email, (order.payer_email,), letter)
+
+
+def _installment_rows(installments: tuple[OrderInstallment, ...], problem: str) -> tuple[Row, ...]:
+    return tuple(
+        (f"{inst.number}ª parcela", f"{problem} ({inst.due_date.strftime('%d/%m/%Y')})") for inst in installments
+    )
+
+
+def _pix_auto_alert(email: OutboxEmail, order: Order, recipients: tuple[str, ...]) -> EmailMessage | None:
+    plan = order.pix_automatic
+    if order.status is OrderStatus.REFUNDED and not order.paid_amount:
+        # O problema que pôs este aviso na fila acabou com a devolução.
+        return None
+    missed: tuple[Row, ...] = ()
+    if order.status is OrderStatus.REFUNDED:
+        reason = (
+            "Uma parcela foi debitada depois da devolução deste presente. Pelos Termos do site, ela também é "
+            "devolvida: façam o estorno dela no painel do Asaas."
+        )
+    elif plan is not None and plan.status is PixAutoAuthStatus.REFUSED:
+        reason = (
+            "A primeira parcela caiu, mas o banco recusou a autorização do Pix Automático. "
+            "As demais parcelas não serão cobradas."
+        )
+    elif plan is not None and plan.status is PixAutoAuthStatus.CANCELLED:
+        reason = (
+            "A autorização do Pix Automático foi cancelada antes da última parcela. "
+            "As cobranças seguintes foram encerradas."
+        )
+    elif plan is not None and plan.status is PixAutoAuthStatus.EXPIRED:
+        reason = (
+            "O prazo do Pix Automático terminou com parcelas em aberto, e elas não serão mais cobradas. O presente "
+            "vale com o que foi pago."
+        )
+    elif plan is not None and plan.stuck:
+        reason = (
+            "O vencimento de uma parcela do Pix Automático chegou, e o site não conseguiu criá-la no Asaas. Confiram "
+            "se a chave de API continua válida. O site segue tentando."
+        )
+        missed = (*_installment_rows(plan.stuck, "não foi criada"), *_installment_rows(plan.missed, "não foi paga"))
+    else:
+        reason = (
+            "Uma parcela do Pix Automático não foi paga: o banco ou o Asaas a recusou, ou o convidado cancelou o "
+            "débito. As outras seguem nas datas combinadas."
+        )
+        missed = _installment_rows(() if plan is None else plan.missed, "não foi paga")
+    highlights: tuple[Row, ...] = (
+        (("Pago até agora", _brl(plan.paid_amount)), ("Total do pedido", _brl(order.total)))
+        if plan is not None
+        else (("Total do pedido", _brl(order.total)),)
+    )
+    payer_row: tuple[Row, ...] = (
+        ()
+        if order.payer_name is None
+        else (("Quem pagou", _NAME_WITH_LINK if contains_link(order.payer_name) else order.payer_name),)
+    )
+    letter = Letter(
+        subject=f"Aviso no Pix Automático: {_brl(order.total)}",
+        preview=reason,
+        tone=PROBLEM,
+        label="Pix Automático",
+        title="Mudança no Pix Automático",
+        intro=(reason,),
+        highlights=highlights,
+        details=_details(order, *payer_row, *missed),
+        notes=(_PIX_AUTO_PANEL,),
+    )
+    return _message(email, recipients, letter)
+
+
+def _digitable_line(line: str) -> str:
+    """Nos grupos em que os bancos a imprimem, para conferir no olho."""
+    if len(line) != _BOLETO_LINE_LENGTH:
+        return line
+    fields = (line[:5], line[5:10], line[10:15], line[15:21], line[21:26], line[26:32], line[32], line[33:])
+    first, first_end, second, second_end, third, third_end, check, value = fields
+    return f"{first}.{first_end} {second}.{second_end} {third}.{third_end} {check} {value}"
 
 
 def _couple_alert(email: OutboxEmail, order: Order, recipients: tuple[str, ...]) -> EmailMessage:
     subject = f"Novo presente: {_brl(order.total)}"
     if order.payer_name is None:
-        intro = [_ANONYMIZED]
+        intro = _ANONYMIZED
     else:
         # O nome não passa pela moderação do mural, e o recibo vai para um endereço que ninguém conferiu.
         payer = _NAME_WITH_LINK if contains_link(order.payer_name) else order.payer_name
         subject += f" de {order.nickname or payer}"
-        intro = [f"{payer} enviou um presente para vocês."]
-    rows = _rows(order)
-    if order.message is None:
-        return _message(email, recipients, _Letter(subject, "Novo presente", intro, rows, ()))
-    rows += [("Recado", order.message), ("Assinatura no mural", _signature(order))]
-    return _message(email, recipients, _Letter(subject, "Novo presente", intro, rows, (_MODERATION,)))
+        intro = f"{payer} enviou um presente para vocês."
+    signature = f"Assinatura no mural: {_signature(order)}"
+    letter = Letter(
+        subject=subject,
+        preview=intro,
+        tone=DONE,
+        label="Novo presente",
+        title="Vocês ganharam um presente",
+        intro=(intro,),
+        highlights=(("Total", _brl(order.total)),),
+        items=_gifts(order),
+        quote=None if order.message is None else Quote("Recado", order.message, signature),
+        details=_details(order),
+        notes=() if order.message is None else (_MODERATION,),
+    )
+    return _message(email, recipients, letter)
+
+
+def _greeting(name: str) -> str:
+    return "Olá." if contains_link(name) else f"Olá, {name}."
+
+
+def _refund_received(email: OutboxEmail, order: Order, notes: tuple[str, ...]) -> EmailMessage | None:
+    if order.payer_name is None or order.payer_email is None or order.refund is None:
+        return None
+    if order.method in CARD_METHODS:
+        next_step = (
+            "O estorno no cartão é automático. Assim que ele for confirmado, você recebe outro e-mail. Se algo impedir "
+            "o estorno, John e Laila cuidam dele e respondem em até 15 dias."
+        )
+    elif order.method is PaymentMethod.PIX_AUTOMATIC:
+        next_step = (
+            f"John e Laila respondem até {_answer_deadline(order.refund.requested_at)}. "
+            "Se ainda houver parcelas futuras do Pix Automático, você também pode cancelar a autorização no banco."
+        )
+    else:
+        next_step = f"John e Laila respondem até {_answer_deadline(order.refund.requested_at)}."
+    letter = Letter(
+        subject="Recebemos o seu pedido de devolução",
+        preview=next_step,
+        tone=WAITING,
+        label="Devolução em andamento",
+        title="Pedido de devolução recebido",
+        intro=(_greeting(order.payer_name), "Recebemos o seu pedido de devolução.", next_step),
+        highlights=(("Valor pago", _brl(order.paid_amount)),),
+        details=_details(order),
+        notes=notes,
+    )
+    return _message(email, (order.payer_email,), letter)
+
+
+def _refund_done(email: OutboxEmail, order: Order, notes: tuple[str, ...]) -> EmailMessage | None:
+    if order.payer_name is None or order.payer_email is None:
+        return None
+    amount = order.total if order.pix_automatic is None else order.pix_automatic.returned_amount
+    returned = f"O valor de {_brl(amount)} foi devolvido."
+    if order.method in CARD_METHODS:
+        where = "O crédito aparece na fatura do cartão no prazo da operadora, que pode chegar a 10 dias úteis."
+    elif order.method is PaymentMethod.BOLETO:
+        where = "O dinheiro foi para a conta que você informou para a devolução."
+    else:
+        where = "O Pix voltou para a conta que fez o pagamento."
+    removed = () if order.message is None else ("O seu recado saiu do mural do site.",)
+    letter = Letter(
+        subject="O valor do seu presente foi devolvido",
+        preview=f"{returned} {where}",
+        tone=DONE,
+        label="Devolução concluída",
+        title="Valor devolvido",
+        intro=(_greeting(order.payer_name), returned, where, *removed),
+        highlights=(("Valor devolvido", _brl(amount)),),
+        details=_details(order),
+        notes=notes,
+    )
+    return _message(email, (order.payer_email,), letter)
+
+
+def _refund_alert(email: OutboxEmail, order: Order, recipients: tuple[str, ...]) -> EmailMessage | None:
+    if order.refund is None:
+        return None
+    if order.method in CARD_METHODS:
+        next_step = (
+            "O pagamento foi no cartão: o site pede o estorno ao Asaas sozinho, e vocês não precisam fazer nada. "
+            "Se o estorno falhar, outro e-mail avisa."
+        )
+    elif order.method is PaymentMethod.BOLETO:
+        next_step = (
+            "O pagamento foi por boleto: a decisão é de vocês. Para devolver, peçam o estorno da cobrança no painel do "
+            "Asaas, que gera uma página em que o convidado informa a conta. Confiram se o link chegou ao convidado e, "
+            "se não chegou, mandem vocês. "
+            f"Respondam até {_answer_deadline(order.refund.requested_at)}."
+        )
+    elif order.method is PaymentMethod.PIX_AUTOMATIC:
+        next_step = (
+            "O pagamento foi por Pix Automático: a decisão é de vocês. Para devolver, estornem as parcelas pagas no "
+            "painel do Asaas. Se não forem devolver já, cancelem as próximas parcelas pelo painel /admin. "
+            f"Respondam até {_answer_deadline(order.refund.requested_at)}."
+        )
+    else:
+        next_step = (
+            "O pagamento foi por Pix: a decisão é de vocês. Para devolver, estornem a cobrança no painel do Asaas e "
+            f"autorizem com o código. Respondam até {_answer_deadline(order.refund.requested_at)}."
+        )
+    letter = Letter(
+        subject=f"Pedido de devolução: {_brl(order.paid_amount)}",
+        preview=next_step,
+        tone=WAITING,
+        label="Pedido de devolução",
+        title="Um convidado pediu a devolução",
+        intro=("Um convidado pediu a devolução de um presente.", next_step),
+        highlights=(("Valor pago", _brl(order.paid_amount)),),
+        details=_details(order, *_refund_rows(order)),
+        notes=(_REFUND_PANEL,),
+    )
+    return _message(email, recipients, letter)
+
+
+def _refund_failed(email: OutboxEmail, order: Order, recipients: tuple[str, ...]) -> EmailMessage | None:
+    if order.refund is None:
+        return None
+    letter = Letter(
+        subject=f"O estorno precisa de vocês: {_brl(order.total)}",
+        preview="O estorno automático não foi concluído. Vejam o que fazer.",
+        tone=PROBLEM,
+        label="Precisa de vocês",
+        title="Estorno não concluído",
+        intro=(
+            "O estorno automático de um pagamento no cartão não foi concluído.",
+            "Abram a cobrança no painel do Asaas. Se ela já aparece estornada, não façam nada.",
+            "Se não, confiram se há saldo na conta e estornem por lá.",
+            f"Respondam ao convidado até {_answer_deadline(order.refund.requested_at)}.",
+        ),
+        highlights=(("Valor", _brl(order.total)),),
+        details=_details(order, *_refund_rows(order)),
+        notes=(_REFUND_PANEL,),
+    )
+    return _message(email, recipients, letter)
+
+
+def _answer_deadline(requested_at: datetime) -> str:
+    return (requested_at + _REFUND_ANSWER_TIME).astimezone(SAO_PAULO).strftime("%d/%m/%Y")
+
+
+def _refund_rows(order: Order) -> list[Row]:
+    rows: list[Row] = []
+    if order.payer_name is not None:
+        rows.append(("Quem pagou", _NAME_WITH_LINK if contains_link(order.payer_name) else order.payer_name))
+    if order.refund is not None and order.refund.reason is not None:
+        rows.append(("Motivo", _REFUND_REASONS[order.refund.reason]))
+    if order.refund is not None and order.refund.comment is not None:
+        comment = order.refund.comment
+        rows.append(("Comentário", _COMMENT_WITH_LINK if contains_link(comment) else comment))
+    return rows
 
 
 def _signature(order: Order) -> str:
     return order.nickname or ANONYMOUS_NICKNAME
 
 
-def _rows(order: Order) -> list[Row]:
+def _gifts(order: Order) -> Section:
     rows = [(line.name, _brl(line.amount)) for line in order.lines]
     if order.immortal_tier in _TIER_NAMES:
         rows.append((_TIER_NAMES[order.immortal_tier], _brl(order.immortal_total)))
-    return [*rows, ("Total", _brl(order.total)), ("Pagamento", _payment_label(order)), ("Pedido", str(order.id))]
+    return Section("Presentes", tuple(rows), priced=True)
 
 
-def _payment_label(order: Order) -> str:
-    if order.method is PaymentMethod.PIX:
-        label = "Pix"
-    elif order.installments > 1:
-        label = f"Cartão de crédito em {order.installments}x"
+def _details(order: Order, *first: Row) -> Section:
+    return Section("Detalhes", (*first, *_payment_rows(order), ("Pedido", str(order.id))))
+
+
+def _payment_rows(order: Order) -> list[Row]:
+    match order.method:
+        case PaymentMethod.PIX:
+            label = "Pix"
+        case PaymentMethod.BOLETO:
+            label = "Boleto"
+        case PaymentMethod.TWO_CARDS:
+            label = "Dois cartões de crédito"
+        case PaymentMethod.CREDIT_CARD:
+            label = f"Cartão de crédito {_times(order.installments)}"
+        case PaymentMethod.PIX_AUTOMATIC:
+            label = f"Pix Automático {_times(order.installments)}"
+    if order.paid_at is not None:
+        label += order.paid_at.astimezone(SAO_PAULO).strftime(", %d/%m/%Y às %H:%M")
+    extra: list[Row] = [
+        (f"Cartão {card.position}", f"{_brl(card.amount)} {_times(card.installments)}") for card in order.cards
+    ]
+    if order.pix_automatic is not None:
+        extra += _pix_auto_rows(order)
+    return [("Pagamento", label), *extra]
+
+
+def _pix_auto_rows(order: Order) -> list[Row]:
+    plan = order.pix_automatic
+    if plan is None:
+        return []
+    if plan.first_amount == plan.installment_amount:
+        breakdown = f"{order.installments}x de {_brl(plan.installment_amount)}"
     else:
-        label = "Cartão de crédito à vista"
-    paid_at = order.paid_at.astimezone(SAO_PAULO).strftime("%d/%m/%Y às %H:%M") if order.paid_at else ""
-    return f"{label}, {paid_at}" if paid_at else label
+        breakdown = f"1ª de {_brl(plan.first_amount)} e {order.installments - 1}x de {_brl(plan.installment_amount)}"
+    rows: list[Row] = [("Parcelas", breakdown)]
+    if plan.paid_count > 0:
+        rows.append(("Pagas até agora", f"{plan.paid_count} de {order.installments} ({_brl(plan.paid_amount)})"))
+    return rows
+
+
+def _times(installments: int) -> str:
+    return f"em {installments}x" if installments > 1 else "à vista"
 
 
 def _brl(value: Decimal) -> str:
@@ -123,47 +504,28 @@ def _brl(value: Decimal) -> str:
     return f"R$ {int(whole):,}".replace(",", ".") + f",{cents}"
 
 
-def _message(email: OutboxEmail, recipients: tuple[str, ...], letter: _Letter) -> EmailMessage:
+def _message(email: OutboxEmail, recipients: tuple[str, ...], letter: Letter) -> EmailMessage:
     return EmailMessage(
         id=email.id,
         kind=email.kind,
         to=recipients,
         subject=letter.subject,
-        html=_html(letter),
-        text=_text(letter),
+        html=to_html(letter),
+        text=to_text(letter),
     )
 
 
-def _text(letter: _Letter) -> str:
-    details = [f"{label}: {value}" for label, value in letter.rows]
-    blocks = ([letter.title.upper()], letter.intro, details, letter.notes, [_SIGNATURE])
-    return "\n\n".join("\n".join(block) for block in blocks if block)
-
-
-def _html(letter: _Letter) -> str:
-    paragraphs = "".join(f"<p>{escape(line)}</p>" for line in letter.intro)
-    table = "".join(
-        f'<tr><td style="padding:6px 12px 6px 0;vertical-align:top">{escape(label)}</td>'
-        f'<td style="padding:6px 0;vertical-align:top"><strong>{_multiline(value)}</strong></td></tr>'
-        for label, value in letter.rows
-    )
-    small_print = "".join(f'<p style="font-size:14px">{_linked(note)}</p>' for note in letter.notes)
-    return (
-        '<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width"></head>'
-        '<body style="margin:0;padding:24px;background:#f4f2f8;color:#2b2140;font-family:Verdana,sans-serif">'
-        '<div style="max-width:560px;margin:0 auto;padding:24px;background:#ffffff;border:2px solid #2b2140">'
-        f'<h1 style="margin-top:0;font-size:20px">{escape(letter.title)}</h1>{paragraphs}'
-        f'<table role="presentation" style="border-collapse:collapse">{table}</table>'
-        f"{small_print}<p>{escape(_SIGNATURE)}</p>"
-        "</div></body></html>"
-    )
-
-
-def _multiline(value: str) -> str:
-    return escape(value).replace("\n", "<br>")
-
-
-def _linked(note: str) -> str:
-    """Só para as notas, que são textos nossos: um endereço escrito pelo convidado nunca vira link."""
-    return _URL.sub(r'<a href="\g<0>">\g<0></a>', escape(note))
+_FOR_GUEST: Final = {
+    EmailKind.GUEST_RECEIPT: _receipt,
+    EmailKind.BOLETO_ISSUED: _boleto_issued,
+    EmailKind.PAYMENT_UNDONE: _payment_undone,
+    EmailKind.PIX_AUTO_STOPPED: _pix_auto_stopped,
+    EmailKind.REFUND_RECEIVED: _refund_received,
+    EmailKind.REFUND_DONE: _refund_done,
+}
+_FOR_COUPLE: Final = {
+    EmailKind.COUPLE_ALERT: _couple_alert,
+    EmailKind.PIX_AUTO_ALERT: _pix_auto_alert,
+    EmailKind.REFUND_ALERT: _refund_alert,
+    EmailKind.REFUND_FAILED: _refund_failed,
+}

@@ -16,7 +16,7 @@ from pydantic import SecretStr
 
 from app import composition
 from app.api.application import create_app
-from app.domain.models import EmailKind, EmailMessage, OrderId
+from app.domain.models import PAYMENT_EMAILS, EmailKind, EmailMessage, OrderId
 from app.infra.config import Settings
 from app.infra.email.services import MockEmailService
 from tests.conftest import post_order
@@ -86,7 +86,7 @@ async def test_a_pix_order_is_paid_by_the_real_webhook_format(tmp_path: Path, mo
         events = await client.get(f"/api/orders/{order_id}/events")
         assert events.text == 'event: status\ndata: {"status":"paid"}\n\n'
         async with asyncio.timeout(5):
-            assert {await outbox.get(), await outbox.get()} == set(EmailKind)
+            assert {await outbox.get(), await outbox.get()} == set(PAYMENT_EMAILS)
         assert (await client.get("/api/admin/summary")).json()["paid_total"] == "321.00"
         unreadable = await client.post("/api/webhooks/asaas", content=b"{}", headers=headers)
         assert unreadable.status_code == 422

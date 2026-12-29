@@ -1,6 +1,6 @@
 import json
 import re
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import cast
@@ -12,23 +12,29 @@ from app.domain.documents import is_card_expired, is_valid_card_number, is_valid
 from app.domain.errors import (
     AboveLimitError,
     BelowFloorError,
+    DomainError,
     InstallmentsInvalidError,
+    InvalidInputError,
     UnknownItemError,
 )
 from app.domain.lifecycle import next_status
 from app.domain.models import (
     PRIVACY_VERSION,
+    Boleto,
     Catalog,
+    ChargeState,
     ImmortalTier,
     LineInput,
+    OrderCard,
     OrderStatus,
     PaymentCapabilities,
     PaymentEventKind,
+    PaymentMethod,
     PlaceOrder,
 )
 from app.domain.money import Money, format_money, from_cents, to_cents
 from app.domain.pricing import (
-    check_installments,
+    check_payment,
     check_total,
     matches_expected_value,
     percent_of,
@@ -41,8 +47,12 @@ from tests.factories import (
     CardFactory,
     CardPaymentFactory,
     LineInputFactory,
+    OrderFactory,
     PlaceOrderFactory,
+    card_payment,
+    order_with,
     pix_payload,
+    two_cards_payment,
 )
 
 _money: TypeAdapter[Decimal] = TypeAdapter(Money)
@@ -168,16 +178,14 @@ def test_bin_ranges_decide_long_installments(capabilities: PaymentCapabilities, 
     assert is_valid_card_number(number)
     assert is_visa_or_mastercard(number) is eligible
     card = CardFactory.build(number=SecretStr(number))
-    check_installments(
-        Decimal("5000.00"), CardPaymentFactory.build(installments=12, card=card), capabilities=capabilities
-    )
+    check_payment(Decimal("5000.00"), CardPaymentFactory.build(installments=12, card=card), capabilities=capabilities)
     if eligible:
-        check_installments(
+        check_payment(
             Decimal("5000.00"), CardPaymentFactory.build(installments=21, card=card), capabilities=capabilities
         )
     else:
         with pytest.raises(InstallmentsInvalidError) as caught:
-            check_installments(
+            check_payment(
                 Decimal("5000.00"), CardPaymentFactory.build(installments=13, card=card), capabilities=capabilities
             )
         assert number[:6] not in caught.value.detail
@@ -308,10 +316,10 @@ def test_total_limits(capabilities: PaymentCapabilities) -> None:
 
 def test_installment_rules(capabilities: PaymentCapabilities) -> None:
     capped = capabilities.model_copy(update={"max_installments": 12})
-    check_installments(Decimal("60.00"), CardPaymentFactory.build(installments=12), capabilities=capped)
+    check_payment(Decimal("60.00"), CardPaymentFactory.build(installments=12), capabilities=capped)
     for total, count in ((Decimal("59.99"), 12), (Decimal("5000.00"), 13)):
         with pytest.raises(InstallmentsInvalidError):
-            check_installments(total, CardPaymentFactory.build(installments=count), capabilities=capped)
+            check_payment(total, CardPaymentFactory.build(installments=count), capabilities=capped)
 
 
 @pytest.mark.parametrize("number", ["378282246310005", "6362970000457013", "4011780000000006"])
@@ -319,13 +327,107 @@ def test_long_installments_need_visa_or_mastercard(capabilities: PaymentCapabili
     """Amex e Elo, esta também com um número que começa com 4, como os da Visa."""
     total = Decimal("5000.00")
     card = CardFactory.build(number=SecretStr(number))
-    check_installments(total, CardPaymentFactory.build(installments=21), capabilities=capabilities)
-    check_installments(total, CardPaymentFactory.build(installments=12, card=card), capabilities=capabilities)
+    check_payment(total, CardPaymentFactory.build(installments=21), capabilities=capabilities)
+    check_payment(total, CardPaymentFactory.build(installments=12, card=card), capabilities=capabilities)
     for count in (13, 21):
         with pytest.raises(InstallmentsInvalidError):
-            check_installments(
-                total, CardPaymentFactory.build(installments=count, card=card), capabilities=capabilities
-            )
+            check_payment(total, CardPaymentFactory.build(installments=count, card=card), capabilities=capabilities)
+
+
+@pytest.mark.parametrize(
+    ("amounts", "installments", "refusal"),
+    [
+        (("200.00", "121.00"), (1, 1), None),
+        (("5.00", "316.00"), (1, 21), None),
+        (("316.00", "5.00"), (21, 1), None),
+        # O piso e o máximo valem sobre a parte de cada cartão.
+        (("311.00", "10.00"), (1, 2), None),
+        (("311.01", "9.99"), (1, 2), (InstallmentsInvalidError, "payment.cards.1.installments")),
+        (("9.99", "311.01"), (2, 1), (InstallmentsInvalidError, "payment.cards.0.installments")),
+        (("4.99", "316.01"), (1, 1), (InvalidInputError, "payment.cards.0.amount")),
+        (("316.01", "4.99"), (1, 1), (InvalidInputError, "payment.cards.1.amount")),
+        (("200.00", "120.99"), (1, 1), (InvalidInputError, "payment.cards.1.amount")),
+        (("200.00", "121.01"), (1, 1), (InvalidInputError, "payment.cards.1.amount")),
+        (("321.00", "321.00"), (1, 1), (InvalidInputError, "payment.cards.1.amount")),
+    ],
+)
+def test_split_rules(
+    capabilities: PaymentCapabilities,
+    amounts: tuple[str, str],
+    installments: tuple[int, int],
+    refusal: tuple[type[DomainError], str] | None,
+) -> None:
+    payment = order_with(two_cards_payment(amounts=amounts, installments=installments)).payment
+    if refusal is None:
+        check_payment(Decimal("321.00"), payment, capabilities=capabilities)
+        return
+    error, field = refusal
+    with pytest.raises(error) as caught:
+        check_payment(Decimal("321.00"), payment, capabilities=capabilities)
+    assert [found.field for found in caught.value.errors] == [field]
+
+
+@pytest.mark.parametrize("position", [0, 1])
+def test_each_card_follows_its_own_brand(capabilities: PaymentCapabilities, position: int) -> None:
+    amex = "378282246310005"
+    numbers = (amex, VALID_CARD) if position == 0 else (VALID_CARD, amex)
+    allowed, refused = ((12, 21), (13, 1)) if position == 0 else ((21, 12), (1, 13))
+    check_payment(
+        Decimal("321.00"),
+        order_with(two_cards_payment(*numbers, installments=allowed)).payment,
+        capabilities=capabilities,
+    )
+    with pytest.raises(InstallmentsInvalidError) as caught:
+        check_payment(
+            Decimal("321.00"),
+            order_with(two_cards_payment(*numbers, installments=refused)).payment,
+            capabilities=capabilities,
+        )
+    assert [error.field for error in caught.value.errors] == [f"payment.cards.{position}.installments"]
+    assert amex[-4:] not in caught.value.detail
+
+
+def test_the_two_cards_are_exactly_two_and_different() -> None:
+    order = order_with(two_cards_payment())
+    assert (order.method, order.installments) == (PaymentMethod.TWO_CARDS, 1)
+    with pytest.raises(ValidationError, match="dois cartões diferentes") as caught:
+        _ = order_with(two_cards_payment(VALID_CARD, VALID_CARD))
+    assert VALID_CARD not in str(caught.value)
+    share = {"amount": "107.00", "card": card_payment()["card"]}
+    for count, problem in ((1, "missing"), (3, "too_long")):
+        with pytest.raises(ValidationError) as caught:
+            _ = order_with(two_cards_payment() | {"cards": [share] * count})
+        assert [error["type"] for error in caught.value.errors()] == [problem]
+
+
+def test_only_an_open_charge_lacks_its_code() -> None:
+    boleto = Boleto(digitable_line="0" * 47, barcode="0" * 44, due_date=date(2027, 2, 8))
+    waiting = OrderFactory.build(method=PaymentMethod.BOLETO, charge_state=ChargeState.CREATED)
+    assert waiting.lacks_payment_code
+    for changes in (
+        {"boleto": boleto},
+        {"charge_state": ChargeState.NOT_CHARGED},
+        {"status": OrderStatus.EXPIRED},
+        {"status": OrderStatus.PAID},
+        {"method": PaymentMethod.TWO_CARDS},
+        {"method": PaymentMethod.CREDIT_CARD},
+    ):
+        assert not waiting.model_copy(update=changes).lacks_payment_code
+
+
+def test_the_charge_codes_are_the_ones_the_gateway_panel_finds() -> None:
+    single = OrderFactory.build(gateway_payment_id="pay_1")
+    assert OrderFactory.build().charge_ids == ()
+    assert single.charge_ids == ("pay_1",)
+    assert single.model_copy(update={"gateway_installment_id": "ins_1"}).charge_ids == ("ins_1",)
+    first = OrderCard(position=1, amount=Decimal("200.00"), installments=1)
+    second = OrderCard(position=2, amount=Decimal("121.00"), installments=2)
+    assert single.model_copy(update={"cards": (first, second)}).charge_ids == ()
+    reserved = (
+        first.model_copy(update={"payment_id": "pay_1"}),
+        second.model_copy(update={"payment_id": "pay_2", "installment_id": "ins_2"}),
+    )
+    assert single.model_copy(update={"cards": reserved}).charge_ids == ("pay_1", "ins_2")
 
 
 def test_amounts_that_are_not_decimals_stop_the_calculation(capabilities: PaymentCapabilities) -> None:
@@ -367,6 +469,8 @@ def test_event_value(value: str, total: str, installments: int, *, expected: boo
         (OrderStatus.REFUNDED, PaymentEventKind.PAID, None),
         (OrderStatus.REFUNDED, PaymentEventKind.REFUNDED, None),
         (OrderStatus.PENDING, PaymentEventKind.IGNORED, None),
+        (OrderStatus.EXPIRED, PaymentEventKind.DISPUTED, OrderStatus.REFUNDED),
+        (OrderStatus.DECLINED, PaymentEventKind.EXPIRED, None),
     ],
 )
 def test_lifecycle(current: OrderStatus, kind: PaymentEventKind, expected: OrderStatus | None) -> None:

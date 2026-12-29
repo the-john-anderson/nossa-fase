@@ -12,10 +12,14 @@ No servidor, na pasta do projeto, com o site no ar:
     docker compose exec -T backend python - < scripts/lgpd_purge.py
     docker compose exec -T backend python - --order CODIGO-DO-PEDIDO < scripts/lgpd_purge.py
 
-Saem: nome, e-mail, apelido, recado, código Pix, assinatura do envio, entrada no mural, credencial de acompanhamento
-e fila de e-mails. Ficam: presentes, valores, datas, aceite e códigos da cobrança no Asaas. É a mesma regra do botão
-"Apagar dados pessoais" do painel, e vale também para pedidos que nunca foram pagos: sem dado pessoal, a linha que
-sobra não identifica ninguém.
+Saem: nome, e-mail, apelido, recado, código Pix, boleto, código do cliente no Asaas, assinatura do envio, entrada no
+mural, credencial de acompanhamento, fila de e-mails e motivo e comentário da devolução. Ficam: presentes, valores, o
+valor de cada cartão, as parcelas do Pix Automático, datas, aceite, situação da devolução e códigos da cobrança e da
+autorização no Asaas. É a mesma regra do botão "Apagar dados pessoais" do painel, e vale também para pedidos que nunca
+foram pagos: sem dado pessoal, a linha que sobra só leva a alguém dentro da conta do Asaas.
+
+Uma exceção: o código do cliente fica enquanto um Pix Automático pago e ativo ainda tiver parcela por criar, porque sem
+ele não dá para cobrá-la. O site o apaga sozinho depois da última, e rodar este script de novo também.
 
 Rodar de novo é seguro. A saída não traz dado pessoal e pode ser guardada como registro do que foi feito.
 
@@ -69,6 +73,9 @@ STATUS_LABELS: Final = {
     "pending": "à espera de pagamento",
 }
 
+# Uma coluna de cada migração de que o expurgo depende, da mais antiga para a mais nova.
+REQUIRED_COLUMNS: Final = (("anonymized_at", "0003"), ("pix_auto_customer_id", "0007"))
+
 # Os pedidos alcançados por esta execução. Os já anonimizados entram para que nada ligado a eles sobre.
 SELECT_TARGET: Final = """
 CREATE TEMP TABLE target AS
@@ -90,11 +97,24 @@ ERASE: Final = (
     "DELETE FROM mural_entries WHERE order_id IN (SELECT id FROM target)",
     "DELETE FROM order_tokens WHERE order_id IN (SELECT id FROM target)",
     "DELETE FROM email_outbox WHERE order_id IN (SELECT id FROM target)",
+    # A linha fica: um estorno em andamento não pode ser esquecido.
+    "UPDATE refund_requests SET reason = NULL, comment = NULL WHERE order_id IN (SELECT id FROM target)",
     """
     UPDATE orders
     SET payer_name = NULL, payer_email = NULL, nickname = NULL, message = NULL, fingerprint = '',
-        pix_qr_code = NULL, pix_copy_paste = NULL, pix_expires_at = NULL, anonymized_at = :now
+        pix_qr_code = NULL, pix_copy_paste = NULL, pix_expires_at = NULL,
+        boleto_line = NULL, boleto_barcode = NULL, boleto_due_date = NULL, anonymized_at = :now
     WHERE anonymized_at IS NULL AND id IN (SELECT id FROM target)
+    """,
+    # Também nos anonimizados antes: o código só fica enquanto houver parcela a criar com ele.
+    """
+    UPDATE orders
+    SET pix_auto_customer_id = NULL
+    WHERE pix_auto_customer_id IS NOT NULL AND id IN (SELECT id FROM target)
+      AND NOT (
+          status = 'paid' AND pix_auto_status IS 'active'
+          AND EXISTS (SELECT 1 FROM order_installments WHERE order_id = orders.id AND status = 'scheduled')
+      )
     """,
 )
 
@@ -179,9 +199,13 @@ def prepare(connection: sqlite3.Connection) -> None:
         "temp_store = MEMORY",  # o /tmp do container tem só 16 MB
     ):
         _ = fetch(connection, f"PRAGMA {setting}")
-    if not any(column[1] == "anonymized_at" for column in fetch(connection, "PRAGMA table_info(orders)")):
-        message = "O banco ainda não tem a migração 0003. Suba antes a versão atual do site. Nada foi alterado."
-        raise PurgeError(message)
+    columns = {column[1] for column in fetch(connection, "PRAGMA table_info(orders)")}
+    for column, migration in REQUIRED_COLUMNS:
+        if column not in columns:
+            message = (
+                f"O banco ainda não tem a migração {migration}. Suba antes a versão atual do site. Nada foi alterado."
+            )
+            raise PurgeError(message)
 
 
 def select_target(connection: sqlite3.Connection, args: Arguments) -> Report:

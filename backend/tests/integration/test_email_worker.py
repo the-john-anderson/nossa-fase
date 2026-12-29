@@ -9,7 +9,7 @@ import time_machine
 
 from app.application.email_worker import MAX_AGE, EmailOutboxWorker
 from app.domain.errors import EmailDeliveryError
-from app.domain.models import EmailKind, EmailMessage, Order, OutboxEmail
+from app.domain.models import PAYMENT_EMAILS, EmailMessage, Order, OutboxEmail
 from tests.adversarial.support import next_email_at
 from tests.factories import PaymentEventFactory, PlaceOrderFactory
 
@@ -39,7 +39,7 @@ class FakeMail:
         if self.failures:
             raise self.failures.pop()
         self.sent.append(message)
-        if len(self.sent) == len(EmailKind):
+        if len(self.sent) == len(PAYMENT_EMAILS):
             self.delivered.set()
 
 
@@ -64,7 +64,7 @@ async def test_sends_each_email_once(world: World) -> None:
     worker = _worker(world, mail)
     assert await worker.process_due() == 2
     assert await worker.process_due() == 0
-    assert {message.kind for message in mail.sent} == set(EmailKind)
+    assert {message.kind for message in mail.sent} == set(PAYMENT_EMAILS)
 
 
 async def test_retries_with_backoff(world: World) -> None:

@@ -24,20 +24,34 @@ if TYPE_CHECKING:
 
 WEBHOOK_TOKEN: Final = "token-do-contrato-com-mais-de-32-caracteres"
 PLACE_ORDER: Final = "POST /api/orders"
-WITHOUT_INPUT: Final = ("GET /api/health", "GET /api/ready", "GET /api/catalog", "GET /api/admin/summary")
+WITHOUT_INPUT: Final = (
+    "GET /api/health",
+    "GET /api/ready",
+    "GET /api/catalog",
+    "GET /api/admin/summary",
+    "GET /api/admin/refunds",
+)
 WITH_INPUT: Final = (
     "GET /api/mural",
     "GET /api/orders/{order_id}",
     "GET /api/orders/{order_id}/events",
     "GET /api/admin/orders",
     "DELETE /api/admin/orders/{order_id}/personal-data",
+    "DELETE /api/admin/orders/{order_id}/pix-automatic",
     "GET /api/admin/mural",
+    "POST /api/refund-requests",
+    "PATCH /api/admin/refunds/{order_id}",
     "PATCH /api/admin/mural/{entry_id}",
     PLACE_ORDER,
     "POST /api/webhooks/asaas",
     "POST /api/dev/orders/{order_id}/confirm",
 )
-PAYMENTS: Final[tuple[object, ...]] = ({"method": "pix"}, card_payment(), card_payment(installments=2))
+PAYMENTS: Final[tuple[object, ...]] = (
+    {"method": "pix"},
+    {"method": "pix_automatic", "installments": 3},
+    card_payment(),
+    card_payment(installments=2),
+)
 AMOUNTS: Final = st.decimals(min_value=50, max_value=3200, places=2, allow_nan=False).map(str)
 
 
@@ -81,6 +95,7 @@ def operations(tmp_path_factory: pytest.TempPathFactory) -> Generator[dict[str, 
         database_path=tmp_path_factory.mktemp("contrato") / "nossafase.db",
         asaas_webhook_token=SecretStr(WEBHOOK_TOKEN),
         rate_limit_orders=10**6,
+        rate_limit_refunds=10**6,
         rate_limit_requests=10**6,
         sse_max_seconds=0.05,
     )

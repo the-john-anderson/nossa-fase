@@ -1,20 +1,28 @@
-"""O QR Code que faltou volta sozinho: sem segunda cobrança, sem martelar o gateway e sem prender a página."""
+"""O código para pagar que faltou volta sozinho: sem segunda cobrança, sem martelar o gateway e sem prender a página."""
 
 import asyncio
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, override
 from uuid import uuid4
 
 import httpx
 import pytest
 
-from app.application.pix_recovery import RETRY_SECONDS, PixRecovery
+from app.application.code_recovery import RETRY_SECONDS, CodeRecovery
 from app.domain.errors import PaymentAmbiguousError, PaymentUnavailableError, StorageError
-from app.domain.models import ChargeState, OrderStatus
+from app.domain.models import ChargeState, EmailKind, OrderStatus
 from tests.adversarial.support import ScriptedGateway, as_object, order_id_of, place, submit
 from tests.conftest import World, build_world
-from tests.factories import CardPaymentFactory, OrderFactory, PaymentEventFactory, PlaceOrderFactory
+from tests.factories import (
+    CardPaymentFactory,
+    OrderFactory,
+    PaymentEventFactory,
+    PlaceOrderFactory,
+    order_with,
+    two_cards_payment,
+)
 from tests.fake_clock import FakeClock
 
 if TYPE_CHECKING:
@@ -28,14 +36,14 @@ pytestmark = pytest.mark.anyio
 
 @dataclass
 class CodelessGateway(ScriptedGateway):
-    """Cria a cobrança, mas a leitura do QR Code falha; as consultas seguintes já o encontram."""
+    """Cria a cobrança, mas a leitura do QR Code ou da linha do boleto falha; as consultas seguintes já o encontram."""
 
     finds: list[OrderId] = field(default_factory=list)
 
     @override
     async def create_charge(self, order: Order, command: PlaceOrder, *, client_ip: str) -> Charge:
         charge = await super().create_charge(order, command, client_ip=client_ip)
-        return charge.model_copy(update={"pix": None})
+        return charge.model_copy(update={"pix": None, "boleto": None})
 
     @override
     async def find_charge(self, order: Order) -> Charge | None:
@@ -61,7 +69,7 @@ async def guest(shop: World) -> AsyncGenerator[httpx.AsyncClient]:
 
 
 @asynccontextmanager
-async def _running(recovery: PixRecovery) -> AsyncGenerator[None]:
+async def _running(recovery: CodeRecovery) -> AsyncGenerator[None]:
     task = asyncio.create_task(recovery.run())
     try:
         yield
@@ -75,7 +83,7 @@ async def _until_code(shop: World, order_id: OrderId) -> Order:
     async with asyncio.timeout(5):
         while True:
             order = await shop.orders.get(order_id)
-            if order is not None and order.pix is not None:
+            if order is not None and (order.pix or order.boleto) is not None:
                 return order
             await asyncio.sleep(0.005)
 
@@ -85,7 +93,7 @@ async def test_following_the_order_finds_the_code_without_a_second_charge(
 ) -> None:
     created = await submit(guest)
     path = f"/api/orders/{order_id_of(created)}"
-    async with _running(shop.pix_recovery):
+    async with _running(shop.code_recovery):
         for response in (created, await guest.get(path)):
             assert as_object(response)["pix"] is None
         stored = await _until_code(shop, order_id_of(created))
@@ -93,6 +101,24 @@ async def test_following_the_order_finds_the_code_without_a_second_charge(
     assert stored.pix.copy_paste in (await guest.get(path)).text
     assert stored.charge_state is ChargeState.CREATED
     assert len(gateway.attempts) == len(gateway.finds) == 1
+
+
+async def test_following_the_order_finds_the_boleto_and_sends_it_once(
+    guest: httpx.AsyncClient, shop: World, gateway: CodelessGateway
+) -> None:
+    created = await submit(guest, payment={"method": "boleto"})
+    order_id = order_id_of(created)
+    path = f"/api/orders/{order_id}"
+    later = datetime.now(UTC) + timedelta(minutes=1)
+    assert as_object(created)["boleto"] is None
+    assert await shop.outbox.due_emails(now=later, limit=10) == ()
+    async with _running(shop.code_recovery):
+        assert as_object(await guest.get(path))["boleto"] is None
+        stored = await _until_code(shop, order_id)
+    assert stored.boleto is not None
+    assert stored.boleto.digitable_line in (await guest.get(path)).text
+    assert len(gateway.attempts) == len(gateway.finds) == 1
+    assert [email.kind for email in await shop.outbox.due_emails(now=later, limit=10)] == [EmailKind.BOLETO_ISSUED]
 
 
 async def test_a_slow_gateway_holds_neither_the_page_nor_other_orders(
@@ -107,7 +133,7 @@ async def test_a_slow_gateway_holds_neither_the_page_nor_other_orders(
             _ = await answered.wait()
 
     gateway.before_find = stall
-    async with _running(shop.pix_recovery), asyncio.timeout(5):
+    async with _running(shop.code_recovery), asyncio.timeout(5):
         for created in (slow, other):
             assert (await guest.get(f"/api/orders/{order_id_of(created)}")).status_code == 200
         _ = await asked.wait()
@@ -116,7 +142,7 @@ async def test_a_slow_gateway_holds_neither_the_page_nor_other_orders(
         assert waiting.status_code == 200
         assert as_object(waiting)["pix"] is None
         # Uma nova rodada durante a consulta lenta desiste em vez de entrar na fila.
-        await shop.checkout.recover_pix_code(order_id_of(slow))
+        await shop.checkout.recover_payment_code(order_id_of(slow))
         assert gateway.finds.count(order_id_of(slow)) == 1
         answered.set()
         _ = await _until_code(shop, order_id_of(slow))
@@ -132,7 +158,7 @@ async def test_each_order_is_looked_up_once_per_interval(shop: World, gateway: C
 
     gateway.before_find = unavailable
     clock = FakeClock()
-    recovery = PixRecovery(shop.checkout, clock=clock)
+    recovery = CodeRecovery(shop.checkout, clock=clock)
     first, second = await place(shop), await place(shop)
 
     async def follow(order: Order, *, looked_up: bool) -> None:
@@ -168,7 +194,7 @@ async def test_a_failed_lookup_leaves_room_for_the_next(
 
     gateway.before_find = fail
     clock = FakeClock()
-    recovery = PixRecovery(shop.checkout, clock=clock)
+    recovery = CodeRecovery(shop.checkout, clock=clock)
     order = await place(shop)
     async with _running(recovery):
         recovery.request(order)
@@ -178,7 +204,7 @@ async def test_a_failed_lookup_leaves_room_for_the_next(
         clock.now += RETRY_SECONDS
         recovery.request(order)
         _ = await _until_code(shop, order.id)
-    assert "pix_recovery_postponed" in caplog.text
+    assert "code_recovery_postponed" in caplog.text
     assert len(gateway.attempts) == 1
 
 
@@ -188,23 +214,26 @@ async def test_an_ambiguous_charge_unknown_to_the_gateway_stays_as_it_is(shop: W
 
     gateway.before_charge = time_out
     order = await place(shop)
-    await shop.checkout.recover_pix_code(order.id)
+    await shop.checkout.recover_payment_code(order.id)
     assert gateway.finds == [order.id]
     assert await shop.orders.get(order.id) == order
     assert order.charge_state is ChargeState.AMBIGUOUS
     assert len(gateway.attempts) == 1
 
 
-async def test_payment_during_the_lookup_is_kept(shop: World, gateway: CodelessGateway) -> None:
+@pytest.mark.parametrize("method", ["pix", "boleto"])
+async def test_payment_during_the_lookup_is_kept(shop: World, gateway: CodelessGateway, method: str) -> None:
     async def pay_meanwhile(order: Order) -> None:
         assert await shop.payment_events.handle(PaymentEventFactory.build(order_id=order.id)) is OrderStatus.PAID
 
     gateway.before_find = pay_meanwhile
-    order = await place(shop)
-    await shop.checkout.recover_pix_code(order.id)
-    assert await shop.orders.get_status(order.id) is OrderStatus.PAID
+    order = await place(shop, order_with({"method": method}))
+    await shop.checkout.recover_payment_code(order.id)
+    stored = await shop.orders.get(order.id)
+    assert stored is not None
+    assert (stored.status, stored.pix, stored.boleto) == (OrderStatus.PAID, None, None)
     # Pago antes da vez dele na fila: nem consulta.
-    await shop.checkout.recover_pix_code(order.id)
+    await shop.checkout.recover_payment_code(order.id)
     assert gateway.finds == [order.id]
 
 
@@ -213,24 +242,28 @@ async def test_a_stranger_cannot_trigger_a_lookup(
 ) -> None:
     created = await submit(guest)
     guest.cookies.clear()
-    async with _running(shop.pix_recovery):
+    async with _running(shop.code_recovery):
         assert (await guest.get(f"/api/orders/{order_id_of(created)}")).status_code == 404
         await asyncio.sleep(0.02)
-    await shop.checkout.recover_pix_code(OrderFactory.build().id)
+    await shop.checkout.recover_payment_code(OrderFactory.build().id)
     assert gateway.finds == []
 
 
 async def test_orders_that_need_no_code_are_left_alone(shop: World, gateway: CodelessGateway) -> None:
     card = await place(shop, PlaceOrderFactory.build(payment=CardPaymentFactory.build()), key=uuid4())
-    pix = await place(shop)
+    two_cards = await place(shop, order_with(two_cards_payment()))
+    pix, boleto = await place(shop), await place(shop, order_with({"method": "boleto"}))
     settled = [
         card,
+        two_cards,
+        boleto.model_copy(update={"status": OrderStatus.EXPIRED}),
+        boleto.model_copy(update={"boleto": shop.gateway.charges[boleto.id].boleto}),
         pix.model_copy(update={"status": OrderStatus.PAID}),
         pix.model_copy(update={"charge_state": ChargeState.NOT_CHARGED}),
         pix.model_copy(update={"pix": shop.gateway.charges[pix.id].pix}),
     ]
-    async with _running(shop.pix_recovery):
+    async with _running(shop.code_recovery):
         for order in settled:
-            shop.pix_recovery.request(order)
+            shop.code_recovery.request(order)
         await asyncio.sleep(0.02)
     assert gateway.finds == []

@@ -1,11 +1,12 @@
 """Formatos de saída da API (docs/API_CONTRACT.md)."""
 
-from datetime import datetime
-from typing import TYPE_CHECKING, Self
+from datetime import date, datetime
+from typing import TYPE_CHECKING, Self, override
 from uuid import UUID
 
 from app.domain.models import (
     AdminMuralEntry,
+    Boleto,
     Catalog,
     CatalogItem,
     Category,
@@ -13,12 +14,16 @@ from app.domain.models import (
     DomainModel,
     ImmortalOffer,
     ImmortalTier,
+    InstallmentStatus,
     MuralEntry,
     Order,
     OrderStatus,
     PaymentCapabilities,
     PaymentMethod,
+    PixAutoAuthStatus,
     PixCode,
+    RefundProgress,
+    RefundReason,
 )
 from app.domain.money import Money
 from app.domain.pricing import percent_of
@@ -27,6 +32,7 @@ if TYPE_CHECKING:
     from app.application.admin import OrderPage
     from app.application.checkout import OrderLimits
     from app.application.mural import AdminMuralPage, MuralPage
+    from app.application.refunds import RefundBoard
 
 
 class Status(DomainModel):
@@ -78,6 +84,83 @@ class OrderLineView(DomainModel):
     overkill: bool
 
 
+class RefundView(DomainModel):
+    state: RefundProgress
+    requested_at: datetime
+
+    @classmethod
+    def build(cls, order: Order) -> Self | None:
+        if order.refund is None or order.refund_progress is None:
+            return None
+        return cls(state=order.refund_progress, requested_at=order.refund.requested_at)
+
+
+class RefundAnswer(DomainModel):
+    method: PaymentMethod
+    refund: RefundView | None
+
+    @classmethod
+    def build(cls, order: Order) -> Self:
+        return cls(method=order.method, refund=RefundView.build(order))
+
+
+class CardShareView(DomainModel):
+    """Quanto vai em cada um dos dois cartões. Nenhum dado do cartão."""
+
+    amount: Money
+    installments: int
+
+    @classmethod
+    def build(cls, order: Order) -> tuple[Self, ...]:
+        return tuple(cls(amount=card.amount, installments=card.installments) for card in order.cards)
+
+
+class OrderInstallmentView(DomainModel):
+    number: int
+    amount: Money
+    due_date: date
+    status: InstallmentStatus
+    paid_at: datetime | None
+
+
+class PixAutomaticView(DomainModel):
+    status: PixAutoAuthStatus
+    first_amount: Money
+    installment_amount: Money
+    installments_paid: int
+    paid_amount: Money
+    start_date: date
+    finish_date: date
+    next_due_date: date | None
+    installments: tuple[OrderInstallmentView, ...]
+
+    @classmethod
+    def build(cls, order: Order) -> Self | None:
+        plan = order.pix_automatic
+        if plan is None:
+            return None
+        return cls(
+            status=plan.status,
+            first_amount=plan.first_amount,
+            installment_amount=plan.installment_amount,
+            installments_paid=plan.paid_count,
+            paid_amount=plan.paid_amount,
+            start_date=plan.start_date,
+            finish_date=plan.finish_date,
+            next_due_date=plan.next_due_date,
+            installments=tuple(
+                OrderInstallmentView(
+                    number=inst.number,
+                    amount=inst.amount,
+                    due_date=inst.due_date,
+                    status=inst.status,
+                    paid_at=inst.paid_at,
+                )
+                for inst in plan.installments
+            ),
+        )
+
+
 class OrderView(DomainModel):
     id: UUID
     status: OrderStatus
@@ -89,8 +172,12 @@ class OrderView(DomainModel):
     lines: tuple[OrderLineView, ...]
     immortal_tier: ImmortalTier
     pix: PixCode | None
+    boleto: Boleto | None
+    cards: tuple[CardShareView, ...]
+    pix_automatic: PixAutomaticView | None
     created_at: datetime
     paid_at: datetime | None
+    refund: RefundView | None
 
     @classmethod
     def build(cls, order: Order) -> Self:
@@ -108,8 +195,12 @@ class OrderView(DomainModel):
             ),
             immortal_tier=order.immortal_tier,
             pix=order.pix if order.status is OrderStatus.PENDING else None,
+            boleto=order.boleto if order.status is OrderStatus.PENDING else None,
+            cards=CardShareView.build(order),
+            pix_automatic=PixAutomaticView.build(order),
             created_at=order.created_at,
             paid_at=order.paid_at,
+            refund=RefundView.build(order),
         )
 
 
@@ -130,6 +221,25 @@ class AdminOrderLineView(DomainModel):
     percent: str
 
 
+class AdminRefundView(RefundView):
+    reason: RefundReason | None
+    comment: str | None
+    closed_at: datetime | None
+
+    @override
+    @classmethod
+    def build(cls, order: Order) -> Self | None:
+        if order.refund is None or order.refund_progress is None:
+            return None
+        return cls(
+            state=order.refund_progress,
+            requested_at=order.refund.requested_at,
+            reason=order.refund.reason,
+            comment=order.refund.comment,
+            closed_at=order.refund.closed_at,
+        )
+
+
 class AdminOrderView(DomainModel):
     id: UUID
     status: OrderStatus
@@ -147,6 +257,11 @@ class AdminOrderView(DomainModel):
     privacy_version: str | None
     privacy_accepted_at: datetime | None
     anonymized_at: datetime | None
+    cards: tuple[CardShareView, ...]
+    pix_automatic: PixAutomaticView | None
+    # Códigos das cobranças no gateway, para achá-las no painel dele. São dois no pagamento com dois cartões.
+    charge_ids: tuple[str, ...]
+    refund: AdminRefundView | None
 
     @classmethod
     def build(cls, order: Order) -> Self:
@@ -175,6 +290,10 @@ class AdminOrderView(DomainModel):
             privacy_version=order.privacy_version,
             privacy_accepted_at=order.privacy_accepted_at,
             anonymized_at=order.anonymized_at,
+            cards=CardShareView.build(order),
+            pix_automatic=PixAutomaticView.build(order),
+            charge_ids=order.charge_ids,
+            refund=AdminRefundView.build(order),
         )
 
 
@@ -185,6 +304,18 @@ class AdminOrdersView(DomainModel):
     @classmethod
     def build(cls, page: OrderPage) -> Self:
         return cls(orders=tuple(AdminOrderView.build(order) for order in page.orders), next_before=page.next_before)
+
+
+class AdminRefundsView(DomainModel):
+    open: tuple[AdminOrderView, ...]
+    finished: tuple[AdminOrderView, ...]
+
+    @classmethod
+    def build(cls, board: RefundBoard) -> Self:
+        return cls(
+            open=tuple(AdminOrderView.build(order) for order in board.open),
+            finished=tuple(AdminOrderView.build(order) for order in board.finished),
+        )
 
 
 class AdminMuralView(DomainModel):
@@ -198,3 +329,7 @@ class AdminMuralView(DomainModel):
 
 class HideEntry(DomainModel):
     hidden: bool
+
+
+class CloseRefund(DomainModel):
+    closed: bool

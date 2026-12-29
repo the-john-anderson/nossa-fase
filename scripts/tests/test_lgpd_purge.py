@@ -35,7 +35,10 @@ CARD: Final = "0198a5b2-2222-7000-8000-000000000002"
 PENDING: Final = "0198a5b2-3333-7000-8000-000000000003"
 ERASED: Final = "0198a5b2-4444-7000-8000-000000000004"
 LEGACY: Final = "0198a5b2-5555-7000-8000-000000000005"
+PIX_AUTOMATIC: Final = "0198a5b2-8888-7000-8000-000000000008"
 UNKNOWN: Final = "0198a5b2-9999-7000-8000-000000000009"
+# O código do cliente no Asaas que `plant_pix_automatic` grava.
+CUSTOMER: Final = f"cus_{PIX_AUTOMATIC}"
 
 # 24/11/2027 às 23:59 e 25/11/2027 à meia-noite, em Brasília.
 DAY_BEFORE: Final = datetime(2027, 11, 25, 2, 59, tzinfo=UTC)
@@ -72,7 +75,34 @@ INSERT_RELATED: Final = (
     INSERT INTO email_outbox (id, order_id, kind, status, next_attempt_at, created_at)
     VALUES ('email-' || :id, :id, 'guest_receipt', 'sent', '2027-02-01T12:05:00+00:00', '2027-02-01T12:05:00+00:00')
     """,
+    """
+    INSERT INTO refund_requests (order_id, state, reason, comment, requested_at)
+    VALUES (:id, 'awaiting_couple', 'other', :mark || 'comentario', '2027-02-02T12:00:00+00:00')
+    """,
 )
+
+INSERT_PIX_AUTOMATIC: Final = """
+INSERT INTO orders (
+    id, status, charge_state, nickname, message, immortal_tier, gifts_cents, immortal_cents, method, installments,
+    payer_name, payer_email, gateway_payment_id, pix_qr_code, pix_copy_paste, pix_expires_at, idempotency_key,
+    fingerprint, created_at, paid_at, privacy_version, privacy_accepted_at, pix_auto_auth_id, pix_auto_status,
+    pix_auto_conciliation_id, pix_auto_customer_id, pix_auto_start_date, pix_auto_finish_date, pix_auto_first_cents,
+    pix_auto_installment_cents
+) VALUES (
+    :id, :status, 'created', :mark || 'apelido', :mark || 'recado', 'common', 30000, 100, 'pix_automatic', 3,
+    :mark || 'nome', :mark || 'email', 'auth_' || :id, :mark || 'qr', :mark || 'payload',
+    '2027-02-02T12:00:00+00:00', 'chave-' || :id, :mark || 'assinatura', '2027-02-01T12:00:00+00:00', :paid_at,
+    '2026-12-28', '2027-02-01T12:00:00+00:00', 'auth_' || :id, :auth_status, 'conc_' || :id, 'cus_' || :id,
+    '2027-03-01', '2027-04-11', 10034, 10033
+)
+"""
+INSERT_INSTALLMENTS: Final = """
+INSERT INTO order_installments (order_id, number, amount_cents, due_date, status, payment_id, paid_at)
+VALUES
+    (:id, 1, 10034, '2027-02-01', :first, 'pay_p1_' || :id, :paid_at),
+    (:id, 2, 10033, '2027-03-01', :second, NULL, NULL),
+    (:id, 3, 10033, '2027-04-01', :third, NULL, NULL)
+"""
 
 COUNT_RELATED: Final = """
 SELECT (SELECT count(*) FROM mural_entries), (SELECT count(*) FROM order_tokens), (SELECT count(*) FROM email_outbox)
@@ -126,6 +156,24 @@ class Site:
         )
         for statement in INSERT_RELATED:
             _ = self.rows(statement, {"id": order_id, "mark": mark})
+
+    def plant_pix_automatic(self, status: str, auth_status: str, installments: tuple[str, str, str]) -> None:
+        """Cria um pedido de Pix Automático em 3x, com a situação dada em cada parcela."""
+        mark = f"{MARK}{PIX_AUTOMATIC}:"
+        first, second, third = installments
+        paid_at = None if status == "pending" else "2027-02-01T12:05:00+00:00"
+        order: dict[str, object] = {"id": PIX_AUTOMATIC, "mark": mark}
+        _ = self.rows(INSERT_PIX_AUTOMATIC, {**order, "status": status, "auth_status": auth_status, "paid_at": paid_at})
+        for statement in INSERT_RELATED:
+            _ = self.rows(statement, order)
+        _ = self.rows(
+            INSERT_INSTALLMENTS,
+            {"id": PIX_AUTOMATIC, "first": first, "second": second, "third": third, "paid_at": paid_at},
+        )
+
+    def customer_code(self) -> object:
+        """O código do cliente no Asaas que ficou no pedido de Pix Automático."""
+        return self.rows("SELECT pix_auto_customer_id FROM orders WHERE id = :id", {"id": PIX_AUTOMATIC})[0][0]
 
     def bytes_on_disk(self) -> bytes:
         """O banco e o -wal, crus."""
@@ -202,6 +250,9 @@ def test_general_purge_leaves_only_pending_orders(site: Site, capsys: pytest.Cap
     assert run(site, "--include-pending") == EXIT_OK
     assert site.personal_data_left() == set()
     assert site.rows(COUNT_RELATED) == [(0, 0, 0)]
+    # O pedido de devolução fica sem o texto: apagar a linha faria um estorno em andamento ser esquecido.
+    refunds = site.rows("SELECT DISTINCT state, reason, comment FROM refund_requests")
+    assert refunds == [("awaiting_couple", None, None)]
     assert MARK not in capsys.readouterr().out
 
 
@@ -305,13 +356,18 @@ def test_wal_is_truncated_before_vacuum_even_when_vacuum_fails(
     assert wal.read_bytes() == b""
 
 
-def test_old_schema_is_explained(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """Banco de antes da migração 0003: não há o que atualizar, e a mensagem diz o que fazer."""
+@pytest.mark.parametrize("missing", ["0003", "0007"])
+def test_old_schema_is_explained(missing: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Banco de antes de uma migração de que o expurgo depende: a mensagem diz qual falta, e nada muda."""
     path = tmp_path / "antigo.db"
     with closing(sqlite3.connect(path)) as connection:
-        _ = connection.executescript((MIGRATIONS / "0001_initial.sql").read_text(encoding="utf-8"))
+        for migration in sorted(MIGRATIONS.glob("*.sql")):
+            if migration.name < missing:
+                _ = connection.executescript(migration.read_text(encoding="utf-8"))
+    before = path.read_bytes()
     assert main(["--db", str(path)], now=DEADLINE) == EXIT_ERROR
-    assert "migração 0003" in capsys.readouterr().err
+    assert f"não tem a migração {missing}." in capsys.readouterr().err
+    assert path.read_bytes() == before
 
 
 def test_runs_from_standard_input_with_the_standard_library(site: Site) -> None:
@@ -327,3 +383,174 @@ def test_runs_from_standard_input_with_the_standard_library(site: Site) -> None:
     assert (result.returncode, result.stderr) == (EXIT_OK, "")
     assert "dados pessoais apagados" in result.stdout
     assert PAID not in site.personal_data_left()
+
+
+def test_single_two_cards_order_purge_retains_order_cards(site: Site, capsys: pytest.CaptureFixture[str]) -> None:
+    """Expurgar um pedido em dois cartões apaga os dados pessoais e preserva valores e códigos em order_cards."""
+    order_id = "0198a5b2-6666-7000-8000-000000000006"
+    mark = f"{MARK}{order_id}:"
+    _ = site.rows(
+        """
+        INSERT INTO orders (
+            id, status, charge_state, nickname, message, immortal_tier, gifts_cents, immortal_cents, method,
+            installments, payer_name, payer_email, gateway_payment_id, idempotency_key, fingerprint, created_at,
+            paid_at, privacy_version, privacy_accepted_at
+        ) VALUES (
+            :id, 'paid', 'created', :mark || 'apelido', :mark || 'recado', 'common', 32000, 100, 'two_cards',
+            1, :mark || 'nome', :mark || 'email', 'pay_card_1', 'chave-' || :id, :mark || 'assinatura',
+            '2027-02-01T12:00:00+00:00', '2027-02-01T12:05:00+00:00', '2026-12-28', '2027-02-01T12:00:00+00:00'
+        )
+        """,
+        {"id": order_id, "mark": mark},
+    )
+    for statement in INSERT_RELATED:
+        _ = site.rows(statement, {"id": order_id, "mark": mark})
+    _ = site.rows(
+        """
+        INSERT INTO order_cards (order_id, position, amount_cents, installments, payment_id, installment_id)
+        VALUES (:id, 1, 20000, 1, 'pay_card_1', NULL), (:id, 2, 12100, 3, 'pay_card_2', 'ins_card_2')
+        """,
+        {"id": order_id},
+    )
+    assert f"{MARK}{order_id}".encode() in site.bytes_on_disk()
+
+    assert run(site, "--order", order_id, now=DAY_BEFORE) == EXIT_OK
+    assert MARK not in capsys.readouterr().out
+    assert f"{MARK}{order_id}".encode() not in site.bytes_on_disk()
+
+    erased = site.rows(
+        "SELECT payer_name, payer_email, nickname, message, fingerprint, anonymized_at FROM orders WHERE id = :id",
+        {"id": order_id},
+    )
+    assert erased == [(None, None, None, None, "", "2027-11-25T02:59:00.000000+00:00")]
+    cards = site.rows(
+        "SELECT position, amount_cents, installments, payment_id, installment_id FROM order_cards "
+        "WHERE order_id = :id ORDER BY position",
+        {"id": order_id},
+    )
+    assert cards == [(1, 20000, 1, "pay_card_1", None), (2, 12100, 3, "pay_card_2", "ins_card_2")]
+    assert site.rows("PRAGMA integrity_check") == [("ok",)]
+    assert site.rows("PRAGMA foreign_key_check") == []
+
+
+def test_single_boleto_order_purge_clears_boleto_codes(site: Site, capsys: pytest.CaptureFixture[str]) -> None:
+    """Expurgar um pedido de boleto limpa linha digitável, código de barras e vencimento das tabelas e do disco."""
+    order_id = "0198a5b2-7777-7000-8000-000000000007"
+    mark = f"{MARK}{order_id}:"
+    line = "46191110000000000000000000000000198765000032100"
+    barcode = "46191987650000321001110000000000000000000000"
+    _ = site.rows(
+        """
+        INSERT INTO orders (
+            id, status, charge_state, nickname, message, immortal_tier, gifts_cents, immortal_cents, method,
+            installments, payer_name, payer_email, gateway_payment_id, boleto_line, boleto_barcode, boleto_due_date,
+            idempotency_key, fingerprint, created_at, privacy_version, privacy_accepted_at
+        ) VALUES (
+            :id, 'expired', 'created', :mark || 'apelido', :mark || 'recado', 'common', 32000, 100, 'boleto',
+            1, :mark || 'nome', :mark || 'email', 'pay_boleto_1', :line, :barcode, '2027-02-08',
+            'chave-' || :id, :mark || 'assinatura', '2027-02-01T12:00:00+00:00',
+            '2026-12-28', '2027-02-01T12:00:00+00:00'
+        )
+        """,
+        {"id": order_id, "mark": mark, "line": line, "barcode": barcode},
+    )
+    for statement in INSERT_RELATED:
+        _ = site.rows(statement, {"id": order_id, "mark": mark})
+    before = site.bytes_on_disk()
+    for needle in (f"{MARK}{order_id}", line, barcode):
+        assert needle.encode() in before
+
+    assert run(site, "--order", order_id, now=DAY_BEFORE) == EXIT_OK
+    assert MARK not in capsys.readouterr().out
+    after = site.bytes_on_disk()
+    for needle in (f"{MARK}{order_id}", line, barcode):
+        assert needle.encode() not in after
+
+    erased = site.rows(
+        """
+        SELECT status, method, gifts_cents, gateway_payment_id, boleto_line, boleto_barcode, boleto_due_date,
+               payer_name, payer_email, anonymized_at
+        FROM orders WHERE id = :id
+        """,
+        {"id": order_id},
+    )
+    assert erased == [
+        (
+            "expired",
+            "boleto",
+            32000,
+            "pay_boleto_1",
+            None,
+            None,
+            None,
+            None,
+            None,
+            "2027-11-25T02:59:00.000000+00:00",
+        )
+    ]
+    assert site.rows("PRAGMA integrity_check") == [("ok",)]
+    assert site.rows("PRAGMA foreign_key_check") == []
+
+
+def test_pix_automatic_purge_keeps_the_installments(site: Site, capsys: pytest.CaptureFixture[str]) -> None:
+    """Saem os dados pessoais e o QR Code. Ficam a autorização, o cronograma e, para cobrar o resto, o cliente."""
+    site.plant_pix_automatic("paid", "active", ("paid", "scheduled", "scheduled"))
+    assert run(site, "--order", PIX_AUTOMATIC, now=DAY_BEFORE) == EXIT_OK
+    assert MARK not in capsys.readouterr().out
+    assert f"{MARK}{PIX_AUTOMATIC}".encode() not in site.bytes_on_disk()
+
+    kept = site.rows(
+        """
+        SELECT payer_name, payer_email, pix_qr_code, pix_copy_paste, pix_expires_at, pix_auto_customer_id,
+               pix_auto_auth_id, pix_auto_status, pix_auto_first_cents, pix_auto_installment_cents
+        FROM orders WHERE id = :id
+        """,
+        {"id": PIX_AUTOMATIC},
+    )
+    assert kept == [(None, None, None, None, None, CUSTOMER, f"auth_{PIX_AUTOMATIC}", "active", 10034, 10033)]
+    installments = site.rows(
+        "SELECT number, amount_cents, due_date, status FROM order_installments WHERE order_id = :id ORDER BY number",
+        {"id": PIX_AUTOMATIC},
+    )
+    assert installments == [
+        (1, 10034, "2027-02-01", "paid"),
+        (2, 10033, "2027-03-01", "scheduled"),
+        (3, 10033, "2027-04-01", "scheduled"),
+    ]
+    assert site.rows("PRAGMA integrity_check") == [("ok",)]
+    assert site.rows("PRAGMA foreign_key_check") == []
+
+
+@pytest.mark.parametrize(
+    ("status", "auth_status", "installments"),
+    [
+        pytest.param("paid", "active", ("paid", "paid", "created"), id="todas-as-parcelas-criadas"),
+        pytest.param("paid", "cancelled", ("paid", "scheduled", "scheduled"), id="autorizacao-encerrada"),
+        pytest.param("refunded", "active", ("refunded", "scheduled", "scheduled"), id="pedido-devolvido"),
+        pytest.param("pending", "created", ("created", "scheduled", "scheduled"), id="nunca-pago"),
+    ],
+)
+def test_customer_code_goes_when_there_is_nothing_left_to_charge(
+    site: Site, status: str, auth_status: str, installments: tuple[str, str, str]
+) -> None:
+    """Falta uma das três condições (pago, ativo e parcela por criar): o código sai, também dos bytes."""
+    site.plant_pix_automatic(status, auth_status, installments)
+    assert CUSTOMER.encode() in site.bytes_on_disk()
+    assert run(site, "--include-pending") == EXIT_OK
+    assert site.customer_code() is None
+    assert CUSTOMER.encode() not in site.bytes_on_disk()
+
+
+@pytest.mark.parametrize("scope", [(), ("--order", PIX_AUTOMATIC)], ids=["geral", "um-pedido"])
+def test_customer_code_kept_before_goes_in_a_later_run(site: Site, scope: tuple[str, ...]) -> None:
+    """O pedido já anonimizado perde o código assim que a última parcela é criada. A data do expurgo não muda."""
+    site.plant_pix_automatic("paid", "active", ("paid", "paid", "scheduled"))
+    assert run(site, "--order", PIX_AUTOMATIC, now=DAY_BEFORE) == EXIT_OK
+    assert site.customer_code() == CUSTOMER
+
+    _ = site.rows("UPDATE order_installments SET status = 'created' WHERE status = 'scheduled'")
+    assert run(site, "--include-pending", *scope) == EXIT_OK
+    assert site.customer_code() is None
+    assert CUSTOMER.encode() not in site.bytes_on_disk()
+    erased_at = site.rows("SELECT anonymized_at FROM orders WHERE id = :id", {"id": PIX_AUTOMATIC})
+    assert erased_at == [("2027-11-25T02:59:00.000000+00:00",)]

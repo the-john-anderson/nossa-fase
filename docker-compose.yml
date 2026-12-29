@@ -31,6 +31,7 @@ services:
       NOSSAFASE_TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
       # Folga para testar à vontade: aqui todos os pedidos saem do mesmo IP. Em produção vale o padrão do app.
       NOSSAFASE_RATE_LIMIT_ORDERS: "1000"
+      NOSSAFASE_RATE_LIMIT_REFUNDS: "1000"
       NOSSAFASE_RATE_LIMIT_REQUESTS: "10000"
     volumes:
       - data:/data

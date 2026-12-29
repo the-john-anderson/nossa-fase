@@ -11,11 +11,14 @@ from app.api.order_events import MEDIA_TYPE, OrderEventsResponse
 from app.api.schemas import OrderView
 from app.api.services import Services
 from app.domain.errors import IdempotencyKeyMissingError
-from app.domain.models import OrderId, PlaceOrder
+from app.domain.models import OrderId, PaymentMethod, PlaceOrder
 from app.infra.request_context import current_request_context
 
 _COOKIE: Final = "order_token"
-_COOKIE_MAX_AGE: Final = 7 * 24 * 60 * 60
+_DAY: Final = 24 * 60 * 60
+_COOKIE_MAX_AGE: Final = 7 * _DAY
+# O banco pode confirmar o boleto muitos dias depois do vencimento.
+_BOLETO_COOKIE_MAX_AGE: Final = 30 * _DAY
 _commands: TypeAdapter[PlaceOrder] = TypeAdapter(PlaceOrder)
 
 OrderToken = Annotated[str | None, Cookie(include_in_schema=False)]
@@ -48,7 +51,7 @@ def build_orders_router(services: Services) -> APIRouter:
         response.set_cookie(
             _COOKIE,
             placed.token,
-            max_age=_COOKIE_MAX_AGE,
+            max_age=_BOLETO_COOKIE_MAX_AGE if placed.order.method is PaymentMethod.BOLETO else _COOKIE_MAX_AGE,
             path=f"/api/orders/{placed.order.id}",
             secure=services.options.cookie_secure,
             httponly=True,
@@ -59,7 +62,7 @@ def build_orders_router(services: Services) -> APIRouter:
     @router.get("/{order_id}", openapi_extra=requires(ORDER_TOKEN), responses=follow_errors)
     async def get_order(order_id: UUID, order_token: OrderToken = None) -> OrderView:
         order = await services.order_queries.get(OrderId(order_id), order_token)
-        services.pix_recovery.request(order)
+        services.code_recovery.request(order)
         return OrderView.build(order)
 
     @router.get(

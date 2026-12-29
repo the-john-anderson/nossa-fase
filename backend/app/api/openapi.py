@@ -3,8 +3,8 @@
 from typing import TYPE_CHECKING, Final, cast
 
 from app.api.problems import PROBLEM_MEDIA_TYPE, STATUS_BY_SLUG, TITLES
-from app.api.schemas import HideEntry
-from app.domain.models import PlaceOrder
+from app.api.schemas import CloseRefund, HideEntry
+from app.domain.models import AskRefund, PlaceOrder
 from app.infra.payments.asaas_schemas import AsaasWebhook
 
 if TYPE_CHECKING:
@@ -56,7 +56,9 @@ _IDEMPOTENCY_KEY: Final[list[JsonObject]] = [
 ]
 _JSON_BODIES: Final = (
     ("/api/orders", "post", PlaceOrder),
+    ("/api/refund-requests", "post", AskRefund),
     ("/api/admin/mural/{entry_id}", "patch", HideEntry),
+    ("/api/admin/refunds/{order_id}", "patch", CloseRefund),
     ("/api/webhooks/asaas", "post", AsaasWebhook),
 )
 

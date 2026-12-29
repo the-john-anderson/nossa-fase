@@ -34,6 +34,7 @@ _ROUTES: Final = {
     f"POST {_ASAAS}/customers": "customers",
     f"POST {_ASAAS}/payments": "payments",
     f"GET {_ASAAS}/payments": "search",
+    f"POST {_ASAAS}/payments/pay_1/refund": "refund",
     f"GET {_ASAAS}/payments/pay_1/pixQrCode": "qr_code",
     "POST https://api.resend.com/emails": "emails",
 }
@@ -60,6 +61,7 @@ def production_settings(tmp_path: Path, **changes: object) -> Settings:
         "trusted_proxies": "10.0.0.0/8",
         # Os testes de limite baixam estes valores; os outros disparam muitas requisições do mesmo IP.
         "rate_limit_orders": 1000,
+        "rate_limit_refunds": 1000,
         "rate_limit_requests": 10_000,
     }
     return Settings.model_validate(values | changes)
@@ -71,6 +73,7 @@ def _default_answers() -> dict[str, Reply]:
         "customers": reply(200, {"id": "cus_1"}),
         "payments": reply(200, {"id": "pay_1"}),
         "search": reply(200, {"data": []}),
+        "refund": reply(200, {"id": "pay_1", "status": "REFUNDED"}),
         "qr_code": reply(200, QR_CODE),
         "emails": reply(200, {"id": "email_1"}),
     }
@@ -83,6 +86,7 @@ class Network:
     answers: dict[str, Reply] = field(default_factory=_default_answers)
     requests: list[httpx.Request] = field(default_factory=list)
     emails: asyncio.Queue[httpx.Request] = field(default_factory=asyncio.Queue)
+    refund_asked: asyncio.Event = field(default_factory=asyncio.Event)
 
     def sent(self, name: str) -> list[httpx.Request]:
         return [request for request in self.requests if _ROUTES.get(_route(request)) == name]
@@ -92,6 +96,8 @@ class Network:
         name = _ROUTES[_route(request)]
         if name == "emails":
             await self.emails.put(request)
+        elif name == "refund":
+            self.refund_asked.set()
         answer = self.answers[name]
         if isinstance(answer, Exception):
             raise answer

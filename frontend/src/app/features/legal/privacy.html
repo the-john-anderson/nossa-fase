@@ -24,7 +24,8 @@
       <li>Não há cookies de publicidade, de análise de audiência nem de rastreamento.</li>
       <li>
         Os dados pessoais ficam guardados até {{ retentionDeadline }}, {{ retentionDays }} dias
-        depois da festa. Em seguida, são apagados do site.
+        depois da festa. Em seguida, são apagados do site. A única exceção, um código do Pix
+        Automático, está na seção 4.
       </li>
     </ul>
   </section>
@@ -58,8 +59,10 @@
 
     <h3>O que é obrigatório</h3>
     <p>
-      Nome completo e CPF, porque o Asaas não emite a cobrança sem eles, e e-mail, para enviar o
-      recibo. Sem esses três dados não é possível pagar. Apelido e recado são opcionais.
+      Nome completo e CPF, porque o Asaas não emite a cobrança nem a autorização de Pix Automático
+      sem eles, e e-mail, para enviar o recibo, o boleto e os avisos do pagamento (como pagamento
+      desfeito ou interrupção do Pix Automático). Sem esses três dados não é possível pagar. Apelido
+      e recado são opcionais.
     </p>
 
     <h3>O que fica público</h3>
@@ -78,8 +81,9 @@
     <p>
       Um filtro recusa recados com links, código HTML ou caracteres invisíveis. O site também limita
       o número de pedidos por endereço IP e pausa o cartão quando há muitas recusas seguidas. A
-      análise de fraude do cartão é feita pelo Asaas. Se achar que foi barrado por engano, escreva
-      para o canal de atendimento, e nós revemos o caso (LGPD, art. 20).
+      análise de fraude do cartão é feita pelo Asaas. O pedido de devolução de um pagamento no
+      cartão é atendido sem análise, com o estorno do valor inteiro. Se achar que foi barrado por
+      engano, escreva para o canal de atendimento, e nós revemos o caso (LGPD, art. 20).
     </p>
   </section>
 
@@ -103,8 +107,9 @@
       </p>
       <ul>
         <li>
-          <strong>Forma e finalidade:</strong> envio do recibo e do aviso aos noivos, pelo Resend;
-          entrega e proteção do site, pela Cloudflare.
+          <strong>Forma e finalidade:</strong> envio do recibo, do boleto, do aviso de pagamento
+          desfeito, do aviso de interrupção do Pix Automático, dos avisos sobre devolução e dos
+          avisos aos noivos, pelo Resend; entrega e proteção do site, pela Cloudflare.
         </li>
         <li>
           <strong>Destino:</strong> Estados Unidos. A Cloudflare usa também servidores em outros
@@ -136,7 +141,8 @@
       No site, os dados pessoais ficam até <strong>{{ retentionDeadline }}</strong>,
       {{ retentionDays }} dias depois da festa. É o tempo para manter o mural no ar, tratar de
       estornos e conferir as contas. Se você pedir, apagamos antes. Pedido que não foi pago é
-      apagado por inteiro em 30 dias.
+      apagado por inteiro em 30 dias. O código Pix e a linha do boleto saem assim que o pedido é
+      pago, recusado ou vence.
     </p>
 
     <h3>Depois do prazo</h3>
@@ -146,14 +152,23 @@
         ficam arquivados no site.
       </li>
       <li>
-        <strong>Também apagamos</strong> nome, e-mail, apelido, código Pix, assinatura do envio,
-        credencial de acompanhamento e fila de e-mails de cada pedido.
+        <strong>Também apagamos</strong> nome, e-mail, apelido, código de cliente no Asaas,
+        assinatura do envio, credencial de acompanhamento, fila de e-mails e motivo e comentário da
+        devolução de cada pedido.
       </li>
       <li>
-        <strong>Continuam, sem o seu nome,</strong> os presentes, os valores, a forma de pagamento,
-        as datas, o registro do aceite e o código da cobrança, para a conferência das contas e as
-        obrigações fiscais. Enquanto o Asaas guardar os registros dele, os noivos ainda conseguem,
-        por esse código, localizar o pagamento na conta do Asaas.
+        <strong>Uma exceção, no Pix Automático:</strong> se o pedido está pago, a autorização está
+        ativa e ainda há parcela por criar, o código de cliente no Asaas fica até a última parcela
+        ser criada ou a autorização acabar. Sem ele não dá para cobrar as parcelas que você
+        autorizou. Depois, sai sozinho. Esse código não identifica você fora do Asaas. A regra é a
+        mesma se você pedir para apagar os dados antes do prazo.
+      </li>
+      <li>
+        <strong>Continuam, sem o seu nome,</strong> os presentes, os valores, inclusive o de cada
+        cartão e o cronograma do Pix Automático, a forma de pagamento, as parcelas, as datas, o
+        registro do aceite e o código da cobrança ou da autorização, para a conferência das contas e
+        as obrigações fiscais. Enquanto o Asaas guardar os registros dele, os noivos ainda
+        conseguem, por esse código, localizar o pagamento na conta do Asaas.
       </li>
     </ul>
 
@@ -198,8 +213,8 @@
       Cloudflare, que os convidados não recebem.
     </p>
     <p>
-      Você pode apagar tudo isso nas configurações do navegador. Se houver um Pix em andamento,
-      deixará de ver a tela desse pedido.
+      Você pode apagar tudo isso nas configurações do navegador. Se houver um pagamento em
+      andamento, deixará de ver a tela desse pedido.
     </p>
   </section>
 

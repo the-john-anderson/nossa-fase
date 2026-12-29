@@ -14,6 +14,7 @@ from app.api.problems import install_error_handlers
 from app.api.routers.admin import build_admin_router
 from app.api.routers.orders import build_dev_router, build_orders_router
 from app.api.routers.public import build_public_router
+from app.api.routers.refunds import build_admin_refunds_router, build_refunds_router
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -42,7 +43,9 @@ def create_app(services: Services) -> FastAPI:
     install_error_handlers(app)
     app.include_router(build_public_router(services), prefix="/api")
     app.include_router(build_orders_router(services), prefix="/api")
+    app.include_router(build_refunds_router(services), prefix="/api")
     app.include_router(build_admin_router(services), prefix="/api")
+    app.include_router(build_admin_refunds_router(services), prefix="/api")
     if options.dev_routes_enabled:
         app.include_router(build_dev_router(services), prefix="/api")
     if options.docs_enabled:

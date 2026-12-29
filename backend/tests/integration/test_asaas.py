@@ -15,13 +15,14 @@ from app.domain.errors import (
     PaymentAmbiguousError,
     PaymentDeclinedError,
     PaymentUnavailableError,
+    RefundRefusedError,
 )
 from app.domain.models import Order, PaymentEventKind, PaymentMethod, PlaceOrder
 from app.infra.config import SplitRule
 from app.infra.payments.asaas import AsaasPaymentGateway
 from app.infra.payments.asaas_webhook import parse_webhook
 from tests.factories import VALID_CARD, VALID_CPF, CardPaymentFactory, OrderFactory, PlaceOrderFactory
-from tests.fake_http import FakeHttp, Reply, body_of, errors, number_text, reply
+from tests.fake_http import BANK_REFUSAL, FakeHttp, Reply, bank_refusal, body_of, errors, number_text, reply
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -33,6 +34,8 @@ pytestmark = pytest.mark.anyio
 CUSTOMERS: Final = "POST /v3/customers"
 PAYMENTS: Final = "POST /v3/payments"
 SEARCH: Final = "GET /v3/payments"
+REFUND: Final = "POST /v3/payments/pay_1/refund"
+REFUND_INSTALLMENTS: Final = "POST /v3/installments/ins_1/refund"
 QR_CODE: Final = "GET /v3/payments/pay_1/pixQrCode"
 API_KEY: Final = "chave-de-teste-do-asaas"
 IP: Final = "203.0.113.7"
@@ -71,6 +74,8 @@ def _checkout(
             PAYMENTS: [replies.get("payments", reply(200, {"id": "pay_1", "installment": None, "value": 321}))],
             SEARCH: [replies.get("search", reply(200, {"data": []}))],
             QR_CODE: [replies.get("qr_code", reply(200, QR_BODY))],
+            REFUND: [replies.get("refund", reply(200, {"id": "pay_1", "status": "REFUNDED"}))],
+            REFUND_INSTALLMENTS: [replies.get("refund", reply(200, {"id": "ins_1"}))],
         }
     )
     gateway = AsaasPaymentGateway(
@@ -201,6 +206,40 @@ async def test_card_declines(capabilities: PaymentCapabilities, code: str) -> No
     checkout = _checkout(capabilities, installments=1, payments=errors(code))
     with pytest.raises(PaymentDeclinedError):
         _ = await checkout.charge()
+
+
+async def test_card_decline_without_a_description(capabilities: PaymentCapabilities) -> None:
+    answer = reply(400, {"errors": [{"code": "invalid_creditCard", "description": None}]})
+    checkout = _checkout(capabilities, installments=1, payments=answer)
+    with pytest.raises(PaymentDeclinedError):
+        _ = await checkout.charge()
+
+
+async def test_bank_refusal_comes_with_a_generic_code(
+    capabilities: PaymentCapabilities, caplog: pytest.LogCaptureFixture
+) -> None:
+    checkout = _checkout(capabilities, installments=1, payments=bank_refusal())
+    with pytest.raises(PaymentDeclinedError):
+        _ = await checkout.charge()
+    assert "Transação" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("installments", "status", "description"),
+    [
+        (1, 400, "Conta não autorizada a receber por cartão de crédito."),
+        (1, 403, BANK_REFUSAL),
+        (0, 400, BANK_REFUSAL),
+    ],
+)
+async def test_generic_code_is_a_refusal_only_when_the_bank_says_so(
+    capabilities: PaymentCapabilities, installments: int, status: int, description: str
+) -> None:
+    answer = reply(status, {"errors": [{"code": "invalid_action", "description": description}]})
+    checkout = _checkout(capabilities, installments=installments, payments=answer)
+    with pytest.raises(PaymentUnavailableError) as caught:
+        _ = await checkout.charge()
+    assert caught.value.charge_possible is False
 
 
 @pytest.mark.parametrize(
@@ -358,6 +397,96 @@ def _webhook(event: str, value: str = "370.10", reference: str = '"nada"') -> by
     ).encode()
 
 
+def _found(*payments: dict[str, object]) -> Reply:
+    return reply(200, {"data": list(payments)})
+
+
+@pytest.mark.parametrize(
+    ("payments", "route"),
+    [
+        (({"id": "pay_1", "status": "CONFIRMED"},), REFUND),
+        (({"id": "pay_1", "status": "RECEIVED"}, {"id": "pay_0", "status": "PENDING", "deleted": True}), REFUND),
+        (
+            tuple({"id": f"pay_{n}", "installment": "ins_1", "status": "CONFIRMED"} for n in range(3)),
+            REFUND_INSTALLMENTS,
+        ),
+        # Uma parcela já voltou, as outras não: ainda há o que estornar.
+        (
+            (
+                {"id": "pay_1", "installment": "ins_1", "status": "REFUNDED"},
+                {"id": "pay_2", "installment": "ins_1", "status": "CONFIRMED"},
+            ),
+            REFUND_INSTALLMENTS,
+        ),
+    ],
+)
+async def test_refund_asks_for_the_whole_purchase(
+    capabilities: PaymentCapabilities, payments: tuple[dict[str, object], ...], route: str
+) -> None:
+    checkout = _checkout(capabilities, installments=1, search=_found(*payments))
+    await checkout.gateway.refund(checkout.order)
+    (search,) = checkout.api.sent(SEARCH)
+    assert dict(search.url.params) == {"externalReference": str(checkout.order.id), "limit": "100"}
+    refunds = [*checkout.api.sent(REFUND), *checkout.api.sent(REFUND_INSTALLMENTS)]
+    assert refunds == checkout.api.sent(route)
+    # Sem valor no corpo o Asaas estorna tudo.
+    assert [body_of(request) for request in refunds] == [{}]
+
+
+@pytest.mark.parametrize("status", ["REFUNDED", "REFUND_REQUESTED", "REFUND_IN_PROGRESS"])
+async def test_a_refund_already_started_is_not_repeated(capabilities: PaymentCapabilities, status: str) -> None:
+    checkout = _checkout(capabilities, installments=1, search=_found({"id": "pay_1", "status": status}))
+    await checkout.gateway.refund(checkout.order)
+    assert checkout.api.sent(REFUND) == []
+
+
+@pytest.mark.parametrize(
+    "payments",
+    [(), ({"id": "pay_1", "deleted": True},), ({"id": "pay_1"}, {"id": "pay_2"})],
+    ids=["nenhuma", "apagada", "duas compras"],
+)
+async def test_unexpected_charges_are_left_to_a_person(
+    capabilities: PaymentCapabilities, payments: tuple[dict[str, object], ...]
+) -> None:
+    checkout = _checkout(capabilities, installments=1, search=_found(*payments))
+    with pytest.raises(RefundRefusedError):
+        await checkout.gateway.refund(checkout.order)
+    assert checkout.api.sent(REFUND) == []
+
+
+@pytest.mark.parametrize(
+    ("answer", "failure"),
+    [
+        (errors("invalid_action"), RefundRefusedError),
+        (errors("invalid_access_token", status=401), RefundRefusedError),
+        (errors("x", status=404), RefundRefusedError),
+        (reply(408), PaymentUnavailableError),
+        (reply(429), PaymentUnavailableError),
+        (reply(500), PaymentUnavailableError),
+        (httpx.ReadTimeout("lento"), PaymentUnavailableError),
+        (httpx.ConnectError("fora"), PaymentUnavailableError),
+    ],
+)
+async def test_refund_failures_say_whether_to_try_again(
+    capabilities: PaymentCapabilities, caplog: pytest.LogCaptureFixture, answer: Reply, failure: type[Exception]
+) -> None:
+    checkout = _checkout(
+        capabilities, installments=1, search=_found({"id": "pay_1", "status": "CONFIRMED"}), refund=answer
+    )
+    with pytest.raises(failure):
+        await checkout.gateway.refund(checkout.order)
+    # A descrição do erro pode repetir dados do pagador.
+    assert VALID_CPF not in "".join(str(vars(record)) for record in caplog.records)
+
+
+@pytest.mark.parametrize("search", [reply(200, {}), reply(500), httpx.ReadTimeout("lento")])
+async def test_refund_does_not_act_without_knowing_the_charge(capabilities: PaymentCapabilities, search: Reply) -> None:
+    checkout = _checkout(capabilities, installments=1, search=search)
+    with pytest.raises(PaymentUnavailableError):
+        await checkout.gateway.refund(checkout.order)
+    assert checkout.api.sent(REFUND) == []
+
+
 @pytest.mark.parametrize(
     ("event", "kind"),
     [
@@ -368,7 +497,7 @@ def _webhook(event: str, value: str = "370.10", reference: str = '"nada"') -> by
         ("PAYMENT_REPROVED_BY_RISK_ANALYSIS", PaymentEventKind.DECLINED),
         ("PAYMENT_CREDIT_CARD_CAPTURE_REFUSED", PaymentEventKind.DECLINED),
         ("PAYMENT_REFUNDED", PaymentEventKind.REFUNDED),
-        ("PAYMENT_CHARGEBACK_REQUESTED", PaymentEventKind.REFUNDED),
+        ("PAYMENT_CHARGEBACK_REQUESTED", PaymentEventKind.DISPUTED),
         ("PAYMENT_CREATED", PaymentEventKind.IGNORED),
         ("EVENTO_DO_FUTURO", PaymentEventKind.IGNORED),
     ],

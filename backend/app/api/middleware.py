@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 
 _MAX_LENGTH_DIGITS: Final = 18
 _ORDERS_PATH: Final = "/api/orders"
+_REFUNDS_PATH: Final = "/api/refund-requests"
 # O webhook tem token próprio e não pode perder eventos: quem o inunda sem o token para no limite do nginx. O outro
 # não faz nada além de responder. Já o /api/ready consulta o banco, então conta como qualquer rota.
 _UNLIMITED_PATHS: Final = frozenset({"/api/webhooks/asaas", "/api/health"})
@@ -112,11 +113,11 @@ class RateLimitMiddleware:
         if (wait := self._limits.requests.hit(context.client_ip)) is not None:
             # Aqui não se consulta o banco: este limite existe para que uma enxurrada custe quase nada.
             return RateLimitedError(retry_after=wait)
-        if scope["method"] != "POST" or context.path != _ORDERS_PATH:
+        strict = {_ORDERS_PATH: self._limits.orders, _REFUNDS_PATH: self._limits.refunds}.get(context.path)
+        if scope["method"] != "POST" or strict is None or (wait := strict.hit(context.client_ip)) is None:
             return None
-        if (wait := self._limits.orders.hit(context.client_ip)) is None:
-            return None
-        return RateLimitedError(retry_after=wait, not_charged=await self._was_not_charged(scope))
+        is_order = context.path == _ORDERS_PATH
+        return RateLimitedError(retry_after=wait, not_charged=is_order and await self._was_not_charged(scope))
 
     async def _was_not_charged(self, scope: Scope) -> bool:
         try:

@@ -11,17 +11,21 @@ from app.domain.errors import (
     BelowFloorError,
     FieldError,
     InstallmentsInvalidError,
+    InvalidInputError,
     UnknownItemError,
 )
 from app.domain.models import (
+    Card,
     CardPayment,
     Catalog,
     LineInput,
     OrderLine,
+    Payment,
     PaymentCapabilities,
-    PixPayment,
+    PixAutomaticPayment,
+    TwoCardsPayment,
 )
-from app.domain.money import CENT, ZERO, format_money
+from app.domain.money import CENT, ZERO, format_money, from_cents, to_cents
 
 # Nas contas que decidem valores, um float ou um inteiro em centavos falha na hora em vez de virar outro preço.
 _STRICT: Final = ConfigDict(strict=True, hide_input_in_errors=True)
@@ -56,20 +60,62 @@ def check_total(total: Decimal, *, capabilities: PaymentCapabilities, max_total:
         raise AboveLimitError(message)
 
 
-def check_installments(total: Decimal, payment: PixPayment | CardPayment, *, capabilities: PaymentCapabilities) -> None:
-    if not isinstance(payment, CardPayment) or payment.installments == 1:
+@validate_call(config=_STRICT)
+def pix_automatic_amounts(total: Decimal, count: int) -> tuple[Decimal, Decimal]:
+    """Divide `total` em `count` parcelas inteiras em centavos; a sobra vai na primeira."""
+    total_cents = to_cents(total)
+    base_cents = total_cents // count
+    first_cents = total_cents - base_cents * (count - 1)
+    return from_cents(first_cents), from_cents(base_cents)
+
+
+def check_payment(total: Decimal, payment: Payment, *, capabilities: PaymentCapabilities) -> None:
+    """Confere o parcelamento e, com dois cartões, a divisão do valor."""
+    if isinstance(payment, CardPayment):
+        _check_installments(total, payment.installments, payment.card, field="payment", capabilities=capabilities)
+    elif isinstance(payment, TwoCardsPayment):
+        _check_split(total, payment, capabilities=capabilities)
+    elif isinstance(payment, PixAutomaticPayment):
+        _check_pix_automatic(total, payment.installments, capabilities=capabilities)
+
+
+def _check_pix_automatic(total: Decimal, count: int, *, capabilities: PaymentCapabilities) -> None:
+    if count > capabilities.pix_automatic_max_installments:
+        message = f"O parcelamento vai até {capabilities.pix_automatic_max_installments}x."
+        raise _installments_error(message, "payment")
+    _, base_amount = pix_automatic_amounts(total, count)
+    if base_amount < capabilities.min_installment:
+        message = f"Cada parcela precisa ter pelo menos R$ {_brl(capabilities.min_installment)}."
+        raise _installments_error(message, "payment")
+
+
+def _check_split(total: Decimal, payment: TwoCardsPayment, *, capabilities: PaymentCapabilities) -> None:
+    for index, share in enumerate(payment.cards):
+        field = f"payment.cards.{index}"
+        if share.amount < capabilities.min_charge:
+            message = f"Cada cartão precisa pagar pelo menos R$ {_brl(capabilities.min_charge)}."
+            raise InvalidInputError(errors=(FieldError(f"{field}.amount", message),))
+        _check_installments(share.amount, share.installments, share.card, field=field, capabilities=capabilities)
+    if sum((share.amount for share in payment.cards), ZERO) != total:
+        message = f"Os dois valores precisam somar R$ {_brl(total)}."
+        raise InvalidInputError(errors=(FieldError("payment.cards.1.amount", message),))
+
+
+def _check_installments(
+    total: Decimal, count: int, card: Card, *, field: str, capabilities: PaymentCapabilities
+) -> None:
+    if count == 1:
         return
-    count = payment.installments
     if count > capabilities.max_installments:
         message = f"O parcelamento vai até {capabilities.max_installments}x."
-        raise _installments_error(message)
+        raise _installments_error(message, field)
     if total / count < capabilities.min_installment:
         message = f"Cada parcela precisa ter pelo menos R$ {_brl(capabilities.min_installment)}."
-        raise _installments_error(message)
+        raise _installments_error(message, field)
     any_brand = capabilities.max_installments_other_brands
-    if count > any_brand and not is_visa_or_mastercard(payment.card.number.get_secret_value()):
+    if count > any_brand and not is_visa_or_mastercard(card.number.get_secret_value()):
         message = f"Este cartão permite parcelar em até {any_brand}x. Escolha um número menor de parcelas."
-        raise _installments_error(message)
+        raise _installments_error(message, field)
 
 
 def matches_expected_value(value: Decimal, *, total: Decimal, installments: int) -> bool:
@@ -86,8 +132,8 @@ def matches_expected_value(value: Decimal, *, total: Decimal, installments: int)
     return abs(value - total / installments) <= CENT * installments
 
 
-def _installments_error(message: str) -> InstallmentsInvalidError:
-    return InstallmentsInvalidError(message, errors=(FieldError("payment.installments", message),))
+def _installments_error(message: str, field: str) -> InstallmentsInvalidError:
+    return InstallmentsInvalidError(message, errors=(FieldError(f"{field}.installments", message),))
 
 
 def _brl(value: Decimal) -> str:

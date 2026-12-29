@@ -14,7 +14,7 @@ from app.domain.errors import InstallmentsInvalidError
 from app.domain.models import CardPayment, LineInput, PaymentEvent
 from app.domain.money import Money, format_money, from_cents, to_cents
 from app.domain.pricing import (
-    check_installments,
+    check_payment,
     matches_expected_value,
     percent_of,
     price_lines,
@@ -93,10 +93,10 @@ def test_no_installment_below_the_floor(capabilities: PaymentCapabilities, total
     payment = CardPaymentFactory.build(installments=count)
     allowed = count <= capabilities.max_installments and amount >= capabilities.min_installment * count
     if allowed:
-        check_installments(amount, payment, capabilities=capabilities)
+        check_payment(amount, payment, capabilities=capabilities)
         return
     with pytest.raises(InstallmentsInvalidError):
-        check_installments(amount, payment, capabilities=capabilities)
+        check_payment(amount, payment, capabilities=capabilities)
 
 
 @given(total=st.integers(min_value=1000, max_value=5_000_000), count=installment_counts)
