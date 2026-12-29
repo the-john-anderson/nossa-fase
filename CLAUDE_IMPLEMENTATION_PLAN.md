@@ -3,7 +3,7 @@
 > **Documento histórico.** Este é o plano da primeira versão do site. A reforma de dezembro de 2026 trocou várias peças
 > descritas aqui: os vídeos e quadros WebP viraram um mundo desenhado em código, a trilha em arquivo virou um motor
 > musical, o mural passou para antes da lojinha, o recado ficou opcional em três níveis pagos e a barra do topo deu lugar
-> às pílulas. O estado atual está em [README.md](README.md), [docs/API_CONTRACT.md](docs/API_CONTRACT.md) e
+> às pílulas. O pagamento, que aqui é só Pix e cartão de crédito, ganhou boleto e dois cartões. O estado atual está em [README.md](README.md), [docs/API_CONTRACT.md](docs/API_CONTRACT.md) e
 > [docs/ASSETS.md](docs/ASSETS.md).
 
 > **Instrução para o Claude Code:** Execute este plano de ponta a ponta criando o repositório no GitHub, infraestrutura, backend, frontend, suíte de testes adversariais, hooks locais e pipelines de CI/CD. **Não gere nem invente assets finais de arte, vídeo ou música:** utilize placeholders leves e determinísticos para que a aplicação funcione 100% de ponta a ponta. **Somente após concluir todas as etapas com o CI 100% verde**, encerre apresentando ao usuário o checklist final solicitando o envio das imagens, vídeos (Veo) e trilha chiptune gerados no Gemini.
