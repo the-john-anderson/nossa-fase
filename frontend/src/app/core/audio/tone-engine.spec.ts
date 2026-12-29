@@ -1,6 +1,7 @@
 import { type BaseContext } from 'tone/build/esm/core/context/BaseContext.js';
 import { DummyContext } from 'tone/build/esm/core/context/DummyContext.js';
 
+import { restoreRealTimers } from '../../testing/fake-timers';
 import {
   LAYER_RAMP_SECONDS,
   LEVEL_UP_DUCK_GAIN,
@@ -321,7 +322,7 @@ describe('tone-engine (motor real sobre BaseContext dublado)', () => {
   });
 
   afterEach(() => {
-    vi.useRealTimers();
+    restoreRealTimers();
     vi.unstubAllGlobals();
   });
 

@@ -2,6 +2,7 @@ import { DestroyRef } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 
 import { FakeEventSource } from '../../testing/fake-event-source';
+import { restoreRealTimers } from '../../testing/fake-timers';
 import { ORDER_ID, orderJson } from '../../testing/fixtures';
 import { ApiClient } from './api-client';
 import { ApiError } from './api-error';
@@ -57,7 +58,7 @@ describe('OrderWatcher', () => {
   });
 
   afterEach(() => {
-    vi.useRealTimers();
+    restoreRealTimers();
   });
 
   it('busca o pedido, abre o SSE e vira paid quando o evento chega', async () => {

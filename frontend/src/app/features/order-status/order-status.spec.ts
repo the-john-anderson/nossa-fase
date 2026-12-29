@@ -10,6 +10,7 @@ import { cents } from '../../core/money/money';
 import { ActiveOrderStore } from '../../core/state/active-order.store';
 import { MochilaStore } from '../../core/state/mochila.store';
 import { FakeEventSource } from '../../testing/fake-event-source';
+import { restoreRealTimers } from '../../testing/fake-timers';
 import {
   catalogJson,
   ORDER_ID,
@@ -129,7 +130,7 @@ describe('tela do pedido', () => {
 
   afterEach(() => {
     fixture.destroy();
-    vi.useRealTimers();
+    restoreRealTimers();
     vi.unstubAllGlobals();
   });
 

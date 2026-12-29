@@ -1,3 +1,4 @@
+import { restoreRealTimers } from '../../testing/fake-timers';
 import { whenIdle } from './prepare';
 
 /** Cena que precisa de `tasks` tarefas e anota quantas fez em cada chamada. */
@@ -16,7 +17,7 @@ function fakeScene(tasks: number): { prepare: (hasTime: () => boolean) => boolea
 describe('whenIdle', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
-    vi.useRealTimers();
+    restoreRealTimers();
   });
 
   it('usa a folga do navegador e volta enquanto sobrar trabalho', () => {

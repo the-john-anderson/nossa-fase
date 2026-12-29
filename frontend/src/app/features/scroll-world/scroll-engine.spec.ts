@@ -1,3 +1,4 @@
+import { restoreRealTimers } from '../../testing/fake-timers';
 import { ScrollEngine } from './scroll-engine';
 import { FakeObservers, stubCanvas } from './testing/fake-canvas';
 import { type Moment, type SceneSize } from './world/scene';
@@ -85,7 +86,7 @@ describe('ScrollEngine', () => {
 
   afterEach(() => {
     engine.destroy();
-    vi.useRealTimers();
+    restoreRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });

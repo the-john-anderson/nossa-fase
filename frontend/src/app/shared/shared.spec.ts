@@ -4,6 +4,7 @@ import { form, FormField, maxLength, required } from '@angular/forms/signals';
 
 import { AudioService } from '../core/audio/audio-service';
 import { SilentAudio } from '../core/audio/silent-audio';
+import { restoreRealTimers } from '../testing/fake-timers';
 import {
   Button,
   Chip,
@@ -77,15 +78,6 @@ describe('componentes compartilhados', () => {
     return findAs(selector, HTMLElement);
   }
 
-  /**
-   * O jsdom agenda os quadros com o mesmo `setTimeout`: um quadro marcado no relógio falso nunca chega, e todos os
-   * seguintes ficam presos atrás dele. Com um já marcado no relógio de verdade, os do teste entram nele.
-   */
-  function fakeTimers(): void {
-    requestAnimationFrame(() => undefined);
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-  }
-
   beforeEach(async () => {
     // O jsdom não implementa <dialog> modal.
     HTMLDialogElement.prototype.showModal = function (): void {
@@ -101,6 +93,13 @@ describe('componentes compartilhados', () => {
     fixture = TestBed.createComponent(Host);
     root = fixture.nativeElement as HTMLElement;
     await fixture.whenStable();
+  });
+
+  afterEach(() => {
+    TestBed.inject(Snackbar).dismiss();
+    fixture.destroy();
+    restoreRealTimers();
+    vi.unstubAllGlobals();
   });
 
   it('botão: ignora cliques em loading sem perder o foco nem o nome', async () => {
@@ -213,8 +212,8 @@ describe('componentes compartilhados', () => {
     vi.unstubAllGlobals();
   });
 
-  it('snackbar: anuncia na região certa, roda a ação e some sozinho', async () => {
-    fakeTimers();
+  it('snackbar: anuncia na região certa, roda a ação e some sozinho', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const snackbar = TestBed.inject(Snackbar);
     const run = vi.fn();
     snackbar.show('Foi para a Mochila!', { action: { label: 'Desfazer', run } });
@@ -229,13 +228,12 @@ describe('componentes compartilhados', () => {
     TestBed.tick();
     expect(find('[role="alert"]').textContent).toBe('Deu ruim.');
     vi.advanceTimersByTime(10_000);
+    TestBed.tick();
     expect(snackbar.message()).toBeNull();
-    vi.useRealTimers();
-    await fixture.whenStable();
   });
 
-  it('snackbar: espera enquanto o convidado está nele e devolve o foco ao sair', async () => {
-    fakeTimers();
+  it('snackbar: espera enquanto o convidado está nele e devolve o foco ao sair', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     // O jsdom esconde o popover, que não sabe abrir, e o que está escondido não recebe foco.
     find('.region').removeAttribute('popover');
     const snackbar = TestBed.inject(Snackbar);
@@ -261,9 +259,8 @@ describe('componentes compartilhados', () => {
     expect(snackbar.message()).not.toBeNull();
     find('.bar').dispatchEvent(new Event('pointerleave'));
     vi.advanceTimersByTime(5000);
+    TestBed.tick();
     expect(snackbar.message()).toBeNull();
-    vi.useRealTimers();
-    await fixture.whenStable();
   });
 
   it('sprite com fallback', () => {

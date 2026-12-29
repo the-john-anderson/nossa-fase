@@ -3,7 +3,8 @@ import re
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from html import unescape
-from typing import TYPE_CHECKING
+from html.parser import HTMLParser
+from typing import TYPE_CHECKING, override
 from uuid import uuid7
 
 import httpx
@@ -554,19 +555,47 @@ def test_the_receipt_opens_and_closes_every_tag() -> None:
     _assert_well_formed(receipt)
 
 
+class _TagBalance(HTMLParser):
+    """Garante que toda tag aberta feche na ordem inversa (exceto vazias e auto-fechadas)."""
+
+    _VOID = frozenset({"meta", "br"})
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self.opened: list[str] = []
+
+    @override
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        assert all(name for name, _ in attrs)
+        if tag not in self._VOID:
+            self.opened.append(tag)
+
+    @override
+    def handle_endtag(self, tag: str) -> None:
+        assert self.opened.pop() == tag
+
+
+def _outlook_view(receipt: str) -> str:
+    """O que o Outlook do Windows lê: ignora blocos `!mso` e abre os blocos `if mso`."""
+    parts: list[str] = []
+    rest = receipt
+    while True:
+        before, marker, after = rest.partition("<!--[if !mso]><!-->")
+        parts.append(before)
+        if not marker:
+            break
+        _, end_marker, rest = after.partition("<!--<![endif]-->")
+        assert end_marker, "bloco condicional !mso sem fechamento"
+    return "".join(parts).replace("<!--[if mso]>", "").replace("<![endif]-->", "")
+
+
 def _assert_well_formed(receipt: str) -> None:
     """Uma célula sem fechar passa no navegador e desmonta a tabela no Outlook. Vale também para o que só ele lê."""
-    for_outlook = re.sub(r"<!--\[if !mso\]><!-->.*?<!--<!\[endif\]-->", "", receipt)
-    for_outlook = re.sub(r"<!--\[if mso\]>|<!\[endif\]-->", "", for_outlook)
-    for html in (re.sub(r"<!--.*?-->", "", receipt), for_outlook):
-        opened: list[str] = []
-        tags: list[tuple[str, str, str]] = re.findall(r"<(/?)([a-z][\w:]*)[^>]*?(/?)>", html, re.IGNORECASE)
-        for closing, name, self_closing in tags:
-            if closing:
-                assert opened.pop() == name
-            elif not self_closing and name not in {"meta", "br"}:
-                opened.append(name)
-        assert opened == []
+    for html in (receipt, _outlook_view(receipt)):
+        parser = _TagBalance()
+        parser.feed(html)
+        parser.close()
+        assert parser.opened == []
 
 
 def test_the_plain_text_says_the_same_as_the_html() -> None:

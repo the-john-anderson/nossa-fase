@@ -1,6 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
 
+import { restoreRealTimers } from '../../testing/fake-timers';
 import { SectionScroller } from './section-scroller';
 import { type Section, SECTIONS, Stage } from './stage';
 
@@ -85,7 +86,7 @@ describe('SectionScroller', () => {
     document.body.replaceChildren();
     document.documentElement.removeAttribute('style');
     vi.unstubAllGlobals();
-    vi.useRealTimers();
+    restoreRealTimers();
   });
 
   it('anota a seção que domina a tela e esquece ao sair da página', () => {
