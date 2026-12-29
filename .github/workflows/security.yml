@@ -140,8 +140,10 @@ jobs:
         run: |
           docker run --rm --network none -v "${GITHUB_WORKSPACE}:/repo:ro" -w /repo \
             "${HADOLINT_IMAGE}" hadolint backend/Dockerfile frontend/Dockerfile
-      - name: Compose de produção
-        run: docker compose -f docker-compose.yml -f docker-compose.prod.yml config --no-interpolate --quiet
+      - name: Compose de produção e do modo sandbox
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.prod.yml config --no-interpolate --quiet
+          docker compose -f docker-compose.yml -f docker-compose.sandbox.yml config --no-interpolate --quiet
       - name: trivy config
         run: |
           docker run --rm -v "${GITHUB_WORKSPACE}:/repo:ro" -w /repo "${TRIVY_IMAGE}" config \

@@ -1,0 +1,84 @@
+# Modo de teste: o site local cobrando de verdade no sandbox do Asaas (dinheiro de mentira). Passo a passo e modelo de
+# valores em docs/SANDBOX.md e .env.sandbox.example:
+#   docker compose --env-file .env.sandbox up --build --detach --wait
+# É um projeto à parte (porta, banco e imagens próprios): o site do "docker compose up" comum não é tocado.
+name: nossafase-sandbox
+
+services:
+  backend:
+    environment:
+      NOSSAFASE_PAYMENT_PROVIDER: asaas
+      # Fixo de propósito: uma chave de produção colada por engano é recusada aqui, em vez de cobrar alguém.
+      NOSSAFASE_ASAAS_BASE_URL: https://api-sandbox.asaas.com
+      NOSSAFASE_ASAAS_API_KEY: ${NOSSAFASE_ASAAS_API_KEY:?defina NOSSAFASE_ASAAS_API_KEY no .env.sandbox}
+      NOSSAFASE_ASAAS_WEBHOOK_TOKEN: ${NOSSAFASE_ASAAS_WEBHOOK_TOKEN:?defina NOSSAFASE_ASAAS_WEBHOOK_TOKEN no .env.sandbox}
+      NOSSAFASE_PIX_AUTOMATIC_ENABLED: ${NOSSAFASE_PIX_AUTOMATIC_ENABLED:-true}
+      NOSSAFASE_PIX_AUTOMATIC_MAX_INSTALLMENTS: ${NOSSAFASE_PIX_AUTOMATIC_MAX_INSTALLMENTS:-12}
+      # Sem isto os e-mails são simulados. Com "resend" eles saem de verdade, para o e-mail digitado no pedido.
+      NOSSAFASE_EMAIL_PROVIDER: ${NOSSAFASE_EMAIL_PROVIDER:-mock}
+      NOSSAFASE_RESEND_API_KEY: ${NOSSAFASE_RESEND_API_KEY:-}
+      NOSSAFASE_EMAIL_FROM: ${NOSSAFASE_EMAIL_FROM:-Nossa Fase <onboarding@resend.dev>}
+      NOSSAFASE_COUPLE_EMAILS: ${NOSSAFASE_COUPLE_EMAILS:-}
+      NOSSAFASE_BOLETO_EMAILS_PER_DAY: ${NOSSAFASE_BOLETO_EMAILS_PER_DAY:-30}
+      NOSSAFASE_SITE_URL: ${SITE_URL:-http://127.0.0.1:8081}
+      NOSSAFASE_CONTACT_EMAIL: ${LEGAL_CONTACT_EMAIL:-}
+    # "egress" dá saída para o Asaas e o Resend. O túnel fica em outra rede e não alcança o backend.
+    networks: [internal, egress]
+
+  # O painel /admin não pede senha neste modo, então a internet só enxerga a rota do webhook.
+  webhook-gate:
+    image: nossafase-frontend:${NOSSAFASE_IMAGE_TAG:-local}
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    command: [-g, "daemon off;", -c, /etc/nginx/webhook-gate.conf]
+    depends_on:
+      frontend:
+        condition: service_healthy
+    volumes:
+      - ./frontend/nginx/webhook-gate.conf:/etc/nginx/webhook-gate.conf:ro
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    networks: [internal, tunnel]
+    mem_limit: 64m
+    cpus: 0.25
+    pids_limit: 32
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
+
+  # Túnel temporário e sem conta na Cloudflare. O endereço muda sempre que este container reinicia.
+  tunnel:
+    image: cloudflare/cloudflared:2026.12.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    command: [tunnel, --no-autoupdate, --metrics, "127.0.0.1:2000", --url, "http://webhook-gate:8081"]
+    depends_on:
+      webhook-gate:
+        condition: service_healthy
+    networks: [tunnel]
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    healthcheck:
+      test: ["CMD", "cloudflared", "tunnel", "--metrics", "127.0.0.1:2000", "ready"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      start_interval: 2s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
+
+networks:
+  egress:
+  tunnel:

@@ -174,6 +174,7 @@ check_config() {
   docker run --rm --network none -v "$ROOT:/repo:ro" -w /repo \
     "$(pinned security HADOLINT_IMAGE)" hadolint backend/Dockerfile frontend/Dockerfile
   docker compose -f "$ROOT/docker-compose.yml" -f "$ROOT/docker-compose.prod.yml" config --no-interpolate --quiet
+  docker compose -f "$ROOT/docker-compose.yml" -f "$ROOT/docker-compose.sandbox.yml" config --no-interpolate --quiet
   docker run --rm -v "$WORK/repo:/repo:ro" -w /repo "$(pinned security TRIVY_IMAGE)" config \
     --severity HIGH,CRITICAL --exit-code 1 --skip-dirs '**/node_modules' .
 }
