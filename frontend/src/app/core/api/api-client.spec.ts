@@ -5,11 +5,13 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { TestBed } from '@angular/core/testing';
 
 import {
+  adminOrderJson,
   catalogJson,
   MURAL_ID,
   muralEntryJson,
   ORDER_ID,
   orderJson,
+  pixAutomaticPlanJson,
   problemJson,
 } from '../../testing/fixtures';
 import { cents } from '../money/money';
@@ -26,6 +28,12 @@ const orderRequest: OrderRequest = {
   lines: [{ item_id: 'sofa-soneca', amount: cents(32_000) }],
   payer: { full_name: 'Fulana de Tal', cpf: '00000000000', email: 'fulana@example.com' },
   payment: { method: 'pix' },
+};
+
+const boletoJson = {
+  digitable_line: '1'.repeat(47),
+  barcode: '1'.repeat(44),
+  due_date: '2027-01-04',
 };
 
 async function captureError(promise: Promise<unknown>): Promise<ApiError> {
@@ -77,6 +85,11 @@ describe('ApiClient', () => {
     ['status desconhecido', { ...orderJson, status: 'maybe' }],
     ['campo ausente', { ...orderJson, lines: undefined }],
     ['data inválida', { ...orderJson, created_at: 'ontem' }],
+    [
+      'vencimento com hora',
+      { ...orderJson, boleto: { ...boletoJson, due_date: '2027-01-04T00:00Z' } },
+    ],
+    ['código de barras curto', { ...orderJson, boleto: { ...boletoJson, barcode: '123' } }],
     ['corpo que não é objeto', 'oi'],
   ])('rejeita resposta fora do contrato: %s', async (_name, body) => {
     const error = captureError(api.getOrder(ORDER_ID));
@@ -95,6 +108,80 @@ describe('ApiClient', () => {
     });
     pending.flush(orderJson, { status: 201, statusText: 'Created' });
     expect((await promise).pix?.copy_paste).toBe('000201');
+  });
+
+  it('dois cartões: o valor de cada um também vai em string decimal', async () => {
+    const card = {
+      holder_name: 'FULANA',
+      number: '4111111111111111',
+      expiry_month: '12',
+      expiry_year: '2040',
+      cvv: '123',
+    };
+    const billing = { postal_code: '01310100', address_number: '100', phone: '11999998888' };
+    const promise = api.createOrder(
+      {
+        ...orderRequest,
+        payment: {
+          method: 'two_cards',
+          cards: [
+            { amount: cents(20_000), installments: 1, card },
+            { amount: cents(12_000), installments: 3, card },
+          ],
+          billing,
+        },
+      },
+      'chave-1',
+    );
+    const pending = http.expectOne('/api/orders');
+    expect((pending.request.body as Record<string, unknown>)['payment']).toEqual({
+      method: 'two_cards',
+      cards: [
+        { amount: '200.00', installments: 1, card },
+        { amount: '120.00', installments: 3, card },
+      ],
+      billing,
+    });
+    pending.flush({
+      ...orderJson,
+      method: 'two_cards',
+      pix: null,
+      cards: [
+        { amount: '200.00', installments: 1 },
+        { amount: '120.00', installments: 3 },
+      ],
+    });
+    expect((await promise).cards).toEqual([
+      { amount: 20_000, installments: 1 },
+      { amount: 12_000, installments: 3 },
+    ]);
+  });
+
+  it('Pix Automático: envia método e parcelas e decodifica o plano retornado', async () => {
+    const promise = api.createOrder(
+      { ...orderRequest, payment: { method: 'pix_automatic', installments: 3 } },
+      'chave-auto',
+    );
+    const pending = http.expectOne({ method: 'POST', url: '/api/orders' });
+    expect((pending.request.body as Record<string, unknown>)['payment']).toEqual({
+      method: 'pix_automatic',
+      installments: 3,
+    });
+    pending.flush({
+      ...orderJson,
+      method: 'pix_automatic',
+      installments: 3,
+      pix_automatic: pixAutomaticPlanJson({
+        status: 'created',
+        installments_paid: 0,
+        paid_amount: '0.00',
+      }),
+    });
+    const created = await promise;
+    expect(created.method).toBe('pix_automatic');
+    expect(created.pix_automatic?.first_amount).toBe(12_334);
+    expect(created.pix_automatic?.installment_amount).toBe(12_333);
+    expect(created.pix_automatic?.installments).toHaveLength(3);
   });
 
   it('mapeia problem+json, com erros por campo', async () => {
@@ -168,11 +255,13 @@ describe('ApiClient', () => {
     const summary = api.getAdminSummary();
     http.expectOne('/api/admin/summary').flush({
       paid_total: '10.00',
+      received_total: '10.00',
       gifts_total: '10.00',
       immortal_total: '0.00',
       paid_orders: 1,
       pending_orders: 0,
       refunded_orders: 0,
+      open_refunds: 0,
       items: [{ item_id: 'kit-ifood', name: 'Kit', total: '10.00', contributions: 1 }],
     });
     expect((await summary).paid_total).toBe(1000);
@@ -197,11 +286,30 @@ describe('ApiClient', () => {
           privacy_version: null,
           privacy_accepted_at: null,
           anonymized_at: null,
+          cards: [],
+          pix_automatic: null,
+          charge_ids: [],
+          refund: null,
         },
       ],
       next_before: null,
     });
     expect((await orders).orders[0]?.lines[0]?.percent).toBe('25.00');
+
+    const cancelled = api.cancelPixAutomatic(ORDER_ID);
+    const cancelRequest = http.expectOne({
+      method: 'DELETE',
+      url: `/api/admin/orders/${ORDER_ID}/pix-automatic`,
+    });
+    // O servidor pode fazer duas chamadas de 15 s ao Asaas antes de responder.
+    expect(cancelRequest.request.timeout).toBeGreaterThan(30_000);
+    cancelRequest.flush({
+      ...adminOrderJson,
+      method: 'pix_automatic',
+      installments: 3,
+      pix_automatic: pixAutomaticPlanJson({ status: 'cancelled', next_due_date: null }),
+    });
+    expect((await cancelled).pix_automatic?.status).toBe('cancelled');
 
     const adminEntry = { ...muralEntryJson, hidden: false, order_id: ORDER_ID };
     const mural = api.getAdminMural();

@@ -26,6 +26,15 @@ export const FIRST_EVENT_TIMEOUT_MS = 8000;
 /** `live`: SSE. `polling`: consulta a cada 3 s. `closed`: estado final, erro definitivo ou `stop()`. */
 export type WatchMode = 'connecting' | 'live' | 'polling' | 'closed';
 
+/** Falta o QR Code do Pix (ou Pix Automático) ou a linha do boleto: sem isso não há como pagar. */
+export function lacksPaymentCode({ status, method, pix, boleto }: OrderView): boolean {
+  return (
+    status === 'pending' &&
+    (((method === 'pix' || method === 'pix_automatic') && pix === null) ||
+      (method === 'boleto' && boleto === null))
+  );
+}
+
 export interface OrderWatch {
   /** Último pedido recebido; `null` até a primeira resposta. */
   readonly order: Signal<OrderView | null>;
@@ -39,8 +48,8 @@ export interface OrderWatch {
 
 /**
  * Acompanha um pedido por SSE e cai para polling se o stream falhar.
- * O SSE traz só o status: o pedido completo vem sempre de `GET /api/orders/{id}`. Por isso um Pix
- * pendente sem código continua sendo consultado mesmo com o stream no ar.
+ * O SSE traz só o status: o pedido completo vem sempre de `GET /api/orders/{id}`. Por isso um Pix ou
+ * boleto pendente sem código continua sendo consultado mesmo com o stream no ar.
  */
 @Service()
 export class OrderWatcher {
@@ -204,17 +213,15 @@ class ActiveWatch implements OrderWatch {
   }
 
   /**
-   * O SSE só traz o status. O pedido, se nenhuma consulta deu certo ainda, e o código do Pix que
-   * faltou na criação só vêm da consulta.
+   * O SSE só traz o status. O pedido, se nenhuma consulta deu certo ainda, e o código do Pix ou do
+   * boleto que faltou na criação só vêm da consulta.
    */
   private needsMoreThanStatus(): boolean {
     if (this.isStopped()) {
       return false;
     }
     const order = this.orderState();
-    return (
-      order === null || (order.status === 'pending' && order.method === 'pix' && order.pix === null)
-    );
+    return order === null || lacksPaymentCode(order);
   }
 
   private setTimer(run: () => void, delayMs: number): void {

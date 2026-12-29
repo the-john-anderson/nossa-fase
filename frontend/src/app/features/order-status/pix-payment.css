@@ -28,6 +28,12 @@
   min-width: 0;
 }
 
+.value-label {
+  color: var(--md-on-surface-variant);
+  font-size: var(--text-caption);
+  font-weight: 600;
+}
+
 .value {
   font-size: 2rem;
   font-weight: 700;

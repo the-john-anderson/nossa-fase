@@ -19,11 +19,13 @@ const ORDER_ID = '0198a5b2-1111-7000-8000-000000000001';
 
 const summary = {
   paid_total: '4820.50',
+  received_total: '4820.50',
   gifts_total: '4670.50',
   immortal_total: '150.00',
   paid_orders: 12,
   pending_orders: 2,
   refunded_orders: 1,
+  open_refunds: 1,
   items: [
     { item_id: 'sofa-soneca', name: 'Sofá da Soneca Lendária', total: '3200.00', contributions: 7 },
     { item_id: 'air-fryer', name: 'Air Fryer Nível 100', total: '1430.50', contributions: 5 },
@@ -52,6 +54,34 @@ const order = {
   privacy_version: PRIVACY_VERSION,
   privacy_accepted_at: '2027-01-01T12:00:00Z',
   anonymized_at: null,
+  cards: [],
+  pix_automatic: null,
+  charge_ids: ['pay_080225913252'],
+  refund: null,
+};
+const twoCardsOrder = {
+  ...order,
+  id: '0198a5b2-1111-7000-8000-000000000002',
+  nickname: 'Tio do Pavê',
+  method: 'two_cards',
+  installments: 1,
+  cards: [
+    { amount: '200.00', installments: 1 },
+    { amount: '170.00', installments: 3 },
+  ],
+  charge_ids: ['pay_080225913253', '2765d086-c7c5-5cca-898a-4262d212587c'],
+};
+const refundOrder = {
+  ...order,
+  method: 'pix',
+  installments: 1,
+  refund: {
+    state: 'awaiting_couple',
+    requested_at: '2027-01-02T12:00:00Z',
+    reason: 'wrong_amount',
+    comment: 'Digitei um zero a mais.',
+    closed_at: null,
+  },
 };
 const entry = {
   id: ENTRY_ID,
@@ -89,10 +119,25 @@ async function mockAdmin(page: Page, patchStatus = 200): Promise<void> {
         ? summary
         : path.endsWith('/orders')
           ? { orders: [order], next_before: null }
-          : { entries: [entry], next_before: null },
+          : path.endsWith('/refunds')
+            ? { open: [refundOrder], finished: [] }
+            : { entries: [entry], next_before: null },
     });
   });
 }
+
+test('devoluções: mostra o pedido e pede confirmação para encerrar', async ({ page }) => {
+  await mockAdmin(page);
+  await page.goto('/admin');
+  await page.getByRole('button', { name: /^Devoluções/ }).click();
+  const list = page.getByTestId('open-refunds');
+  await expect(list).toContainText('Digitei um zero a mais.');
+  await expect(list).toContainText('pay_080225913252');
+  await expectHealthy(page);
+  await page.getByRole('button', { name: 'Encerrar sem devolver' }).click();
+  await expect(page.getByRole('dialog')).toContainText('O site não avisa o convidado');
+  await expectHealthy(page);
+});
 
 test('mostra totais, presentes e contribuições', async ({ page }) => {
   await mockAdmin(page);
@@ -110,6 +155,112 @@ test('mostra totais, presentes e contribuições', async ({ page }) => {
     `Versão ${PRIVACY_VERSION}, em`,
   );
   await expectHealthy(page);
+});
+
+test('dois cartões: mostra a divisão e os dois códigos do Asaas', async ({ page }) => {
+  await mockAdmin(page);
+  await page.route('**/api/admin/orders?**', (route) =>
+    route.fulfill({ json: { orders: [twoCardsOrder], next_before: null } }),
+  );
+  await page.goto('/admin');
+  await page.getByRole('button', { name: 'Contribuições' }).click();
+  await page.getByRole('button', { name: /^Detalhes/ }).click();
+  const row = page.locator(`[data-order="${twoCardsOrder.id}"]`);
+  await expect(row).toContainText('Dois cartões');
+  await expect(row).toContainText(/R\$\s200,00 à vista \+ R\$\s170,00 em 3x/);
+  for (const code of twoCardsOrder.charge_ids) {
+    await expect(row.getByTestId('charge-ids')).toContainText(code);
+  }
+  await expectHealthy(page);
+});
+
+test('Pix Automático: mostra recebido até agora, progresso e cancela próximas parcelas após confirmação', async ({
+  page,
+}) => {
+  const pixAutoOrder = {
+    ...order,
+    id: '0198a5b2-1111-7000-8000-000000000003',
+    method: 'pix_automatic',
+    installments: 3,
+    pix_automatic: {
+      status: 'active',
+      first_amount: '123.34',
+      installment_amount: '123.33',
+      installments_paid: 1,
+      paid_amount: '123.34',
+      start_date: '2027-02-01',
+      finish_date: '2027-03-11',
+      next_due_date: '2027-02-01',
+      installments: [
+        {
+          number: 1,
+          amount: '123.34',
+          due_date: '2027-01-01',
+          status: 'paid',
+          paid_at: '2027-01-01T12:01:00Z',
+        },
+        {
+          number: 2,
+          amount: '123.33',
+          due_date: '2027-02-01',
+          status: 'scheduled',
+          paid_at: null,
+        },
+        {
+          number: 3,
+          amount: '123.33',
+          due_date: '2027-03-01',
+          status: 'scheduled',
+          paid_at: null,
+        },
+      ],
+    },
+  };
+  await mockAdmin(page);
+  await page.route('**/api/admin/summary', (route) =>
+    route.fulfill({ json: { ...summary, received_total: '4573.84' } }),
+  );
+  await page.route('**/api/admin/orders?**', (route) =>
+    route.fulfill({ json: { orders: [pixAutoOrder], next_before: null } }),
+  );
+  let cancelled = false;
+  await page.route(`**/api/admin/orders/${pixAutoOrder.id}/pix-automatic`, (route) => {
+    expect(route.request().method()).toBe('DELETE');
+    cancelled = true;
+    return route.fulfill({
+      json: {
+        ...pixAutoOrder,
+        pix_automatic: {
+          ...pixAutoOrder.pix_automatic,
+          status: 'cancelled',
+          next_due_date: null,
+        },
+      },
+    });
+  });
+
+  await page.goto('/admin');
+  await expect(page.getByTestId('received-total')).toContainText('R$\u00a04.573,84');
+  await expectHealthy(page);
+
+  await page.getByRole('button', { name: 'Contribuições' }).click();
+  await page.getByRole('button', { name: /^Detalhes/ }).click();
+  const row = page.locator(`[data-order="${pixAutoOrder.id}"]`);
+  await expect(row).toContainText('Pix Automático em 3x');
+  await expect(row.getByTestId('pix-auto-progress')).toContainText(
+    /1\/3 parcelas pagas · R\$\s123,34 de R\$\s370,00/,
+  );
+  await expectHealthy(page);
+
+  await row.getByTestId('cancel-pix-auto').click();
+  const dialog = page.getByRole('dialog', { name: 'Cancelar próximas parcelas?' });
+  await expect(dialog).toBeVisible();
+  await expectHealthy(page);
+  await dialog.getByTestId('confirm-cancel-pix-auto').click();
+  await expect(dialog).toBeHidden();
+  expect(cancelled).toBe(true);
+  await expect(row.getByTestId('pix-auto-progress')).toContainText('Débito automático cancelado');
+  await expect(row.getByTestId('cancel-pix-auto')).toHaveCount(0);
 });
 
 test('o diálogo de apagar dados diz o que some e o que fica, e é acessível', async ({ page }) => {

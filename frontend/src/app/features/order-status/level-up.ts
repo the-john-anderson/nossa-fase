@@ -10,12 +10,14 @@ import {
 import { Router, RouterLink } from '@angular/router';
 import { stagger } from 'animejs';
 
+import { cardShareText } from '../../core/api/card-share';
 import { type OrderView } from '../../core/api/models';
 import { AudioService } from '../../core/audio/audio-service';
 import { BrlPipe } from '../../core/money/brl.pipe';
 import { CatalogStore } from '../../core/state/catalog.store';
 import { Button, Motion, PixelBurst, PixelFrame, springSlow, Sprite } from '../../shared';
 import { Couple } from '../../shared/ui/couple';
+import { refundNotice } from '../refund/refund-notice';
 
 /** Pagamento confirmado: a festa volta, mas a confirmação e o valor ficam em texto claro. */
 @Component({
@@ -55,6 +57,16 @@ import { Couple } from '../../shared/ui/couple';
       @if (tierNote(); as note) {
         <p class="tier-note">{{ note }}</p>
       }
+      @if (refund(); as notice) {
+        <p class="refund" data-testid="refund-notice">
+          <strong>{{ notice.title }}.</strong> {{ notice.text }}
+        </p>
+      } @else {
+        <p class="refund">
+          Algo errado com o pagamento?
+          <a routerLink="/devolucao" [fragment]="order().id">Pedir devolução</a>
+        </p>
+      }
     </pm-pixel-frame>
 
     <div class="next">
@@ -84,11 +96,24 @@ export class LevelUp {
       .slice(0, 5),
   );
   protected readonly how = computed(() => {
-    const { method, installments } = this.order();
-    if (method === 'pix') {
-      return 'pago com Pix';
+    const { method, installments, cards } = this.order();
+    switch (method) {
+      case 'pix':
+        return 'pago com Pix';
+      case 'boleto':
+        return 'pago com boleto';
+      case 'pix_automatic':
+        // Só a 1ª parcela foi paga até aqui, e as outras podem ser canceladas.
+        return `em ${installments}x sem juros no Pix Automático`;
+      case 'credit_card':
+        return `pago no cartão de crédito${installments > 1 ? ` em ${installments}x sem juros` : ''}`;
+      case 'two_cards':
+        return `pago em dois cartões de crédito (${cards.map(cardShareText).join(' + ')})`;
     }
-    return `pago no cartão de crédito${installments > 1 ? ` em ${installments}x sem juros` : ''}`;
+  });
+  protected readonly refund = computed(() => {
+    const { refund, method } = this.order();
+    return refund && refundNotice(refund, method);
   });
   /** Sem recado, a tela não fala do mural. */
   protected readonly tierNote = computed(() => {

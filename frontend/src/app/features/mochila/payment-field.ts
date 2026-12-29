@@ -27,6 +27,9 @@ export type PaymentInputMode = 'text' | 'numeric' | 'email' | 'tel';
       <p class="hint" [id]="id + '-dica'">{{ hint() }}</p>
     }
     <div class="box" [class.invalid]="hasError()">
+      @if (prefix()) {
+        <span class="prefix" aria-hidden="true">{{ prefix() }}</span>
+      }
       <input
         #control
         spellcheck="false"
@@ -59,6 +62,8 @@ export class PaymentField implements FormValueControl<string> {
   readonly hint = input('');
   readonly inputMode = input<PaymentInputMode>('text');
   readonly autocomplete = input('off');
+  /** Texto fixo antes do valor, como `R$`. */
+  readonly prefix = input('');
   /** Último campo do formulário: a tecla do celular diz "OK" em vez de "Próximo". */
   readonly last = input(false, { transform: booleanAttribute });
 

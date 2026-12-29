@@ -6,16 +6,22 @@ import {
 } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { type ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { provideRouter, Router } from '@angular/router';
 
 import { ApiError, type ApiErrorKind } from '../../core/api/api-error';
+import { PAYMENT_METHODS, type PaymentMethod } from '../../core/api/models';
 import { AudioService } from '../../core/audio/audio-service';
 import { provideAudio } from '../../core/audio/provide-audio';
 import { PRIVACY_VERSION } from '../../core/legal/legal';
 import { cents } from '../../core/money/money';
 import { ActiveOrderStore } from '../../core/state/active-order.store';
 import { MochilaStore } from '../../core/state/mochila.store';
-import { type PaymentAttempt, PaymentAttemptStore } from '../../core/state/payment-attempt.store';
+import {
+  ATTEMPT_STORAGE_KEY,
+  type PaymentAttempt,
+  PaymentAttemptStore,
+} from '../../core/state/payment-attempt.store';
 import { Snackbar } from '../../shared';
 import {
   catalogJson,
@@ -25,6 +31,7 @@ import {
   WITHOUT_MESSAGE,
 } from '../../testing/fixtures';
 import { jokesIn } from '../../testing/serious-text';
+import { CardFields } from './card-fields';
 import { checkoutForm, type CheckoutModel, EMPTY_CARD } from './checkout-form';
 import { Mochila } from './mochila';
 import { ORDER_PAGE_FAILED, toFailure } from './payment-failure';
@@ -38,6 +45,23 @@ const CARD = {
   'postal-code': '01310100',
   'address-number': '100',
   phone: '11999998888',
+};
+const FIRST_CARD = {
+  'card-number': '4111111111111111',
+  'card-holder': 'MARIA TESTE',
+  'card-expiry': '0540',
+  'card-cvv': '123',
+};
+const SECOND_CARD = {
+  'card-number': '378282246310005',
+  'card-holder': 'JOAO TESTE',
+  'card-expiry': '1241',
+  'card-cvv': '1234',
+};
+const BILLING = { 'postal-code': '01310100', 'address-number': '100', phone: '11999998888' };
+const allMethodsJson = {
+  ...catalogJson,
+  payment: { ...catalogJson.payment, methods: [...PAYMENT_METHODS] },
 };
 
 describe('checkout da Mochila', () => {
@@ -61,8 +85,8 @@ describe('checkout da Mochila', () => {
 
   const query = (selector: string): HTMLElement => queryAs(selector, HTMLElement);
 
-  function control(testId: string): HTMLInputElement | HTMLTextAreaElement {
-    const field = query(`[data-testid=${testId}] :is(input, textarea)`);
+  function control(testId: string, scope = ''): HTMLInputElement | HTMLTextAreaElement {
+    const field = query(`${scope} [data-testid=${testId}] :is(input, textarea)`);
     if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
       return field;
     }
@@ -83,9 +107,9 @@ describe('checkout da Mochila', () => {
   const acceptTermsBox = (): HTMLInputElement =>
     queryAs('[data-testid=accept-terms]', HTMLInputElement);
 
-  async function fill(values: Readonly<Record<string, string>>): Promise<void> {
+  async function fill(values: Readonly<Record<string, string>>, scope = ''): Promise<void> {
     for (const [testId, value] of Object.entries(values)) {
-      const input = control(testId);
+      const input = control(testId, scope);
       input.value = value;
       input.dispatchEvent(new Event('input', { bubbles: true }));
     }
@@ -115,7 +139,7 @@ describe('checkout da Mochila', () => {
     await settle();
   }
 
-  async function chooseMethod(method: 'pix' | 'credit_card'): Promise<void> {
+  async function chooseMethod(method: PaymentMethod): Promise<void> {
     query(`input[name=method][value=${method}]`).click();
     await settle();
   }
@@ -152,7 +176,7 @@ describe('checkout da Mochila', () => {
     await settle();
   }
 
-  async function open(amount = 32_000, extraItem = false): Promise<void> {
+  async function open(amount = 32_000, extraItem = false, catalog = catalogJson): Promise<void> {
     const mochila = TestBed.inject(MochilaStore);
     mochila.restore();
     mochila.put('sofa-soneca', cents(amount));
@@ -163,7 +187,7 @@ describe('checkout da Mochila', () => {
     root = fixture.nativeElement as HTMLElement;
     document.body.append(root);
     TestBed.tick();
-    http.expectOne('/api/catalog').flush(catalogJson);
+    http.expectOne('/api/catalog').flush(catalog);
     await settle();
   }
 
@@ -1033,6 +1057,488 @@ describe('checkout da Mochila', () => {
     await settle();
   });
 
+  describe('boleto', () => {
+    it('não pede nada além do pagador, e o envio leva só a forma de pagamento', async () => {
+      await open(32_000, false, allMethodsJson);
+      expect(text('.methods')).toMatch(/Boleto\s?Vence em 3 dias\. Copie o código na próxima tela/);
+      await chooseMethod('boleto');
+      expect(root.querySelector('[data-testid=card-number]')).toBeNull();
+      expect(root.querySelector('[data-testid=postal-code]')).toBeNull();
+      expect(text('[data-testid=pay]')).toBe('Gerar boleto');
+      expect(text('.plan')).toBe('Boleto, à vista');
+      expect(text('.confirm')).toContain('normalmente também vai por e-mail');
+      expect(text('.confirm')).toContain('O recibo é enviado por e-mail depois da confirmação');
+      expect(jokesIn(paymentSection().textContent)).toEqual([]);
+
+      await fill(PAYER);
+      await acceptTerms();
+      await pay();
+      const request = http.expectOne('/api/orders');
+      expect(bodyOf(request)['payment']).toEqual({ method: 'boleto' });
+      request.flush({ ...orderJson, method: 'boleto', pix: null, boleto: null, cards: [] });
+      await settle();
+      expect(TestBed.inject(Router).navigate).toHaveBeenCalledWith(['/pedido', ORDER_ID]);
+    });
+
+    it('recusado, fala do boleto e dos dados; fora do ar, oferece o Pix', async () => {
+      await open(32_000, false, allMethodsJson);
+      await chooseMethod('boleto');
+      await fill(PAYER);
+      await acceptTerms();
+      await pay();
+      await fail(http.expectOne('/api/orders'), 'payment-declined', 402);
+      expect(problems().textContent).toContain('Não foi possível gerar o boleto');
+      expect(problems().textContent).not.toMatch(/cartão|Trocar para Pix/);
+
+      await pay();
+      await fail(http.expectOne('/api/orders'), 'payment-unavailable', 503, { not_charged: true });
+      expect(problems().textContent).toContain('ou pague com Pix');
+      problems().querySelector<HTMLButtonElement>('button')?.click();
+      await settle();
+      expect(document.activeElement).toBe(query('input[name=method][value=pix]'));
+    });
+  });
+
+  describe('dois cartões', () => {
+    const FIRST = '[data-testid=first-card]';
+    const SECOND = '[data-testid=second-card]';
+    const secondAmount = (): string => text('[data-testid=second-amount]');
+    const selectOf = (scope: string): HTMLSelectElement =>
+      queryAs(`${scope} select`, HTMLSelectElement);
+
+    async function choosePlan(scope: string, count: number): Promise<void> {
+      selectOf(scope).value = String(count);
+      selectOf(scope).dispatchEvent(new Event('change'));
+      await settle();
+    }
+
+    async function openSplit(amount = 32_000): Promise<void> {
+      await open(amount, false, allMethodsJson);
+      await chooseMethod('two_cards');
+    }
+
+    async function fillAll(): Promise<void> {
+      await fill({ ...PAYER, ...BILLING });
+      await fill(FIRST_CARD, FIRST);
+      await fill(SECOND_CARD, SECOND);
+      await acceptTerms();
+    }
+
+    it('manda os dois valores, que somam o total, com um endereço só', async () => {
+      await openSplit();
+      expect(root.querySelectorAll('[data-testid=postal-code]')).toHaveLength(1);
+      await fillAll();
+      await fill({ 'first-amount': '20000' });
+      await choosePlan(FIRST, 2);
+      await choosePlan(SECOND, 3);
+      expect(text('.plan')).toBe(
+        'Primeiro cartão: 2x de R$ 100,00 sem juros. Segundo cartão: 3x de R$ 40,00 sem juros.',
+      );
+      expect(text('[data-testid=pay]')).toBe('Pagar R$ 320,00');
+      expect(jokesIn(paymentSection().textContent)).toEqual([]);
+      await pay();
+      const request = http.expectOne('/api/orders');
+      expect(bodyOf(request)['expected_total']).toBe('320.00');
+      expect(bodyOf(request)['payment']).toEqual({
+        method: 'two_cards',
+        cards: [
+          {
+            amount: '200.00',
+            installments: 2,
+            card: {
+              holder_name: 'MARIA TESTE',
+              number: '4111111111111111',
+              expiry_month: '05',
+              expiry_year: '2040',
+              cvv: '123',
+            },
+          },
+          {
+            amount: '120.00',
+            installments: 3,
+            card: {
+              holder_name: 'JOAO TESTE',
+              number: '378282246310005',
+              expiry_month: '12',
+              expiry_year: '2041',
+              cvv: '1234',
+            },
+          },
+        ],
+        billing: { postal_code: '01310100', address_number: '100', phone: '11999998888' },
+      });
+      request.flush({
+        ...orderJson,
+        method: 'two_cards',
+        pix: null,
+        boleto: null,
+        cards: [
+          { amount: '200.00', installments: 2 },
+          { amount: '120.00', installments: 3 },
+        ],
+      });
+      await settle();
+      expect(control('card-number', FIRST).value).toBe('');
+      expect(control('card-number', SECOND).value).toBe('');
+    });
+
+    it('começa na metade, e o restante acompanha o que se digita e o total', async () => {
+      await openSplit(32_001);
+      expect(control('first-amount').value).toBe('160,00');
+      expect(secondAmount()).toBe('R$ 160,01');
+
+      // Metade enquanto ninguém digita outro valor.
+      TestBed.inject(MochilaStore).put('sofa-soneca', cents(20_000));
+      await settle();
+      expect(control('first-amount').value).toBe('100,00');
+
+      await fill({ 'first-amount': '7000' });
+      expect(control('first-amount').value).toBe('70,00');
+      expect(secondAmount()).toBe('R$ 130,00');
+      expect(text('[data-testid=first-amount]')).toContain(
+        'O segundo cartão paga o restante: R$ 130,00',
+      );
+      TestBed.inject(MochilaStore).put('sofa-soneca', cents(30_000));
+      await settle();
+      expect(control('first-amount').value).toBe('70,00');
+      expect(secondAmount()).toBe('R$ 230,00');
+    });
+
+    it('o valor digitado fica, mesmo depois de coincidir com a metade do total', async () => {
+      await openSplit(30_000);
+      await fill({ 'first-amount': '20000' });
+      for (const [amount, rest] of [
+        [40_000, 'R$ 200,00'],
+        [45_000, 'R$ 250,00'],
+      ] as const) {
+        TestBed.inject(MochilaStore).put('sofa-soneca', cents(amount));
+        await settle();
+        expect([control('first-amount').value, secondAmount()]).toEqual(['200,00', rest]);
+      }
+    });
+
+    it('as parcelas de cada cartão seguem o valor e a bandeira dele', async () => {
+      await openSplit();
+      expect(selectOf(FIRST).options).toHaveLength(21);
+      await fill({ 'card-number': SECOND_CARD['card-number'] }, SECOND);
+      expect(selectOf(SECOND).options).toHaveLength(12);
+      expect(selectOf(FIRST).options).toHaveLength(21);
+      await fill({ 'first-amount': '3000' });
+      expect(selectOf(FIRST).options).toHaveLength(6);
+      expect(text('.methods')).toContain('Em até 21x sem juros');
+    });
+
+    it('redigitar o valor não derruba as parcelas no meio do caminho', async () => {
+      await openSplit();
+      await choosePlan(FIRST, 10);
+      const amount = control('first-amount');
+      amount.focus();
+      await fill({ 'first-amount': '2000' });
+      expect(selectOf(FIRST).value).toBe('4');
+      await fill({ 'first-amount': '20000' });
+      expect(selectOf(FIRST).value).toBe('10');
+
+      await fill({ 'first-amount': '2000' });
+      amount.blur();
+      await settle();
+      await fill({ 'first-amount': '20000' });
+      expect(selectOf(FIRST).value).toBe('4');
+    });
+
+    it.each([
+      ['', 'Informe o valor do primeiro cartão.'],
+      ['499', 'Informe de R$\u00a05,00 a R$\u00a0315,00.'],
+      ['31501', 'Informe de R$\u00a05,00 a R$\u00a0315,00.'],
+      ['99999', 'Informe de R$\u00a05,00 a R$\u00a0315,00.'],
+    ])('valor %j no primeiro cartão não é enviado', async (typed, message) => {
+      await openSplit();
+      await fillAll();
+      await fill({ 'first-amount': typed });
+      await pay();
+      http.expectNone('/api/orders');
+      expect(problems().textContent).toContain(message);
+      expect(text('[data-testid=first-amount]').replaceAll(' ', '\u00a0')).toContain(
+        message.replaceAll(' ', '\u00a0'),
+      );
+      problems().querySelector<HTMLButtonElement>('li button')?.click();
+      expect(document.activeElement).toBe(control('first-amount'));
+    });
+
+    it('o resumo de erros diz de qual cartão é cada um', async () => {
+      await openSplit();
+      await fill({ ...PAYER, ...BILLING });
+      await fill(FIRST_CARD, FIRST);
+      await acceptTerms();
+      await pay();
+      expect(problems().textContent).toContain('Segundo cartão: informe o número do cartão.');
+      expect(problems().textContent).not.toContain('Primeiro cartão:');
+
+      await fill({ ...SECOND_CARD, 'card-number': FIRST_CARD['card-number'] }, SECOND);
+      await pay();
+      http.expectNone('/api/orders');
+      expect(problems().textContent).toContain('Use dois cartões diferentes.');
+    });
+
+    it('cada cartão tem o próprio preenchimento automático e nenhum id repetido', async () => {
+      await openSplit();
+      for (const [scope, section, name] of [
+        [FIRST, 'section-cartao1', 'Primeiro cartão'],
+        [SECOND, 'section-cartao2', 'Segundo cartão'],
+      ] as const) {
+        expect(text(`${scope} legend`)).toBe(name);
+        expect(control('card-number', scope).autocomplete).toBe(`${section} cc-number`);
+        expect(control('card-holder', scope).autocomplete).toBe(`${section} cc-name`);
+        expect(control('card-expiry', scope).autocomplete).toBe(`${section} cc-exp`);
+        expect(control('card-cvv', scope).autocomplete).toBe(`${section} cc-csc`);
+      }
+      const ids = Array.from(root.querySelectorAll('[id]'), ({ id }) => id);
+      expect(new Set(ids).size).toBe(ids.length);
+    });
+
+    it('recusa: diz qual cartão, apaga os dois, guarda a divisão e oferece o Pix', async () => {
+      await openSplit();
+      await fillAll();
+      await fill({ 'first-amount': '20000' });
+      await choosePlan(SECOND, 3);
+      await pay();
+      const first = http.expectOne('/api/orders');
+      const detail = 'O segundo cartão não foi aprovado. Nada foi cobrado em nenhum dos dois.';
+      await fail(first, 'payment-declined', 402, { detail });
+      expect(problems().textContent).toContain(detail);
+      expect(problems().textContent).toContain('Nada foi cobrado, e os presentes continuam');
+      expect(problems().textContent).toContain('os dados dos dois cartões foram apagados');
+      expect(document.activeElement).toBe(problems());
+      for (const scope of [FIRST, SECOND]) {
+        for (const testId of Object.keys(FIRST_CARD)) {
+          expect(control(testId, scope).value).toBe('');
+          expect(control(testId, scope).getAttribute('aria-invalid')).toBe('false');
+        }
+      }
+      expect(control('first-amount').value).toBe('200,00');
+      expect(selectOf(SECOND).value).toBe('3');
+
+      await fillAll();
+      await pay();
+      const second = http.expectOne('/api/orders');
+      expect(bodyOf(second)).toEqual(bodyOf(first));
+      expect(keyOf(second)).not.toBe(keyOf(first));
+      await fail(second, 'payment-unavailable', 503, { not_charged: true });
+      expect(problems().textContent).toContain('Nada foi cobrado');
+      expect(control('card-number', FIRST).value).toBe('4111 1111 1111 1111');
+      problems().querySelector<HTMLButtonElement>('button')?.click();
+      await settle();
+      expect(root.querySelector(FIRST)).toBeNull();
+      expect(document.activeElement).toBe(query('input[name=method][value=pix]'));
+    });
+
+    it('sem resposta, mudar a divisão não troca a chave', async () => {
+      await openSplit();
+      await fillAll();
+      await pay();
+      const first = await loseAnswer();
+      await fill({ 'first-amount': '20000' });
+      await pay();
+      const second = http.expectOne('/api/orders');
+      expect(keyOf(second)).toBe(keyOf(first));
+      await fail(second, 'idempotency-conflict', 409);
+      // Só a chave aleatória é guardada: nada da divisão nem dos cartões.
+      expect(JSON.parse(localStorage.getItem(ATTEMPT_STORAGE_KEY) ?? '')).toEqual({
+        version: '1',
+        key: keyOf(first),
+      });
+    });
+
+    it.each([
+      ['payment.cards.0.card.number', FIRST, 'card-number'],
+      ['payment.cards.0.card.expiry_year', FIRST, 'card-expiry'],
+      ['payment.cards.0.amount', FIRST, 'first-amount'],
+      ['payment.cards.1.amount', FIRST, 'first-amount'],
+      ['payment.cards.1.card', SECOND, 'card-expiry'],
+      ['payment.cards.1.card.cvv', SECOND, 'card-cvv'],
+      ['payment.cards', SECOND, 'card-number'],
+      ['payment.billing.phone', '', 'phone'],
+    ])('erro do servidor em %s vai para o campo certo', async (field, scope, testId) => {
+      await openSplit();
+      await fillAll();
+      await pay();
+      await fail(http.expectOne('/api/orders'), 'validation', 422, {
+        errors: [{ field, message: 'Valor recusado.' }],
+      });
+      expect(control(testId, scope).getAttribute('aria-invalid')).toBe('true');
+      expect(text(`${scope} [data-testid=${testId}]`)).toContain('Valor recusado.');
+      problems().querySelector<HTMLButtonElement>('li button')?.click();
+      expect(document.activeElement).toBe(control(testId, scope));
+    });
+
+    it('parcelas recusadas: o erro fica na lista do cartão e some ao escolher outra', async () => {
+      await openSplit();
+      await fillAll();
+      await choosePlan(SECOND, 6);
+      await pay();
+      await fail(http.expectOne('/api/orders'), 'installments-invalid', 422, {
+        errors: [{ field: 'payment.cards.1.installments', message: 'Escolha um número menor.' }],
+      });
+      expect(problems().textContent).toContain('Segundo cartão: escolha um número menor.');
+      expect(selectOf(SECOND).getAttribute('aria-invalid')).toBe('true');
+      expect(selectOf(FIRST).getAttribute('aria-invalid')).toBe('false');
+      const [error = ''] = (selectOf(SECOND).getAttribute('aria-describedby') ?? '').split(' ');
+      expect(text(`#${error}`)).toBe('Escolha um número menor.');
+      problems().querySelector<HTMLButtonElement>('li button')?.click();
+      expect(document.activeElement).toBe(selectOf(SECOND));
+      await choosePlan(SECOND, 2);
+      expect(selectOf(SECOND).getAttribute('aria-invalid')).toBe('false');
+    });
+
+    it('forma de pagamento recusada: avisa junto das opções e leva o foco a elas', async () => {
+      await openSplit();
+      await fillAll();
+      await pay();
+      await fail(http.expectOne('/api/orders'), 'validation', 422, {
+        errors: [{ field: 'payment.method', message: 'Esta forma não está disponível.' }],
+      });
+      expect(text('#method-erro')).toBe('Esta forma não está disponível.');
+      problems().querySelector<HTMLButtonElement>('li button')?.click();
+      expect(document.activeElement).toBe(query('input[name=method][value=two_cards]'));
+      await chooseMethod('pix');
+      expect(root.querySelector('#method-erro')).toBeNull();
+      await pay();
+      expect(bodyOf(http.expectOne('/api/orders'))['payment']).toEqual({ method: 'pix' });
+    });
+
+    it('total pequeno demais: a opção fica desativada e diz a partir de quanto vale', async () => {
+      await open(999, false, allMethodsJson);
+      const option = queryAs('input[name=method][value=two_cards]', HTMLInputElement);
+      expect(option.disabled).toBe(true);
+      expect(text('.methods')).toContain('Disponível em pedidos a partir de R$ 10,00');
+      TestBed.inject(MochilaStore).put('sofa-soneca', cents(1000));
+      await settle();
+      expect(option.disabled).toBe(false);
+      await chooseMethod('two_cards');
+      expect([control('first-amount').value, secondAmount()]).toEqual(['5,00', 'R$ 5,00']);
+
+      // O total caiu depois da escolha: não troca sozinho, explica.
+      TestBed.inject(MochilaStore).put('sofa-soneca', cents(900));
+      await settle();
+      await fillAll();
+      await pay();
+      http.expectNone('/api/orders');
+      expect(problems().textContent).toContain('o total precisa ser de pelo menos R$\u00a010,00');
+    });
+
+    it('sair da tela apaga os dois cartões da memória', async () => {
+      await openSplit();
+      await fillAll();
+      await pay();
+      const request = http.expectOne('/api/orders');
+      const cards = fixture.debugElement
+        .queryAll(By.directive(CardFields))
+        .map(({ componentInstance }) => (componentInstance as CardFields).card());
+      expect(cards.map((card) => card.number().value())).toEqual([
+        '4111 1111 1111 1111',
+        '3782 822463 10005',
+      ]);
+      fixture.destroy();
+      expect(cards.map((card) => card().value())).toEqual([EMPTY_CARD, EMPTY_CARD]);
+      request.flush({ ...orderJson, method: 'two_cards', pix: null, boleto: null, cards: [] });
+      await settle();
+      expect(TestBed.inject(Router).navigate).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Pix Automático', () => {
+    const pixAutoSelect = (): HTMLSelectElement => queryAs('#parcelas-pix-auto', HTMLSelectElement);
+
+    async function choosePixAutoInstallments(count: number): Promise<void> {
+      pixAutoSelect().value = String(count);
+      pixAutoSelect().dispatchEvent(new Event('change'));
+      await settle();
+    }
+
+    it('seleciona Pix Automático, mostra parcelas, aviso obrigatório e envia sem pedir cartão', async () => {
+      await open(10_000, false, allMethodsJson);
+      await chooseMethod('pix_automatic');
+
+      expect(root.querySelector('[data-testid=first-card]')).toBeNull();
+      expect(root.querySelector('[data-testid=postal-code]')).toBeNull();
+      expect(text('[data-testid=pay]')).toBe('Gerar QR Code do Pix Automático');
+
+      const options = Array.from(pixAutoSelect().options, (o) => o.textContent.trim());
+      expect(options[0]).toBe('2x de R$\u00a050,00 (sem juros)');
+      expect(options[1]).toBe('3x — 1ª de R$\u00a033,34 + 2x de R$\u00a033,33');
+      expect(options).toHaveLength(11);
+      expect(text('.plan')).toBe('Pix Automático, 2x de R$ 50,00 (sem juros)');
+
+      await choosePixAutoInstallments(3);
+      expect(text('.plan')).toBe('Pix Automático, 3x — 1ª de R$ 33,34 + 2x de R$ 33,33');
+      expect(text('#parcelas-pix-auto-dica')).toBe('Os centavos da divisão entram na 1ª parcela.');
+
+      const disclosure = text('[data-testid=pix-auto-disclosure]');
+      expect(disclosure).toMatch(/1ª parcela agora \(via QR Code\)\s*R\$\s33,34/);
+      expect(disclosure).toContain('2 parcelas mensais de R$ 33,33');
+      expect(disclosure).toContain('R$ 100,00 (sem juros)');
+      expect(disclosure).toMatch(/Término previsto\s*\d{2}\/\d{4}/);
+      expect(disclosure).toContain(
+        'cancelar as próximas parcelas a qualquer momento no aplicativo do seu banco',
+      );
+      expect(jokesIn(paymentSection().textContent)).toEqual([]);
+
+      await fill(PAYER);
+      await acceptTerms();
+      await pay();
+      const request = http.expectOne('/api/orders');
+      expect(bodyOf(request)['payment']).toEqual({ method: 'pix_automatic', installments: 3 });
+      request.flush({ ...orderJson, method: 'pix_automatic', installments: 3 });
+      await settle();
+      expect(TestBed.inject(Router).navigate).toHaveBeenCalledWith(['/pedido', ORDER_ID]);
+    });
+
+    it('total abaixo de 2x o piso desativa a opção e, se cair depois, avisa sem enviar', async () => {
+      await open(999, false, allMethodsJson);
+      const option = queryAs('input[name=method][value=pix_automatic]', HTMLInputElement);
+      expect(option.disabled).toBe(true);
+      expect(text('.methods')).toContain('Disponível em pedidos a partir de R$ 10,00');
+
+      TestBed.inject(MochilaStore).put('sofa-soneca', cents(2000));
+      await settle();
+      expect(option.disabled).toBe(false);
+      await chooseMethod('pix_automatic');
+      expect(pixAutoSelect().options).toHaveLength(3);
+      await choosePixAutoInstallments(4);
+      expect(pixAutoSelect().value).toBe('4');
+
+      // Total reduz para R$ 15,00: parcela máxima passa a ser 3x.
+      TestBed.inject(MochilaStore).put('sofa-soneca', cents(1500));
+      await settle();
+      expect(pixAutoSelect().options).toHaveLength(2);
+      expect(pixAutoSelect().value).toBe('3');
+
+      // Total cai abaixo de R$ 10,00 depois da escolha: não quebra e avisa ao tentar pagar.
+      TestBed.inject(MochilaStore).put('sofa-soneca', cents(900));
+      await settle();
+      expect(root.querySelector('#parcelas-pix-auto')).toBeNull();
+      await fill(PAYER);
+      await acceptTerms();
+      await pay();
+      http.expectNone('/api/orders');
+      expect(problems().textContent).toContain('o total precisa ser de pelo menos R$\u00a010,00');
+      problems().querySelector<HTMLButtonElement>('li button')?.click();
+      expect(document.activeElement).toBe(query('input[name=method][value=pix]'));
+    });
+
+    it('erro do servidor em payment.installments aponta para o seletor do Pix Automático', async () => {
+      await open(10_000, false, allMethodsJson);
+      await chooseMethod('pix_automatic');
+      await fill(PAYER);
+      await acceptTerms();
+      await pay();
+      await fail(http.expectOne('/api/orders'), 'validation', 422, {
+        errors: [{ field: 'payment.installments', message: 'Escolha menos parcelas.' }],
+      });
+      expect(pixAutoSelect().getAttribute('aria-invalid')).toBe('true');
+      expect(text('#parcelas-pix-auto-erro')).toBe('Escolha menos parcelas.');
+    });
+  });
+
   it('abaixo do piso explica quanto falta e não envia', async () => {
     await open(300);
     await fill(PAYER);
@@ -1088,17 +1594,18 @@ describe('checkout da Mochila', () => {
       cpf: '11111111111',
       email: 'invalido',
       accept_terms: false,
-      method: 'credit_card',
-      card: {
+      method: 'two_cards',
+      pix_auto_installments: 2,
+      first_amount: '1,00',
+      first: {
         ...EMPTY_CARD,
         holder_name: 'x'.repeat(120),
         number: '4000000000000001',
         expiry: '13/99',
         cvv: '12',
-        postal_code: '123',
-        address_number: 'x'.repeat(20),
-        phone: '111',
       },
+      second: EMPTY_CARD,
+      billing: { postal_code: '123', address_number: 'x'.repeat(20), phone: '111' },
     });
     const form = TestBed.runInInjectionContext(() =>
       checkoutForm(model, {
@@ -1106,6 +1613,10 @@ describe('checkout da Mochila', () => {
         messageMax: signal(240),
         wantsMessage: signal(true),
         totalProblem: signal('O valor total está abaixo do mínimo.'),
+        total: signal(cents(32_000)),
+        minCharge: signal(cents(500)),
+        minInstallment: signal(cents(500)),
+        pixAutoMaxInstallments: signal(12),
       }),
     );
     const messages = [
@@ -1113,13 +1624,31 @@ describe('checkout da Mochila', () => {
         .errorSummary()
         .map((error) => error.message ?? ''),
       ...((): string[] => {
-        model.update((current) => ({ ...current, card: { ...current.card, expiry: '01/20' } }));
-        return form.card
+        model.update((current) => ({ ...current, first: { ...current.first, expiry: '01/20' } }));
+        return form.first
           .expiry()
           .errors()
           .map((error) => error.message ?? '');
       })(),
+      ...((): string[] => {
+        const number = '4111111111111111';
+        model.update((current) => ({
+          ...current,
+          first: { ...current.first, number },
+          second: { ...current.second, number },
+        }));
+        return form.second
+          .number()
+          .errors()
+          .map((error) => error.message ?? '');
+      })(),
     ];
+    expect(messages).toContain(
+      'Cada cartão precisa pagar pelo menos R$\u00a05,00. Informe de R$\u00a05,00 a R$\u00a0315,00.',
+    );
+    expect(messages).toContain(
+      'Este é o mesmo número do primeiro cartão. Use dois cartões diferentes.',
+    );
     expect(messages).toContain('CPF inválido. Confira os 11 dígitos.');
     expect(messages).toContain('E-mail inválido. Use o formato nome@exemplo.com.');
     expect(messages).toContain('Número do cartão inválido. Confira os dígitos.');
@@ -1164,14 +1693,18 @@ describe('checkout da Mochila', () => {
     const attempt: PaymentAttempt = { key: 'k', fresh: true, fingerprint: 'f' };
     const texts: string[] = [ORDER_PAGE_FAILED.title, ...ORDER_PAGE_FAILED.messages];
     for (const kind of kinds) {
-      for (const method of ['pix', 'credit_card'] as const) {
+      for (const method of PAYMENT_METHODS) {
+        // A recusa de um de dois cartões é a única que mostra o texto do servidor.
+        const isQuoted = kind === 'payment-declined' && method === 'two_cards';
+        const detail = isQuoted ? 'O segundo cartão não foi aprovado.' : 'Texto de zoeira';
         for (const notCharged of [false, true]) {
           for (const retryAfterSeconds of [null, 1, 45, 60, 120]) {
             const failure = toFailure(
-              new ApiError(kind, 'Texto de zoeira do servidor', { notCharged, retryAfterSeconds }),
+              new ApiError(kind, detail, { notCharged, retryAfterSeconds }),
               attempt,
               method,
             );
+            expect(failure.messages.includes(detail)).toBe(isQuoted);
             texts.push(failure.title, ...failure.messages);
           }
         }

@@ -122,6 +122,17 @@ pm-pixel-frame {
   font-weight: 600;
 }
 
+.refund {
+  margin-top: 1rem;
+  font-size: var(--text-caption);
+}
+
+.refund a {
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .next {
   display: flex;
   flex-wrap: wrap;

@@ -77,19 +77,8 @@ form {
   gap: 2rem;
 }
 
-fieldset {
-  min-width: 0;
-}
-
-legend {
-  padding-bottom: 0.25rem;
-  font-size: 1.125rem;
-  font-weight: 700;
-}
-
 fieldset > * + app-payment-field,
 fieldset > * + .pair,
-fieldset > * + .installments,
 .methods {
   margin-top: 1rem;
 }
@@ -100,20 +89,63 @@ fieldset > * + .installments,
   line-height: 1.45;
 }
 
-.pair {
+.share {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 1rem;
+  padding: 0.75rem 0.875rem;
+  border-radius: 0.5rem;
+  background: var(--md-surface-container-low);
+  font-weight: 600;
+}
+
+.share strong {
+  font-size: 1.125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.pix-auto-stack {
   display: grid;
   gap: 1rem;
+  margin-top: 1rem;
 }
 
-.even {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 1rem;
-}
-
-.even app-payment-field {
+.pix-auto-disclosure {
   display: grid;
-  grid-row: span 4;
-  grid-template-rows: subgrid;
+  gap: 0.75rem;
+  padding: 1rem;
+  border: 1.5px solid var(--md-outline-variant);
+  border-radius: 0.625rem;
+  background: var(--md-surface-container-low);
+  font-size: var(--text-caption);
+  line-height: 1.5;
+}
+
+.pix-auto-disclosure dl {
+  display: grid;
+  gap: 0.375rem;
+}
+
+.pix-auto-disclosure dl div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+}
+
+.pix-auto-disclosure dt {
+  color: var(--md-on-surface-variant);
+}
+
+.pix-auto-disclosure dd {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.pix-auto-disclosure p {
+  color: var(--md-on-surface-variant);
 }
 
 .methods {
@@ -136,6 +168,17 @@ fieldset > * + .installments,
 
 .method:hover {
   background: var(--md-surface-container-low);
+}
+
+.method:has(:disabled) {
+  border-style: dashed;
+  background: var(--md-surface-container-low);
+  color: var(--md-on-surface-variant);
+}
+
+.method:has(:disabled),
+.method :disabled {
+  cursor: not-allowed;
 }
 
 .method:has(:checked) {
@@ -171,34 +214,6 @@ input[type='checkbox'] {
 
 .method input:focus-visible {
   outline: none;
-  box-shadow: none;
-}
-
-.installments label {
-  display: block;
-  margin-bottom: 0.375rem;
-  font-weight: 600;
-}
-
-.installments .note {
-  margin-top: 0.375rem;
-}
-
-select {
-  width: 100%;
-  min-height: 3rem;
-  padding: 0.5rem 0.75rem;
-  border: 1.5px solid var(--md-outline);
-  border-radius: 0.5rem;
-  background: var(--md-surface-container-lowest);
-  /* 16px ou mais: abaixo disso o Safari do iPhone dá zoom ao focar. */
-  font-size: 1rem;
-  font-variant-numeric: tabular-nums;
-}
-
-select:focus-visible {
-  outline: 2px solid var(--md-primary);
-  outline-offset: 0;
   box-shadow: none;
 }
 
@@ -309,8 +324,15 @@ li button {
   outline-offset: 2px;
 }
 
-.consent-error {
+.consent .field-error {
   grid-column: 1 / -1;
+}
+
+#method-erro {
+  margin-top: 0.75rem;
+}
+
+.field-error {
   color: var(--md-error);
   font-size: var(--text-caption);
   font-weight: 600;
@@ -324,19 +346,8 @@ li button {
   }
 
   .notices,
-  .methods,
-  .pair {
+  .methods {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .pair {
-    gap: 0 1rem;
-  }
-
-  .pair app-payment-field {
-    display: grid;
-    grid-row: span 4;
-    grid-template-rows: subgrid;
   }
 
   .alert ul {

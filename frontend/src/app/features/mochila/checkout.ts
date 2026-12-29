@@ -9,6 +9,7 @@ import {
   inject,
   Injector,
   linkedSignal,
+  type Signal,
   signal,
   untracked,
   viewChild,
@@ -18,39 +19,36 @@ import { Router, RouterLink } from '@angular/router';
 
 import { ApiClient } from '../../core/api/api-client';
 import { type ApiError, toApiError } from '../../core/api/api-error';
-import { type OrderRequest, type PaymentMethod } from '../../core/api/models';
+import { isCardMethod, type OrderRequest, type PaymentMethod } from '../../core/api/models';
 import { PRIVACY_VERSION } from '../../core/legal/legal';
 import { BrlPipe } from '../../core/money/brl.pipe';
-import { cents, formatBrl } from '../../core/money/money';
+import { cents, type Cents, formatBrl, formatBrlNumber, ZERO } from '../../core/money/money';
 import { ActiveOrderStore } from '../../core/state/active-order.store';
 import { CatalogStore } from '../../core/state/catalog.store';
 import { OrderDraftStore } from '../../core/state/order-draft.store';
 import { type PaymentAttempt, PaymentAttemptStore } from '../../core/state/payment-attempt.store';
 import { Button } from '../../shared';
 import { BagSummary } from './bag-summary';
+import { cardBrand, maskCpf, maskPhone, maskPostalCode } from './br-documents';
+import { CardFields } from './card-fields';
+import { canSplit, evenShare, maskAmount, splitTotal } from './card-split';
 import {
-  cardBrand,
-  cvvLengths,
-  maskCardNumber,
-  maskCpf,
-  maskCvv,
-  maskExpiry,
-  maskPhone,
-  maskPostalCode,
-} from './br-documents';
-import { CardBrandBadge } from './card-brand-badge';
-import {
+  type CardModel,
+  type CardPlan,
   checkoutForm,
   type CheckoutModel,
+  EMPTY_BILLING,
   EMPTY_CARD,
+  hasField,
   mapServerErrors,
   type ServerProblem,
   toPaymentFields,
 } from './checkout-form';
 import { InputMask } from './input-mask';
-import { installmentOptions } from './installments';
+import { type InstallmentOption, installmentOptions } from './installments';
+import { InstallmentsField } from './installments-field';
 import { MessageStep } from './message-step';
-import { PayIcon } from './pay-icon';
+import { PayIcon, type PayIconName } from './pay-icon';
 import {
   ORDER_PAGE_FAILED,
   type PaymentFailure,
@@ -58,11 +56,30 @@ import {
   toFailure,
 } from './payment-failure';
 import { PaymentField } from './payment-field';
+import { pixAutomaticEndMonth, pixAutomaticOptions } from './pix-automatic';
 
 interface SummaryEntry {
   readonly message: string;
   readonly field: ReadonlyFieldTree<unknown> | null;
 }
+
+interface MethodOption {
+  readonly method: PaymentMethod;
+  readonly title: string;
+  readonly hint: string;
+  readonly icon: PayIconName;
+  readonly disabled: boolean;
+}
+
+/** Um cartão na tela: o valor que ele paga e as parcelas que cabem nele. */
+interface CardSlot {
+  readonly amount: Signal<Cents>;
+  readonly choices: Signal<readonly InstallmentOption[]>;
+  /** A opção escolhida, ou a maior que ainda cabe. */
+  readonly plan: Signal<InstallmentOption | undefined>;
+}
+
+type DraftText = Pick<CheckoutModel, 'nickname' | 'message'>;
 
 @Component({
   selector: 'app-checkout',
@@ -70,16 +87,17 @@ interface SummaryEntry {
     BagSummary,
     BrlPipe,
     Button,
-    CardBrandBadge,
+    CardFields,
     FormField,
     InputMask,
+    InstallmentsField,
     MessageStep,
     PayIcon,
     PaymentField,
     RouterLink,
   ],
   templateUrl: './checkout.html',
-  styleUrls: ['./payment-surface.css', './checkout.css'],
+  styleUrls: ['./payment-surface.css', './payment-group.css', './checkout.css'],
   host: { '(window:beforeunload)': 'warnBeforeLeaving($event)' },
 })
 export class Checkout {
@@ -97,24 +115,39 @@ export class Checkout {
   protected readonly payment = computed(() => this.catalog.catalog()?.payment ?? null);
   protected readonly totalProblem = computed(() => this.findTotalProblem());
 
-  /** Apelido e recado são públicos e vêm do rascunho, que os apaga quando o pedido é pago. */
-  private readonly model = linkedSignal<Pick<CheckoutModel, 'nickname' | 'message'>, CheckoutModel>(
-    {
-      source: () => ({ nickname: this.draft.nickname(), message: this.draft.message() }),
-      computation: (text, previous) => ({
-        ...(previous?.value ?? {
-          full_name: '',
-          cpf: '',
-          email: '',
-          accept_terms: false,
-          method: untracked(this.payment)?.methods[0] ?? 'pix',
-          card: EMPTY_CARD,
-        }),
-        ...text,
-      }),
+  /** O convidado já mexeu no valor do primeiro cartão. O texto não basta: pode coincidir com a metade. */
+  protected readonly amountTyped = signal(false);
+  /**
+   * Apelido e recado são públicos e vêm do rascunho, que os apaga quando o pedido é pago. O valor
+   * do primeiro cartão é metade do total até o convidado digitar outro.
+   */
+  private readonly model = linkedSignal<{ text: DraftText; half: string }, CheckoutModel>({
+    source: () => ({
+      text: { nickname: this.draft.nickname(), message: this.draft.message() },
+      half: formatBrlNumber(evenShare(this.draft.total())),
+    }),
+    computation: ({ text, half }, previous) => {
+      const kept = previous?.value ?? {
+        full_name: '',
+        cpf: '',
+        email: '',
+        accept_terms: false,
+        method: untracked(this.payment)?.methods[0] ?? 'pix',
+        pix_auto_installments: 2,
+        first_amount: half,
+        first: EMPTY_CARD,
+        second: EMPTY_CARD,
+        billing: EMPTY_BILLING,
+      };
+      const isTyped = untracked(this.amountTyped);
+      return { ...kept, first_amount: isTyped ? kept.first_amount : half, ...text };
     },
-  );
+  });
   protected readonly form = checkoutForm(this.model, {
+    total: this.draft.total,
+    minCharge: computed(() => this.payment()?.min_charge ?? ZERO),
+    minInstallment: computed(() => this.payment()?.min_installment ?? ZERO),
+    pixAutoMaxInstallments: computed(() => this.payment()?.pix_automatic_max_installments ?? 12),
     nicknameMax: computed(() => this.catalog.catalog()?.limits.nickname_max_length ?? 40),
     messageMax: computed(() => this.catalog.catalog()?.limits.message_max_length ?? 280),
     wantsMessage: this.draft.wantsMessage,
@@ -128,31 +161,145 @@ export class Checkout {
     return terms.touched() ? (terms.errors()[0]?.message ?? null) : null;
   });
 
-  protected readonly brand = computed(() => cardBrand(this.model().card.number));
-  protected readonly cvvHint = computed(() => {
-    const lengths = cvvLengths(this.brand());
-    const side = lengths.length > 1 ? '' : lengths[0] === 4 ? ', na frente' : ', no verso';
-    return `${lengths.join(' ou ')} dígitos${side}`;
-  });
-
-  protected readonly installmentChoices = computed(() => {
+  protected readonly isCard = computed(() => isCardMethod(this.method()));
+  protected readonly isSplit = computed(() => this.method() === 'two_cards');
+  protected readonly isPixAuto = computed(() => this.method() === 'pix_automatic');
+  protected readonly pixAutoChoices = computed(() => {
     const payment = this.payment();
-    return payment ? installmentOptions(this.draft.total(), payment, this.brand()) : [];
+    return payment
+      ? pixAutomaticOptions(
+          this.draft.total(),
+          payment.min_installment,
+          payment.pix_automatic_max_installments,
+        )
+      : [];
   });
-  /** Quando a bandeira ou o total reduz o máximo, fica a maior opção que ainda vale. */
-  protected readonly installments = linkedSignal<number, number>({
-    source: () => Math.max(1, this.installmentChoices().length),
-    computation: (most, previous) => Math.min(previous?.value ?? 1, most),
-  });
-  protected readonly longestPlan = computed(() => this.installmentChoices().length);
-  protected readonly plan = computed(() => this.installmentChoices()[this.installments() - 1]);
-  /** O leitor de tela anuncia esta linha quando a parcela muda. */
-  protected readonly planLabel = computed(() => {
-    const plan = this.plan();
-    if (this.method() === 'pix') {
-      return 'Pix, à vista';
+  protected readonly pixAutoPlan = computed(() => {
+    const choices = this.pixAutoChoices();
+    if (choices.length === 0) {
+      return null;
     }
-    return `Cartão de crédito, ${plan && plan.count > 1 ? plan.label : 'à vista'}`;
+    const wanted = this.model().pix_auto_installments;
+    const first = choices[0];
+    return (
+      choices.find(({ count }) => count === wanted) ??
+      (first && wanted < first.count ? first : choices.at(-1)) ??
+      null
+    );
+  });
+  protected readonly pixAutoEndMonth = computed(() => {
+    const plan = this.pixAutoPlan();
+    return plan ? pixAutomaticEndMonth(plan.count) : '';
+  });
+  /** Enquanto o valor é digitado, um número ainda pela metade não reduz as parcelas escolhidas. */
+  protected readonly editingAmount = signal(false);
+  private readonly shares = computed(() =>
+    splitTotal(this.draft.total(), this.model().first_amount),
+  );
+  protected readonly first = this.cardSlot(
+    'first',
+    computed(() => (this.isSplit() ? this.shares()[0] : this.draft.total())),
+  );
+  protected readonly second = this.cardSlot(
+    'second',
+    computed(() => this.shares()[1]),
+  );
+
+  protected readonly options = computed<readonly MethodOption[]>(() => {
+    const payment = this.payment();
+    if (!payment) {
+      return [];
+    }
+    const total = this.draft.total();
+    const longest = this.choicesFor(total, this.model().first).length;
+    const isDivisible = canSplit(total, payment.min_charge);
+    const pixAutoMax = this.pixAutoChoices().at(-1)?.count ?? 0;
+    const canPixAuto = pixAutoMax >= 2;
+    const details: Readonly<Record<PaymentMethod, Omit<MethodOption, 'method'>>> = {
+      pix: {
+        title: 'Pix',
+        hint: 'QR Code e código Copia e Cola na próxima tela',
+        icon: 'qr',
+        disabled: false,
+      },
+      credit_card: {
+        title: 'Cartão de crédito',
+        hint: longest === 1 ? 'À vista' : `Em até ${longest}x sem juros`,
+        icon: 'card',
+        disabled: false,
+      },
+      boleto: {
+        title: 'Boleto',
+        hint: 'Vence em 3 dias. Copie o código na próxima tela',
+        icon: 'barcode',
+        disabled: false,
+      },
+      two_cards: {
+        title: 'Dois cartões',
+        hint: isDivisible
+          ? 'Divida o valor entre dois cartões de crédito'
+          : `Disponível em pedidos a partir de ${formatBrl(cents(payment.min_charge * 2))}`,
+        icon: 'cards',
+        disabled: !isDivisible,
+      },
+      pix_automatic: {
+        title: 'Pix Automático',
+        hint: canPixAuto
+          ? `Parcele em até ${pixAutoMax}x mensais sem cartão`
+          : `Disponível em pedidos a partir de ${formatBrl(cents(payment.min_installment * 2))}`,
+        icon: 'pix-auto',
+        disabled: !canPixAuto,
+      },
+    };
+    return payment.methods.map((method) => ({ method, ...details[method] }));
+  });
+  protected readonly methodProblem = computed(
+    () => this.form.method().errors()[0]?.message ?? null,
+  );
+
+  /** O leitor de tela anuncia esta linha quando a parcela ou a divisão muda. */
+  protected readonly planLabel = computed(() => {
+    const first = this.first.plan();
+    const second = this.second.plan();
+    const pixAuto = this.pixAutoPlan();
+    switch (this.method()) {
+      case 'pix':
+        return 'Pix, à vista';
+      case 'boleto':
+        return 'Boleto, à vista';
+      case 'pix_automatic':
+        return pixAuto ? `Pix Automático, ${pixAuto.label}` : 'Pix Automático';
+      case 'credit_card':
+        return `Cartão de crédito, ${first && first.count > 1 ? first.label : 'à vista'}`;
+      case 'two_cards':
+        return `Primeiro cartão: ${decapitalize(first?.label ?? '')}. Segundo cartão: ${decapitalize(second?.label ?? '')}.`;
+    }
+  });
+  protected readonly payLabel = computed(() => {
+    switch (this.method()) {
+      case 'pix':
+        return 'Gerar código Pix';
+      case 'boleto':
+        return 'Gerar boleto';
+      case 'pix_automatic':
+        return 'Gerar QR Code do Pix Automático';
+      case 'credit_card':
+      case 'two_cards':
+        return `Pagar ${formatBrl(this.draft.total())}`;
+    }
+  });
+  protected readonly receiptNote = computed(() => {
+    switch (this.method()) {
+      case 'pix':
+      case 'credit_card':
+        return 'O recibo é enviado por e-mail depois da confirmação do pagamento.';
+      case 'boleto':
+        return 'O código do boleto aparece na próxima tela e normalmente também vai por e-mail. O recibo é enviado por e-mail depois da confirmação do banco, em até 3 dias úteis após o pagamento.';
+      case 'two_cards':
+        return 'O recibo é enviado por e-mail depois que os dois cartões são cobrados. Se um deles não for aprovado, o valor do outro não é cobrado ou é devolvido.';
+      case 'pix_automatic':
+        return 'A 1ª parcela é paga agora no QR Code e autoriza o débito mensal das próximas no aplicativo do seu banco. O recibo chega por e-mail assim que a 1ª parcela for confirmada.';
+    }
   });
 
   protected readonly failure = signal<PaymentFailure | null>(null);
@@ -174,17 +321,15 @@ export class Checkout {
         message:
           kind === 'server' && (fieldTree === this.form.nickname || fieldTree === this.form.message)
             ? 'O recado para o mural não foi aceito. Revise o texto.'
-            : (message ?? 'Confira este campo.'),
+            : this.withCardName(message ?? 'Confira este campo.', fieldTree),
         field: fieldTree === this.form ? null : fieldTree,
       }));
   });
   private readonly problems = viewChild<ElementRef<HTMLElement>>('problems');
   private readonly heading = viewChild.required<ElementRef<HTMLElement>>('heading');
 
+  protected readonly maskAmount = maskAmount;
   protected readonly maskCpf = maskCpf;
-  protected readonly maskCardNumber = maskCardNumber;
-  protected readonly maskExpiry = maskExpiry;
-  protected readonly maskCvv = (text: string): string => maskCvv(text, this.brand());
   protected readonly maskPostalCode = maskPostalCode;
   protected readonly maskPhone = maskPhone;
 
@@ -193,6 +338,21 @@ export class Checkout {
     effect(() => {
       this.syncDraft();
     });
+    // Quando o total cai, ajusta o Pix Automático para a maior parcela que ainda cabe.
+    effect(() => {
+      const choices = this.pixAutoChoices();
+      if (choices.length === 0) {
+        return;
+      }
+      const min = choices[0]?.count ?? 2;
+      const max = choices.at(-1)?.count ?? 2;
+      const current = this.model().pix_auto_installments;
+      if (current > max) {
+        this.form.pix_auto_installments().value.set(max);
+      } else if (current < min) {
+        this.form.pix_auto_installments().value.set(min);
+      }
+    });
     inject(DestroyRef).onDestroy(() => {
       this.destroyed = true;
       this.model.update((model) => ({
@@ -200,7 +360,9 @@ export class Checkout {
         full_name: '',
         cpf: '',
         email: '',
-        card: EMPTY_CARD,
+        first: EMPTY_CARD,
+        second: EMPTY_CARD,
+        billing: EMPTY_BILLING,
       }));
     });
   }
@@ -212,9 +374,10 @@ export class Checkout {
   protected choose(method: PaymentMethod): void {
     this.model.update((model) => ({ ...model, method }));
     this.failure.set(null);
+    this.editingAmount.set(false);
     // O envio que falhou marcou tudo como tocado: os campos do cartão não nascem com erro.
     this.showErrors.set(false);
-    this.form.card().reset();
+    this.resetCards();
   }
 
   /** O botão some com o aviso: o foco segue para a forma de pagamento que passou a valer. */
@@ -222,22 +385,18 @@ export class Checkout {
     this.choose('pix');
     afterNextRender(
       () => {
-        this.element.nativeElement
-          .querySelector<HTMLInputElement>('input[name="method"][value="pix"]')
-          ?.focus();
+        this.focusMethod('pix');
       },
       { injector: this.injector },
     );
   }
 
-  protected chooseInstallments(event: Event): void {
-    if (event.target instanceof HTMLSelectElement) {
-      this.installments.set(Number(event.target.value));
-    }
-  }
-
   protected goTo(entry: SummaryEntry): void {
-    entry.field?.().focusBoundControl();
+    if (entry.field === this.form.method) {
+      this.focusMethod(this.method());
+    } else {
+      entry.field?.().focusBoundControl();
+    }
   }
 
   protected reload(): void {
@@ -281,7 +440,7 @@ export class Checkout {
     }
     this.activeOrder.track(id, order);
     this.attempts.accepted(attempt);
-    this.clearCard();
+    this.clearCards();
     if (!this.destroyed) {
       try {
         await this.router.navigate(['/pedido', id]);
@@ -300,7 +459,7 @@ export class Checkout {
   ): readonly ServerProblem[] {
     if (error.kind === 'payment-declined') {
       this.attempts.notCharged(attempt);
-      this.clearCard();
+      this.clearCards();
     } else if (error.notCharged) {
       this.attempts.notCharged(attempt);
     } else if (REFUSED_BEFORE_CHARGE.has(error.kind)) {
@@ -328,8 +487,59 @@ export class Checkout {
       ...this.draft.toPublicFields(),
       privacy_version: PRIVACY_VERSION,
       expected_total: this.draft.total(),
-      ...toPaymentFields(this.model(), this.installments()),
+      ...toPaymentFields(this.model(), {
+        first: planOf(this.first),
+        second: planOf(this.second),
+        pixAuto: this.pixAutoPlan()?.count ?? 2,
+      }),
     };
+  }
+
+  private cardSlot(card: 'first' | 'second', amount: Signal<Cents>): CardSlot {
+    const choices = computed(() => this.choicesFor(amount(), this.model()[card]));
+    // Quando a bandeira ou o valor reduz o máximo, fica a maior opção que ainda vale.
+    effect(() => {
+      const most = Math.max(1, choices().length);
+      if (!this.editingAmount() && this.model()[card].installments > most) {
+        this.form[card].installments().value.set(most);
+      }
+    });
+    return {
+      amount,
+      choices,
+      plan: computed(
+        () => choices()[Math.min(this.model()[card].installments, choices().length) - 1],
+      ),
+    };
+  }
+
+  private choicesFor(amount: Cents, card: CardModel): readonly InstallmentOption[] {
+    const payment = this.payment();
+    return payment ? installmentOptions(amount, payment, cardBrand(card.number)) : [];
+  }
+
+  /** Com dois cartões, o mesmo aviso pode ser de qualquer um deles. */
+  private withCardName(message: string, field: ReadonlyFieldTree<unknown>): string {
+    if (!this.isSplit()) {
+      return message;
+    }
+    if (hasField(this.form.first, field)) {
+      return `Primeiro cartão: ${decapitalize(message)}`;
+    }
+    return hasField(this.form.second, field) ? `Segundo cartão: ${decapitalize(message)}` : message;
+  }
+
+  private focusMethod(method: PaymentMethod): void {
+    const target = this.element.nativeElement.querySelector<HTMLInputElement>(
+      `input[name="method"][value="${method}"]`,
+    );
+    if (target && !target.disabled) {
+      target.focus();
+    } else {
+      this.element.nativeElement
+        .querySelector<HTMLInputElement>('input[name="method"]:not(:disabled)')
+        ?.focus();
+    }
   }
 
   private syncDraft(): void {
@@ -338,9 +548,22 @@ export class Checkout {
     this.draft.message.set(message);
   }
 
-  private clearCard(): void {
-    this.model.update((model) => ({ ...model, card: EMPTY_CARD }));
-    this.form.card().reset();
+  /** As parcelas e a divisão ficam: não são dado de cartão. */
+  private clearCards(): void {
+    this.model.update((model) => ({
+      ...model,
+      first: { ...EMPTY_CARD, installments: model.first.installments },
+      second: { ...EMPTY_CARD, installments: model.second.installments },
+      billing: EMPTY_BILLING,
+    }));
+    this.resetCards();
+  }
+
+  private resetCards(): void {
+    this.form.first_amount().reset();
+    this.form.first().reset();
+    this.form.second().reset();
+    this.form.billing().reset();
   }
 
   private focusProblems(): void {
@@ -367,4 +590,12 @@ export class Checkout {
       ? `O valor máximo por pedido é ${formatBrl(limit)}. Para um valor maior, faça mais de um pedido.`
       : null;
   }
+}
+
+function planOf({ amount, plan }: CardSlot): CardPlan {
+  return { amount: amount(), installments: plan()?.count ?? 1 };
+}
+
+function decapitalize(text: string): string {
+  return text.charAt(0).toLowerCase() + text.slice(1);
 }

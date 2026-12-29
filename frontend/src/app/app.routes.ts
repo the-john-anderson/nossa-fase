@@ -38,6 +38,11 @@ export const routes: Routes = [
     loadComponent: () => import('./features/order-status/order-status').then((m) => m.OrderStatus),
   },
   {
+    path: 'devolucao',
+    title: `Pedir devolução | ${BRAND}`,
+    loadComponent: () => import('./features/refund/refund').then((m) => m.Refund),
+  },
+  {
     path: 'privacidade',
     title: `Política de Privacidade | ${BRAND}`,
     loadComponent: () => import('./features/legal/privacy').then((m) => m.Privacy),

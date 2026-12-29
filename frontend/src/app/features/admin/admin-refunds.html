@@ -1,0 +1,202 @@
+<section aria-labelledby="devolucoes-titulo">
+  <div class="heading">
+    <h2 id="devolucoes-titulo">Devoluções</h2>
+    @if (refunds()) {
+      <button pmButton type="button" variant="outlined" [loading]="loading()" (click)="load()">
+        <pm-icon name="refresh" /> Atualizar
+      </button>
+    }
+  </div>
+  <p class="soft">
+    Com um ou dois cartões, o site pede o estorno sozinho. No Pix e no boleto, a decisão é de vocês:
+    para devolver, estornem a cobrança no painel do Asaas. No Pix, autorizem com o código. No Pix
+    Automático, cancelem primeiro a autorização (se ainda estiver ativa) e estornem as parcelas Pix
+    pagas no painel do Asaas, confirmando com o código. No boleto, o Asaas gera uma página em que o
+    convidado informa a conta para receber e talvez um documento: confiram se ele recebeu o link e,
+    se não, mandem vocês. O pedido sai desta lista quando o Asaas confirma o estorno.
+  </p>
+  <p class="sr-only" role="status">{{ announcement() }}</p>
+
+  @for (group of groups(); track group.id) {
+    @if (group.orders.length > 0) {
+      <h3 class="group">{{ group.title }}</h3>
+      <ul [attr.data-testid]="group.id">
+        @for (order of group.orders; track order.id) {
+          @if (order.refund; as refund) {
+            <li [attr.data-refund]="order.id">
+              <div class="text">
+                <h4 dir="auto">{{ who(order) }}, {{ order.total | brl }}</h4>
+                <p>
+                  @switch (refund.state) {
+                    @case ('awaiting_couple') {
+                      <strong>Esperando vocês.</strong>
+                      <span [class.late]="isLate(refund.requested_at)">
+                        {{
+                          isLate(refund.requested_at)
+                            ? 'O prazo de resposta venceu em'
+                            : 'Respondam até'
+                        }}
+                        {{ deadline(refund.requested_at) }}.
+                      </span>
+                      @if (isCard(order.method)) {
+                        O estorno automático não foi concluído: confiram
+                        {{ order.method === 'two_cards' ? 'as duas cobranças' : 'a cobrança' }} no
+                        Asaas.
+                      } @else if (order.method === 'pix_automatic') {
+                        No Pix Automático, cancelem a autorização (se ainda estiver ativa) e
+                        estornem as parcelas Pix já pagas no painel do Asaas, confirmando com o
+                        código.
+                      }
+                    }
+                    @case ('in_progress') {
+                      <strong>Estorno automático em andamento.</strong> Vocês não precisam fazer
+                      nada.
+                    }
+                    @case ('closed') {
+                      <strong>Encerrada sem devolver.</strong>
+                    }
+                    @case ('done') {
+                      <strong>Valor devolvido.</strong>
+                    }
+                  }
+                </p>
+                <dl>
+                  <div>
+                    <dt>Motivo</dt>
+                    <dd>{{ reasonLabel(refund.reason) }}</dd>
+                  </div>
+                  @if (refund.comment) {
+                    <div>
+                      <dt>Comentário</dt>
+                      <dd class="message" dir="auto">{{ refund.comment }}</dd>
+                    </div>
+                  }
+                  <div>
+                    <dt>Pedida em</dt>
+                    <dd>{{ refund.requested_at | fullDate: 'short' }}</dd>
+                  </div>
+                  <div>
+                    <dt>Pagamento</dt>
+                    <dd>{{ methodLabel(order) }}</dd>
+                  </div>
+                  @if (order.pix_automatic; as plan) {
+                    <div>
+                      <dt>Parcelas pagas</dt>
+                      <dd>
+                        {{ plan.installments_paid }}/{{ order.installments }} ({{
+                          plan.paid_amount | brl
+                        }}
+                        de {{ order.total | brl }})
+                        @if (returned(order); as text) {
+                          · {{ text }}
+                        }
+                      </dd>
+                    </div>
+                  }
+                  @if (order.paid_at) {
+                    <div>
+                      <dt>Pago em</dt>
+                      <dd>{{ order.paid_at | fullDate: 'short' }}</dd>
+                    </div>
+                  }
+                  @if (split(order); as text) {
+                    <div>
+                      <dt>Valor em cada cartão</dt>
+                      <dd>{{ text }}</dd>
+                    </div>
+                  }
+                  @if (order.charge_ids.length > 0) {
+                    <div>
+                      <dt>{{ order.charge_ids.length > 1 ? 'Cobranças' : 'Cobrança' }} no Asaas</dt>
+                      <dd data-testid="charge-ids">
+                        @for (chargeId of order.charge_ids; track chargeId) {
+                          <span class="block">{{ chargeId }}</span>
+                        }
+                      </dd>
+                    </div>
+                  }
+                  <div>
+                    <dt>Pedido</dt>
+                    <dd>{{ order.id }}</dd>
+                  </div>
+                </dl>
+              </div>
+              <div class="actions">
+                @if (replyHref(order); as href) {
+                  <a pmButton variant="outlined" [href]="href">
+                    Responder<span class="sr-only"> a {{ who(order) }} por e-mail</span>
+                  </a>
+                }
+                @if (refund.state === 'awaiting_couple') {
+                  <button
+                    pmButton
+                    type="button"
+                    variant="outlined"
+                    [loading]="saving() === order.id"
+                    (click)="askToClose(order)"
+                  >
+                    Encerrar sem devolver
+                  </button>
+                } @else if (refund.state === 'closed') {
+                  <button
+                    pmButton
+                    type="button"
+                    variant="tonal"
+                    [loading]="saving() === order.id"
+                    (click)="setClosed(order, false)"
+                  >
+                    Reabrir
+                  </button>
+                }
+              </div>
+              @if (failure(); as failure) {
+                @if (failure.id === order.id) {
+                  <div class="failure" role="alert">
+                    <p>Nada mudou. {{ failure.error.message }}</p>
+                    @if (
+                      failure.error.kind === 'unauthorized' || failure.error.kind === 'network'
+                    ) {
+                      <p><a href="/admin">Recarregar e entrar de novo</a></p>
+                    }
+                  </div>
+                }
+              }
+            </li>
+          }
+        }
+      </ul>
+    } @else if (group.empty) {
+      <h3 class="group">{{ group.title }}</h3>
+      <p>{{ group.empty }}</p>
+    }
+  }
+  @if (!refunds() && !error()) {
+    <p class="mt-4" role="status">Carregando devoluções...</p>
+  }
+
+  @if (error(); as problem) {
+    <app-admin-problem class="mt-6 block" [error]="problem" (retry)="load()" />
+  }
+</section>
+
+<pm-dialog heading="Encerrar sem devolver?" [(open)]="confirming">
+  @if (candidate(); as order) {
+    <p>
+      O pedido de <strong dir="auto">{{ who(order) }}</strong>, de {{ order.total | brl }}, sai da
+      lista em aberto, e o presente continua valendo.
+    </p>
+    <p>O site não avisa o convidado: respondam por e-mail. Dá para reabrir depois.</p>
+  }
+  <button pmDialogActions pmButton type="button" variant="outlined" (click)="confirming.set(false)">
+    Cancelar
+  </button>
+  <button
+    pmDialogActions
+    pmButton
+    type="button"
+    data-testid="confirm-close-refund"
+    (click)="confirmClose()"
+  >
+    Encerrar
+  </button>
+</pm-dialog>

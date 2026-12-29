@@ -5,13 +5,16 @@ import {
   CARDS,
   chooseCard,
   chooseItem,
+  chooseTwoCards,
   confirmPayment,
   CPF,
   enter,
   expectHealthy,
   expectNoTrace,
   expectSerious,
+  fillBilling,
   fillCard,
+  fillCardFields,
   fillPayer,
   followPage,
   openBag,
@@ -351,6 +354,167 @@ test.describe('bandeira e parcelas', () => {
     // O limite é esse mesmo, não um a menos.
     expect((await send(CARDS.amex, 12)).status()).toBe(201);
     expect((await send(CARDS.mastercard, 21)).status()).toBe(201);
+  });
+});
+
+test.describe('boleto', () => {
+  test('pede só os dados do pagador e abre o pedido', async ({ page }) => {
+    await bagWith(page, DINNER, '50');
+    await fillPayer(page);
+    await page.getByRole('radio', { name: /^Boleto/ }).check();
+    const block = page.getByTestId('payment-section');
+    await expect(block).toContainText('Vence em 3 dias. Copie o código na próxima tela');
+    await expect(page.getByLabel('Número do cartão')).toHaveCount(0);
+    await expect(page.getByLabel('CEP da fatura')).toHaveCount(0);
+    await expect(page.getByTestId('pay')).toHaveText(/^\s*Gerar boleto\s*$/);
+    await expectSerious(block);
+    await expectHealthy(page);
+    expect((await pay(page)).payment).toEqual({ method: 'boleto' });
+    await expect(page).toHaveURL(/\/pedido\/[\da-f-]{36}$/);
+  });
+});
+
+test.describe('Pix Automático', () => {
+  test('parcela sem cartão, exibe o resumo obrigatório e abre o pedido', async ({ page }) => {
+    await bagWith(page, KEYBOARD, '100');
+    await fillPayer(page);
+    await page.getByRole('radio', { name: /^Pix Automático/ }).check();
+    const block = page.getByTestId('payment-section');
+    await expect(page.getByLabel('Número do cartão')).toHaveCount(0);
+    await expect(page.getByLabel('CEP da fatura')).toHaveCount(0);
+    await expect(page.getByTestId('pay')).toHaveText(/^\s*Gerar QR Code do Pix Automático\s*$/);
+
+    const select = page.getByLabel('Parcelas');
+    await select.selectOption('3');
+    const disclosure = page.getByTestId('pix-auto-disclosure');
+    await expect(disclosure).toContainText(/1ª parcela agora \(via QR Code\)\s*R\$\s33,34/);
+    await expect(disclosure).toContainText(/2 parcelas mensais de R\$\s33,33/);
+    await expect(disclosure).toContainText(/R\$\s100,00 \(sem juros\)/);
+    await expect(disclosure).toContainText(
+      'cancelar as próximas parcelas a qualquer momento no aplicativo do seu banco',
+    );
+    await expectSerious(block);
+    await expectHealthy(page);
+
+    expect((await pay(page)).payment).toEqual({ method: 'pix_automatic', installments: 3 });
+    await expect(page).toHaveURL(/\/pedido\/[\da-f-]{36}$/);
+  });
+
+  test('valor abaixo de 2x o piso desativa a opção e explica o mínimo', async ({ page }) => {
+    await bagWith(page, DINNER, '9');
+    const option = page.getByRole('radio', { name: /^Pix Automático/ });
+    await expect(option).toBeDisabled();
+    await expect(option).toHaveAccessibleName(/Disponível em pedidos a partir de R\$\s10,00/);
+    await expectHealthy(page);
+  });
+});
+
+test.describe('dois cartões', () => {
+  const second = (page: Page): Locator => page.getByTestId('second-amount');
+
+  test('o convidado divide o valor, e cada cartão tem as próprias parcelas', async ({ page }) => {
+    await bagWith(page, KEYBOARD, '300');
+    await fillPayer(page);
+    const cards = await chooseTwoCards(page);
+    const amount = page.getByLabel('Valor no primeiro cartão');
+    await expect(amount).toHaveValue('150,00');
+    await expect(second(page)).toHaveText('R$\u00a0150,00');
+    await amount.fill('');
+    await amount.pressSequentially('20000');
+    await expect(amount).toHaveValue('200,00');
+    await expect(second(page)).toHaveText('R$\u00a0100,00');
+
+    await fillCardFields(cards.first, CARDS.visa);
+    await fillCardFields(cards.second, CARDS.amex);
+    await fillBilling(page);
+    await expect(cards.first.getByLabel('Parcelas').locator('option')).toHaveCount(21);
+    await expect(cards.second.getByLabel('Parcelas').locator('option')).toHaveCount(12);
+    await cards.first.getByLabel('Parcelas').selectOption('2');
+    await cards.second.getByLabel('Parcelas').selectOption('4');
+    const block = page.getByTestId('payment-section');
+    await expect(block).toContainText(
+      /Primeiro cartão: 2x de R\$\s100,00 sem juros\. Segundo cartão: 4x de R\$\s25,00 sem juros\./,
+    );
+    await expectSerious(block);
+    await expectHealthy(page);
+
+    const { payment } = await pay(page);
+    expect(payment).toMatchObject({
+      method: 'two_cards',
+      cards: [
+        { amount: '200.00', installments: 2 },
+        { amount: '100.00', installments: 4 },
+      ],
+    });
+    await expect(page).toHaveURL(/\/pedido\/[\da-f-]{36}$/);
+  });
+
+  test('na tela de 320px cabe tudo, também com os erros', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    const orders = countOrders(page);
+    await bagWith(page, KEYBOARD, '300');
+    const cards = await chooseTwoCards(page);
+    await expectHealthy(page);
+    await page.getByLabel('Valor no primeiro cartão').fill('29900');
+    await page.getByTestId('pay').click();
+    const problems = page.getByTestId('problems');
+    await expect(problems).toBeFocused();
+    await expect(problems).toContainText('Cada cartão precisa pagar pelo menos');
+    await expect(problems).toContainText('Primeiro cartão: informe o número do cartão.');
+    await problems
+      .getByRole('button', { name: 'Segundo cartão: informe o número do cartão.' })
+      .click();
+    await expect(cards.second.getByLabel('Número do cartão')).toBeFocused();
+    await expectSerious(page.getByTestId('payment-section'));
+    await expectHealthy(page);
+    expect(orders()).toBe(0);
+  });
+
+  test('o mesmo cartão duas vezes não é enviado', async ({ page }) => {
+    const orders = countOrders(page);
+    await bagWith(page, KEYBOARD, '300');
+    await fillPayer(page);
+    const cards = await chooseTwoCards(page);
+    await fillCardFields(cards.first, CARDS.visa);
+    await fillCardFields(cards.second, CARDS.visa);
+    await fillBilling(page);
+    await page.getByTestId('pay').click();
+    await expect(page.getByTestId('problems')).toContainText('Use dois cartões diferentes.');
+    expect(orders()).toBe(0);
+  });
+
+  test('um recusado: nada é cobrado, os dois são apagados e dá para trocar por Pix', async ({
+    page,
+  }) => {
+    const trail = followPage(page);
+    await bagWith(page, KEYBOARD, '300');
+    await fillPayer(page);
+    const cards = await chooseTwoCards(page);
+    await fillCardFields(cards.first, CARDS.visa);
+    await fillCardFields(cards.second, CARDS.declined);
+    await fillBilling(page);
+    await page.getByTestId('pay').click();
+    const problems = page.getByTestId('problems');
+    await expect(problems).toContainText('Pagamento não autorizado');
+    await expect(problems).toContainText('Nada foi cobrado');
+    await expect(problems).toBeFocused();
+    for (const block of [cards.first, cards.second]) {
+      await expect(block.getByLabel('Número do cartão')).toHaveValue('');
+      await expect(block.getByLabel('Código CVV')).toHaveValue('');
+    }
+    await expectSerious(page.getByTestId('payment-section'));
+    await expectNoTrace(page, trail);
+    await page.getByRole('button', { name: 'Trocar para Pix' }).click();
+    await page.getByTestId('pay').click();
+    await expect(page.getByRole('img', { name: 'QR Code do Pix' })).toBeVisible();
+  });
+
+  test('valor que não dá dois mínimos: a opção explica por que não vale', async ({ page }) => {
+    await bagWith(page, DINNER, '9');
+    const option = page.getByRole('radio', { name: /^Dois cartões/ });
+    await expect(option).toBeDisabled();
+    await expect(option).toHaveAccessibleName(/Disponível em pedidos a partir de R\$\s10,00/);
+    await expectHealthy(page);
   });
 });
 

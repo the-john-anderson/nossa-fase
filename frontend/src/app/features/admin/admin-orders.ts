@@ -11,12 +11,15 @@ import {
 import { ApiClient } from '../../core/api/api-client';
 import { type ApiError, toApiError } from '../../core/api/api-error';
 import { type AdminOrder, type ImmortalTierId, type OrderStatus } from '../../core/api/models';
-import { FullDatePipe } from '../../core/dates/dates';
+import { pixAutoPlanStatusLabel } from '../../core/api/pix-automatic-labels';
+import { CalendarDatePipe, FullDatePipe } from '../../core/dates/dates';
 import { BACKUP_RETENTION_DAYS } from '../../core/legal/legal';
 import { BrlPipe } from '../../core/money/brl.pipe';
 import { PagedList } from '../../core/state/paged-list';
 import { Button, Dialog, Icon } from '../../shared';
 import { AdminProblem } from './admin-problem';
+import { AdminSummaryState } from './admin-summary-state';
+import { cardSplit, installmentIssues, paymentLabel, returnedInstallments } from './payment-label';
 
 const STATUS_LABELS: Readonly<Record<OrderStatus, string>> = {
   pending: 'Aguardando',
@@ -35,12 +38,13 @@ const percentFormat = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 
 
 @Component({
   selector: 'app-admin-orders',
-  imports: [AdminProblem, BrlPipe, Button, Dialog, FullDatePipe, Icon],
+  imports: [AdminProblem, BrlPipe, Button, CalendarDatePipe, Dialog, FullDatePipe, Icon],
   templateUrl: './admin-orders.html',
   styleUrl: './admin-orders.css',
 })
 export class AdminOrders {
   private readonly api = inject(ApiClient);
+  private readonly summary = inject(AdminSummaryState);
   private readonly document = inject(DOCUMENT);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly injector = inject(Injector);
@@ -56,9 +60,21 @@ export class AdminOrders {
   protected readonly failure = signal<{ readonly id: string; readonly error: ApiError } | null>(
     null,
   );
+  protected readonly cancelCandidate = signal<AdminOrder | null>(null);
+  protected readonly confirmingCancel = signal(false);
+  protected readonly cancellingPixAuto = signal<ReadonlySet<string>>(new Set());
+  protected readonly cancelFailure = signal<{
+    readonly id: string;
+    readonly error: ApiError;
+  } | null>(null);
   protected readonly announcement = signal('');
   protected readonly statusLabels = STATUS_LABELS;
   protected readonly tierLabels = TIER_LABELS;
+  protected readonly methodLabel = paymentLabel;
+  protected readonly split = cardSplit;
+  protected readonly returned = returnedInstallments;
+  protected readonly issues = installmentIssues;
+  protected readonly pixAutoStatus = pixAutoPlanStatusLabel;
   protected readonly backupDays = BACKUP_RETENTION_DAYS;
 
   constructor() {
@@ -97,13 +113,6 @@ export class AdminOrders {
       : `pedido ${shortId(order)}`;
   }
 
-  protected methodLabel(order: AdminOrder): string {
-    if (order.method === 'pix') {
-      return 'Pix';
-    }
-    return order.installments > 1 ? `Cartão em ${order.installments}x` : 'Cartão à vista';
-  }
-
   protected percent(value: string): string {
     return `${percentFormat.format(Number(value))}%`;
   }
@@ -111,6 +120,33 @@ export class AdminOrders {
   /** Sessão vencida: só uma navegação completa passa de novo pelo login do Cloudflare Access. */
   protected needsLogin({ kind }: ApiError): boolean {
     return ['unauthorized', 'forbidden', 'network'].includes(kind);
+  }
+
+  /** Com tudo pago não há próxima parcela para cancelar. */
+  protected canCancelPixAuto({ pix_automatic: plan, installments }: AdminOrder): boolean {
+    return (
+      plan !== null &&
+      (plan.status === 'active' || plan.status === 'created') &&
+      plan.installments_paid < installments
+    );
+  }
+
+  /** A situação mudou desde que a lista foi carregada: repetir não adianta. */
+  protected isCancelImpossible({ kind }: ApiError): boolean {
+    return kind === 'pix-automatic-unavailable' || kind === 'not-found';
+  }
+
+  protected askToCancelPixAuto(order: AdminOrder): void {
+    this.cancelCandidate.set(order);
+    this.confirmingCancel.set(true);
+  }
+
+  protected confirmCancelPixAuto(): void {
+    const order = this.cancelCandidate();
+    this.confirmingCancel.set(false);
+    if (order) {
+      void this.cancelPixAuto(order);
+    }
   }
 
   protected askToErase(order: AdminOrder): void {
@@ -123,6 +159,31 @@ export class AdminOrders {
     this.confirming.set(false);
     if (order) {
       void this.erase(order);
+    }
+  }
+
+  private async cancelPixAuto({ id, status }: AdminOrder): Promise<void> {
+    if (this.cancellingPixAuto().has(id)) {
+      return;
+    }
+    this.cancellingPixAuto.update((ids) => new Set(ids).add(id));
+    this.cancelFailure.set(null);
+    this.announcement.set('');
+    try {
+      const updated = await this.api.cancelPixAutomatic(id);
+      this.orders.update(id, () => updated);
+      this.announcement.set(
+        `Próximas parcelas do Pix Automático canceladas para o ${this.reference(updated)}.`,
+      );
+      this.keepFocusOn(id);
+      // Um pedido que ainda esperava pagamento é encerrado e sai dos totais.
+      if (updated.status !== status) {
+        void this.summary.load();
+      }
+    } catch (cause) {
+      this.cancelFailure.set({ id, error: toApiError(cause) });
+    } finally {
+      this.cancellingPixAuto.update((ids) => new Set([...ids].filter((other) => other !== id)));
     }
   }
 

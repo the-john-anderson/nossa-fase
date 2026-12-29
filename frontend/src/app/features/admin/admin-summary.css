@@ -25,12 +25,26 @@ h2 {
 }
 
 .hero,
+.received,
 .tile:last-child {
   grid-column: 1 / -1;
 }
 
 .hero {
   border-color: var(--md-primary);
+}
+
+.received {
+  border-color: var(--md-secondary);
+}
+
+.tile-note {
+  display: block;
+  margin-top: 0.25rem;
+  color: var(--md-on-surface-variant);
+  font-size: var(--text-caption);
+  font-weight: 400;
+  line-height: 1.4;
 }
 
 dt {
@@ -107,6 +121,11 @@ tbody th {
   .tile,
   .tile:last-child {
     grid-column: span 2;
+  }
+
+  .tiles:has(.received) .hero,
+  .tiles:has(.received) .received {
+    grid-column: span 3;
   }
 
   .tile:not(.hero) dd {

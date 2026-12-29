@@ -28,6 +28,9 @@ const COPIED_MS = 4000;
       <img [src]="qrUrl()" alt="QR Code do Pix" width="232" height="232" />
     </div>
     <div class="how">
+      @if (label(); as heading) {
+        <p class="value-label">{{ heading }}</p>
+      }
       <p class="value">{{ total() | brl }}</p>
       @if (deadline(); as text) {
         <p>Pague até {{ text }} (horário de Brasília).</p>
@@ -66,6 +69,7 @@ const COPIED_MS = 4000;
 export class PixPayment {
   readonly pix = input.required<PixCharge>();
   readonly total = input.required<Cents>();
+  readonly label = input('');
 
   protected readonly qrUrl = computed(() => `data:image/png;base64,${this.pix().qr_code_base64}`);
   private readonly now = signal(Date.now());

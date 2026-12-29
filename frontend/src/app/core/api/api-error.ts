@@ -15,6 +15,8 @@ const SERVER_SLUGS = [
   'idempotency-key-missing',
   'idempotency-conflict',
   'order-pending',
+  'refund-unavailable',
+  'pix-automatic-unavailable',
   'payment-declined',
   'payment-unavailable',
   'rate-limited',

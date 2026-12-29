@@ -1,0 +1,51 @@
+/* Completa admin-moderation.css, de onde vêm o cabeçalho, os cartões e o aviso de falha. */
+.group {
+  margin-top: 1.5rem;
+}
+
+h4 {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.late {
+  color: var(--md-error);
+  font-weight: 700;
+}
+
+dl {
+  display: grid;
+  gap: 0.375rem;
+}
+
+dl div {
+  display: grid;
+  gap: 0 0.75rem;
+}
+
+dt {
+  color: var(--md-on-surface-variant);
+  font-size: var(--text-caption);
+}
+
+dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+@media (width >= 48rem) {
+  dl div {
+    grid-template-columns: 9rem minmax(0, 1fr);
+    align-items: baseline;
+  }
+
+  .actions {
+    flex-direction: column;
+  }
+}

@@ -142,9 +142,16 @@ test('a política diz quais dados são usados, para quê e com que base legal', 
   const data = section(page, 'dados');
   const row = (name: RegExp): Locator =>
     data.getByRole('row').filter({ has: page.getByRole('rowheader', { name }) });
-  await expectTexts(row(/^Nome completo e e-mail/), ['recibo', 'art. 7º, V', 'art. 7º, II']);
+  await expectTexts(row(/^Nome completo e e-mail/), [
+    'recibo',
+    'aviso de pagamento desfeito',
+    'aviso de interrupção do Pix Automático',
+    'art. 7º, V',
+    'art. 7º, II',
+  ]);
   await expectTexts(row(/^CPF/), ['Asaas', 'não é gravado', 'art. 7º, V', 'art. 7º, II']);
   await expectTexts(row(/^Dados do cartão/), ['Só no Asaas', 'não são gravados']);
+  await expectTexts(row(/^Pedido\s*Presentes/), ['Pix Automático', 'cronograma de parcelas']);
   await expectTexts(row(/^Apelido e recado/), ['consentimento (art. 7º, I)', 'retirar a qualquer']);
   await expectTexts(row(/^Endereço IP/), [
     'Legítimo interesse',
@@ -164,6 +171,13 @@ test('a política nomeia os serviços, a transferência para fora, o prazo e os 
     await expect(services.getByRole('rowheader', { name })).toBeVisible();
   }
   await expectTexts(services, [
+    'Pix Automático',
+    'autorização de débito recorrente',
+    'documentos que o Asaas exigir',
+    'dois cartões for desfeito',
+    'novos débitos automáticos',
+    'aviso de pagamento desfeito',
+    'aviso de interrupção do Pix Automático',
     'Transferência para fora do Brasil',
     'art. 33',
     'Estados Unidos',
@@ -171,6 +185,7 @@ test('a política nomeia os serviços, a transferência para fora, o prazo e os 
   ]);
   await expectTexts(section(page, 'retencao'), [
     `até ${RETENTION_DEADLINE}`,
+    'Uma exceção, no Pix Automático',
     'Cópias de segurança',
     'Asaas',
   ]);
@@ -212,6 +227,7 @@ test('a política lista tudo que o site grava no navegador, e nada além', async
   await expectTexts(cookies, [
     'não usa cookies de publicidade, de análise de audiência nem de rastreamento',
     'order_token',
+    '7 dias; 30 no boleto',
   ]);
   for (const key of kept) {
     await expect(cookies.getByRole('rowheader', { name: key })).toBeVisible();
@@ -232,6 +248,12 @@ test('os termos deixam claro que os presentes são simbólicos, livres e sem ent
     /R\$\s5,00/,
     'mínimo técnico do meio de pagamento',
     'Asaas',
+    'Pix, Pix Automático, boleto ou cartão de crédito',
+    '2 a 12 parcelas mensais sem cartão de crédito',
+    'aplicativo do seu banco',
+    'Vence em 3 dias',
+    'Dois cartões',
+    'boleto vencido por alguns dias',
   ]);
   await expectTexts(section(page, 'recados'), [
     'Deixar um recado é opcional',
@@ -246,6 +268,9 @@ test('os termos deixam claro que os presentes são simbólicos, livres e sem ent
     'pagamento em duplicidade',
     'valor digitado errado',
     'falha do site',
+    'Pix Automático',
+    'cancelamos a autorização',
+    'em uma página dele, a conta em que quer receber e pode pedir um documento',
     'Respondemos em até 15 dias',
   ]);
 });
