@@ -305,9 +305,9 @@ async def test_a_question_without_answer_changes_nothing(world: World, gateway: 
 async def test_the_activation_brings_the_codes_of_a_lost_answer(world: World, database: Database) -> None:
     order = await place(world, order_with(pix_automatic_payment(3)))
     async with database.transaction() as connection:
+        _ = await connection.execute("UPDATE orders SET charge_state = 'ambiguous', gateway_payment_id = NULL")
         _ = await connection.execute(
-            "UPDATE orders SET charge_state = 'ambiguous', gateway_payment_id = NULL, pix_auto_auth_id = NULL, "
-            "pix_auto_conciliation_id = NULL, pix_auto_customer_id = NULL"
+            "UPDATE pix_automatic_plans SET authorization_id = NULL, conciliation_id = NULL, customer_id = NULL"
         )
     codes = {"authorization_id": "auth_9", "conciliation_id": "conc_9", "customer_id": "cus_9"}
     assert await _tell(world, order, ACTIVATED, **codes) is OrderStatus.PAID
@@ -587,7 +587,7 @@ async def test_a_late_activation_gives_back_the_code_an_erased_order_needs(world
 async def test_blank_reconciliation_codes_never_match_someone_elses_order(world: World, database: Database) -> None:
     order = await place(world, order_with(pix_automatic_payment(2)))
     async with database.transaction() as connection:
-        _ = await connection.execute("UPDATE orders SET pix_auto_conciliation_id = ''")
+        _ = await connection.execute("UPDATE pix_automatic_plans SET conciliation_id = ''")
     event = parse_webhook(
         b'{"id":"evt_vazio","event":"PIX_AUTOMATIC_RECURRING_AUTHORIZATION_ACTIVATED",'
         b'"authorization":{"id":"auth_x","immediateQrCode":{"conciliationIdentifier":""}}}'

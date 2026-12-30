@@ -4,7 +4,8 @@ from pydantic import BaseModel, ConfigDict, TypeAdapter
 
 from app.domain.models import ItemTotal, Order, SalesSummary
 from app.domain.money import from_cents
-from app.infra.db.rows import CUSTOMER_IN_USE, fetch_all, fetch_orders, timestamp
+from app.infra.db.order_rules import forget_customer
+from app.infra.db.rows import fetch_all, fetch_orders
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -15,11 +16,11 @@ if TYPE_CHECKING:
 
 # O recado no mural, a credencial do convidado, os e-mails na fila e o motivo da devolução somem com os dados do pedido.
 _PERSONAL_ROWS: Final = (
-    "DELETE FROM mural_entries WHERE order_id = :id",
-    "DELETE FROM order_tokens WHERE order_id = :id",
-    "DELETE FROM email_outbox WHERE order_id = :id",
+    "DELETE FROM mural_entries WHERE order_id = %(id)s",
+    "DELETE FROM order_tokens WHERE order_id = %(id)s",
+    "DELETE FROM email_outbox WHERE order_id = %(id)s",
     # A linha fica: um estorno em andamento não pode ser esquecido.
-    "UPDATE refund_requests SET reason = NULL, comment = NULL WHERE order_id = :id",
+    "UPDATE refund_requests SET reason = NULL, comment = NULL WHERE order_id = %(id)s",
 )
 
 
@@ -47,34 +48,34 @@ class _ItemRow(BaseModel):
 _items: TypeAdapter[list[_ItemRow]] = TypeAdapter(list[_ItemRow])
 
 
-class SqliteAdminRepository:
+class PostgresAdminRepository:
     def __init__(self, database: Database) -> None:
         self._database: Database = database
 
     async def summary(self) -> SalesSummary:
-        async with self._database.read() as connection:
+        async with self._database.connection() as connection:
             totals_rows = await fetch_all(
                 connection,
                 "SELECT coalesce(sum(gifts_cents) FILTER (WHERE status = 'paid'), 0) AS gifts_cents, "
                 "coalesce(sum(immortal_cents) FILTER (WHERE status = 'paid'), 0) AS immortal_cents, "
                 "coalesce(sum(gifts_cents + immortal_cents) "
                 "FILTER (WHERE status = 'paid' AND method <> 'pix_automatic'), 0) "
-                "+ coalesce((SELECT sum(i.amount_cents) FROM order_installments AS i "
-                "JOIN orders AS o ON o.id = i.order_id "
                 # Também a parcela debitada depois da devolução: esse dinheiro está com o casal.
-                "WHERE o.method = 'pix_automatic' AND i.status = 'paid'), 0) AS received_cents, "
+                "+ coalesce((SELECT sum(amount_cents) FROM pix_automatic_installments WHERE status = 'paid'), 0) "
+                "AS received_cents, "
                 "count(*) FILTER (WHERE status = 'paid') AS paid_orders, "
                 "count(*) FILTER (WHERE status = 'pending') AS pending_orders, "
                 "count(*) FILTER (WHERE status = 'refunded') AS refunded_orders, "
-                "(SELECT count(*) FROM refund_requests AS r JOIN orders AS o ON o.id = r.order_id "
-                "WHERE o.status = 'paid' AND r.state = 'awaiting_couple') AS open_refunds FROM orders",
+                "(SELECT count(*) FROM refund_requests AS refund JOIN orders AS refundable "
+                "ON refundable.id = refund.order_id "
+                "WHERE refundable.status = 'paid' AND refund.state = 'awaiting_couple') AS open_refunds FROM orders",
                 {},
             )
             item_rows = await fetch_all(
                 connection,
-                "SELECT l.item_id, max(l.item_name) AS item_name, sum(l.amount_cents) AS total_cents, "
-                "count(*) AS contributions FROM order_lines AS l JOIN orders AS o ON o.id = l.order_id "
-                "WHERE o.status = 'paid' GROUP BY l.item_id ORDER BY total_cents DESC, l.item_id",
+                "SELECT line.item_id, max(line.item_name) AS item_name, sum(line.amount_cents) AS total_cents, "
+                "count(*) AS contributions FROM order_lines AS line JOIN orders ON orders.id = line.order_id "
+                "WHERE orders.status = 'paid' GROUP BY line.item_id ORDER BY total_cents DESC, line.item_id",
                 {},
             )
         totals = _TotalsRow.model_validate(totals_rows[0])
@@ -99,30 +100,27 @@ class SqliteAdminRepository:
         )
 
     async def list_orders(self, *, before: UUID | None, limit: int) -> tuple[Order, ...]:
-        async with self._database.read() as connection:
+        async with self._database.connection() as connection:
+            if before is None:
+                return await fetch_orders(connection, "ORDER BY id DESC LIMIT %(n)s", {"n": limit})
             return await fetch_orders(
-                connection,
-                "WHERE :before IS NULL OR id < :before ORDER BY id DESC LIMIT :n",
-                {"before": str(before) if before else None, "n": limit},
+                connection, "WHERE id < %(before)s ORDER BY id DESC LIMIT %(n)s", {"before": before, "n": limit}
             )
 
     async def anonymize_order(self, order_id: OrderId, *, at: datetime) -> Order | None:
-        key = {"id": str(order_id)}
+        key = {"id": order_id}
         async with self._database.transaction() as connection:
             cursor = await connection.execute(
-                "UPDATE orders SET payer_name = NULL, payer_email = NULL, nickname = NULL, message = NULL, "  # noqa: S608
+                "UPDATE orders SET payer_name = NULL, payer_email = NULL, nickname = NULL, message = NULL, "
                 "fingerprint = '', pix_qr_code = NULL, pix_copy_paste = NULL, pix_expires_at = NULL, "
-                "boleto_line = NULL, boleto_barcode = NULL, boleto_due_date = NULL, "
-                f"pix_auto_customer_id = CASE WHEN {CUSTOMER_IN_USE} THEN pix_auto_customer_id END, "
-                "anonymized_at = :at WHERE id = :id AND status <> 'pending' AND anonymized_at IS NULL",
-                {**key, "at": timestamp(at)},
+                "boleto_line = NULL, boleto_barcode = NULL, boleto_due_date = NULL, anonymized_at = %(at)s "
+                "WHERE id = %(id)s AND status <> 'pending' AND anonymized_at IS NULL",
+                {**key, "at": at},
             )
             # Só na primeira vez: um pagamento posterior põe na fila o aviso ao casal, que não tem dado do convidado.
             if cursor.rowcount == 1:
+                await forget_customer(connection, order_id)
                 for statement in _PERSONAL_ROWS:
                     _ = await connection.execute(statement, key)
-            orders = await fetch_orders(connection, "WHERE id = :id", key)
+            orders = await fetch_orders(connection, "WHERE id = %(id)s", key)
         return orders[0] if orders else None
-
-    async def scrub(self) -> None:
-        await self._database.scrub()

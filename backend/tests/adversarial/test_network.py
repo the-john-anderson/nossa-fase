@@ -20,7 +20,8 @@ from tests.live_server import live_server
 
 if TYPE_CHECKING:
     from collections.abc import Generator
-    from pathlib import Path
+
+    from pydantic import SecretStr
 
 LIMIT: Final = 3
 STREAMS_PER_IP: Final = 2
@@ -42,17 +43,17 @@ async def _codes(shop: Production, attempts: list[Headers]) -> list[int]:
 
 
 @pytest.mark.anyio
-async def test_a_direct_visitor_cannot_choose_the_address(tmp_path: Path) -> None:
+async def test_a_direct_visitor_cannot_choose_the_address(database_url: SecretStr) -> None:
     spoofed: list[Headers] = [
         [("CF-Connecting-IP", f"203.0.113.{turn}"), ("X-Forwarded-For", f"203.0.113.{turn}")] for turn in range(5)
     ]
-    async with running_production(tmp_path, peer="192.0.2.66", rate_limit_orders=LIMIT) as shop:
+    async with running_production(database_url, peer="192.0.2.66", rate_limit_orders=LIMIT) as shop:
         assert await _codes(shop, spoofed) == [201] * LIMIT + [429] * 2
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("name", ["cloudflare", "sem Cloudflare", "cabeçalho repetido", "vizinhos IPv6"])
-async def test_a_guest_behind_the_proxy_cannot_escape_the_limit(tmp_path: Path, name: str) -> None:
+async def test_a_guest_behind_the_proxy_cannot_escape_the_limit(database_url: SecretStr, name: str) -> None:
     attempts: dict[str, list[Headers]] = {
         "cloudflare": [[("CF-Connecting-IP", GUEST), ("X-Forwarded-For", f"203.0.113.{turn}")] for turn in range(5)],
         "sem Cloudflare": [[("X-Forwarded-For", f"203.0.113.{turn}, {GUEST}")] for turn in range(5)],
@@ -61,15 +62,15 @@ async def test_a_guest_behind_the_proxy_cannot_escape_the_limit(tmp_path: Path, 
         ],
         "vizinhos IPv6": [[("CF-Connecting-IP", str(ip_address("2001:db8::") + turn))] for turn in range(5)],
     }
-    async with running_production(tmp_path, rate_limit_orders=LIMIT) as shop:
+    async with running_production(database_url, rate_limit_orders=LIMIT) as shop:
         assert await _codes(shop, attempts[name]) == [201] * LIMIT + [429] * 2
         # Quem vem de outro endereço não paga pelo abuso.
         assert await _codes(shop, [[("CF-Connecting-IP", "198.51.100.8")]]) == [201]
 
 
 @pytest.mark.anyio
-async def test_another_spelling_of_the_path_has_the_same_limit(tmp_path: Path) -> None:
-    async with running_production(tmp_path, rate_limit_orders=LIMIT) as shop:
+async def test_another_spelling_of_the_path_has_the_same_limit(database_url: SecretStr) -> None:
+    async with running_production(database_url, rate_limit_orders=LIMIT) as shop:
         codes = [
             (await shop.client.post(path, json=pix_payload(), headers={"Idempotency-Key": str(uuid4())})).status_code
             for path in ("/api/%6Frders", "/%61pi/orders", "/api/order%73", "/api/%6F%72ders")
@@ -80,9 +81,9 @@ async def test_another_spelling_of_the_path_has_the_same_limit(tmp_path: Path) -
 
 
 @pytest.mark.anyio
-async def test_failed_attempts_also_count(tmp_path: Path) -> None:
+async def test_failed_attempts_also_count(database_url: SecretStr) -> None:
     """Testar cartões roubados é justamente mandar pedidos que falham."""
-    async with running_production(tmp_path, rate_limit_orders=LIMIT) as shop:
+    async with running_production(database_url, rate_limit_orders=LIMIT) as shop:
         for _ in range(LIMIT):
             _ = assert_problem(await shop.order(lines=[]), 422, "validation")
         blocked = await shop.order()
@@ -91,8 +92,8 @@ async def test_failed_attempts_also_count(tmp_path: Path) -> None:
 
 
 @pytest.fixture
-def address(tmp_path: Path) -> Generator[Address]:
-    settings = Settings(database_path=tmp_path / "nossafase.db", sse_max_streams_per_ip=STREAMS_PER_IP)
+def address(database_url: SecretStr) -> Generator[Address]:
+    settings = Settings(database_url=database_url, sse_max_streams_per_ip=STREAMS_PER_IP)
     with live_server(create_app(build_services(settings))) as running:
         yield running
 

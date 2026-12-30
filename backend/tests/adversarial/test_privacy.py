@@ -1,15 +1,17 @@
 """Canários: dados inconfundíveis entram por toda parte e não podem aparecer onde não devem."""
 
+import asyncio
 import json
 import re
-import sqlite3
-from contextlib import closing, contextmanager
-from typing import TYPE_CHECKING, Final
+from contextlib import contextmanager
+from typing import TYPE_CHECKING, Final, LiteralString
 from uuid import uuid4
 
 import httpx
 import pytest
+from psycopg.sql import SQL, Identifier
 
+from app.infra.db.errors import storage_error
 from app.infra.logging import configure_logging
 from tests.access_tokens import access_token
 from tests.adversarial.production import (
@@ -25,10 +27,15 @@ from tests.adversarial.support import assert_problem, order_id_of, order_token_o
 from tests.factories import card_payment, pix_payload
 from tests.fake_http import errors, reply
 from tests.log_state import restored_logging
+from tests.postgres import dump, query
 
 if TYPE_CHECKING:
     from collections.abc import Generator
-    from pathlib import Path
+
+    import psycopg
+    from pydantic import SecretStr
+
+    from app.domain.errors import StorageError
 
 pytestmark = pytest.mark.anyio
 
@@ -41,12 +48,17 @@ HOLDER: Final = "ZENOBIA Q CANARIA"
 PHONE: Final = "11976543219"
 POSTAL_CODE: Final = "78945123"
 ADDRESS_NUMBER: Final = "9876B"
+NICKNAME: Final = "ApelidoCanarioUnico"
+MESSAGE: Final = "RecadoCanarioSuperUnico"
+COMMENT: Final = "ComentarioCanarioUnico"
 CLIENT_IP: Final = "198.51.100.77"
 ELO_4_CARD: Final = "4011780000000006"
 
 NUMBERS: Final = (CPF, "864.135.792-00", CARD, "4539 5787 6362 1486")
 BILLING_AND_IP: Final = (PHONE, POSTAL_CODE, ADDRESS_NUMBER, CLIENT_IP)
 PERSONAL: Final = (EMAIL, "Zenobia", "ZENOBIA", "Quintaneiro", *BILLING_AND_IP)
+# A senha do banco dos testes é igual ao usuário dele, então se procuram os dois formatos do endereço que a carrega.
+DATABASE_ADDRESS: Final = ("postgresql://", "password=")
 # Sozinho, e não como pedaço de um id ou de um horário: três ou quatro dígitos aparecem em qualquer hexadecimal.
 LONE_CVV: Final = re.compile(rf"(?<![0-9A-Za-z.-]){CVV}(?![0-9A-Za-z-])")
 
@@ -142,13 +154,39 @@ async def _careless_urls(shop: Production) -> list[httpx.Response]:
     ]
 
 
-async def test_canaries_never_leave_their_cage(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+async def _refused_rows(shop: Production, url: SecretStr) -> list[httpx.Response]:
+    """Gravações de verdade que o banco recusa: um pedido, o estorno e a devolução de outro, e um pedido repetido."""
+
+    async def order() -> httpx.Response:
+        return await shop.order(payer=PAYER, payment=PAYMENT, nickname=NICKNAME, message=MESSAGE)
+
+    order_id = order_id_of(await order())
+    assert (await shop.webhook("PAYMENT_CONFIRMED", order_id)).status_code == 200
+    await _alter(url, "ALTER TABLE orders ADD CONSTRAINT orders_canary CHECK (payer_name IS NULL) NOT VALID")
+    await _alter(url, "ALTER TABLE refund_requests ADD CONSTRAINT refunds_canary CHECK (comment IS NULL) NOT VALID")
+    ask = {"order_id": str(order_id), "email": EMAIL, "reason": "other", "comment": COMMENT}
+    refused = [
+        await order(),
+        await shop.webhook("PAYMENT_REFUNDED", order_id),
+        await shop.client.post("/api/refund-requests", json=ask),
+    ]
+    await _alter(url, "ALTER TABLE orders DROP CONSTRAINT orders_canary")
+    await _alter(url, "CREATE UNIQUE INDEX orders_canary_key ON orders (payer_name, payer_email, nickname, message)")
+    return [*refused, await order()]
+
+
+async def _alter(url: SecretStr, statement: LiteralString) -> None:
+    """Em outra thread: o comando espera as transações abertas, que só terminam se o laço de eventos andar."""
+    _ = await asyncio.to_thread(query, url, statement)
+
+
+async def test_canaries_never_leave_their_cage(database_url: SecretStr, capsys: pytest.CaptureFixture[str]) -> None:
     with _verbose_logs():
-        await _release_canaries(tmp_path, capsys)
+        await _release_canaries(database_url, capsys)
 
 
-async def _release_canaries(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    async with running_production(tmp_path) as shop:
+async def _release_canaries(database_url: SecretStr, capsys: pytest.CaptureFixture[str]) -> None:
+    async with running_production(database_url) as shop:
         shop.client.headers["CF-Connecting-IP"] = CLIENT_IP
         created = await shop.order(payer=PAYER, payment=PAYMENT)
         assert created.status_code == 201
@@ -176,14 +214,12 @@ async def _release_canaries(tmp_path: Path, capsys: pytest.CaptureFixture[str]) 
             for page in ("orders", "summary", "mural")
         ]
         assert '"nickname":"Tia do Pavê"' in public[3].text
-        files = _raw_files(tmp_path)
-        assert files["nossafase.db-wal"]
 
     logs = capsys.readouterr().out
     assert "asaas_request_failed" in logs
     assert "unhandled_error" in logs
     assert "webhook_unreadable" in logs
-    secrets = (ASAAS_KEY, RESEND_KEY, WEBHOOK_TOKEN, IDEMPOTENCY_SECRET, token)
+    secrets = (ASAAS_KEY, RESEND_KEY, WEBHOOK_TOKEN, IDEMPOTENCY_SECRET, *DATABASE_ADDRESS, token)
     _assert_clean(logs, *NUMBERS, *PERSONAL, *secrets, access_token().rpartition(".")[0])
 
     for response in public:
@@ -195,27 +231,29 @@ async def _release_canaries(tmp_path: Path, capsys: pytest.CaptureFixture[str]) 
     for request in emails:
         _assert_clean(request.content.decode(), *NUMBERS, *BILLING_AND_IP, HOLDER, *secrets)
 
-    for name, raw in (*files.items(), *_raw_files(tmp_path).items()):
-        for needle in (*NUMBERS, *BILLING_AND_IP, HOLDER, *secrets, "ccv", "cvv"):
-            assert needle.encode() not in raw, f"{needle!r} em {name}"
-    _assert_no_cell_has_the_cvv(tmp_path / "nossafase.db")
+    assert EMAIL in dump(database_url)["orders"]
+    _assert_never_stored(database_url, *NUMBERS, *BILLING_AND_IP, HOLDER, *secrets, "ccv", "cvv")
+    _assert_no_cell_has_the_cvv(database_url)
 
 
-def _raw_files(folder: Path) -> dict[str, bytes]:
-    return {path.name: path.read_bytes() for path in folder.iterdir()}
+def _assert_never_stored(url: SecretStr, *needles: str) -> None:
+    for table, content in dump(url).items():
+        for needle in needles:
+            assert needle not in content, f"{needle!r} em {table}"
 
 
-def _assert_no_cell_has_the_cvv(path: Path) -> None:
-    """Quatro dígitos soltos podem surgir por acaso nos bytes do arquivo, então o CVV é procurado célula a célula."""
-    with closing(sqlite3.connect(path)) as connection:
-        dump = [line for line in connection.iterdump() if line.startswith("INSERT")]
-    assert {line.split('"')[1] for line in dump} >= {"orders", "webhook_events", "email_outbox"}
-    for line in dump:
-        assert not LONE_CVV.search(line), line[:40]
+def _assert_no_cell_has_the_cvv(url: SecretStr) -> None:
+    """Quatro dígitos podem surgir por acaso em um id ou em um horário, então o CVV é procurado célula a célula."""
+    filled = {table for table, content in dump(url).items() if content != "[]"}
+    assert filled >= {"orders", "webhook_events", "email_outbox"}
+    cells = SQL("SELECT cell.key, cell.value FROM {} AS t, jsonb_each_text(to_jsonb(t)) AS cell")
+    for table in filled:
+        for cell in query(url, cells.format(Identifier(table))):
+            assert not LONE_CVV.search(str(cell["value"])), f"{table}.{cell['key']}"
 
 
-async def test_only_the_gateway_receives_the_tax_and_card_data(tmp_path: Path) -> None:
-    async with running_production(tmp_path) as shop:
+async def test_only_the_gateway_receives_the_tax_and_card_data(database_url: SecretStr) -> None:
+    async with running_production(database_url) as shop:
         created = await shop.order(payer=PAYER, payment=PAYMENT)
         _ = await shop.webhook("PAYMENT_CONFIRMED", order_id_of(created))
         _ = await shop.next_email(), await shop.next_email()
@@ -224,8 +262,8 @@ async def test_only_the_gateway_receives_the_tax_and_card_data(tmp_path: Path) -
         assert all(CPF not in str(url) for url, _ in requests)
 
 
-async def test_errors_name_the_field_without_repeating_what_was_sent(tmp_path: Path) -> None:
-    async with running_production(tmp_path) as shop:
+async def test_errors_name_the_field_without_repeating_what_was_sent(database_url: SecretStr) -> None:
+    async with running_production(database_url) as shop:
         wrong = PAYER | {"cpf": CPF[:-1] + "9", "email": CPF}
         problem = assert_problem(await shop.order(payer=wrong, payment=PAYMENT), 422, "validation")
         assert "payer.cpf" in str(problem["errors"])
@@ -233,8 +271,8 @@ async def test_errors_name_the_field_without_repeating_what_was_sent(tmp_path: P
         assert CPF[:-1] not in str(problem)
 
 
-async def test_blank_nickname_never_leaks_civil_name_to_mural(tmp_path: Path) -> None:
-    async with running_production(tmp_path) as shop:
+async def test_blank_nickname_never_leaks_civil_name_to_mural(database_url: SecretStr) -> None:
+    async with running_production(database_url) as shop:
         for nickname in (None, "", "   "):
             created = await shop.order(payer=PAYER, nickname=nickname, message="Felicidades sem nome!")
             assert created.status_code == 201
@@ -248,59 +286,83 @@ async def test_blank_nickname_never_leaks_civil_name_to_mural(tmp_path: Path) ->
             _assert_clean(response.text, *NUMBERS, *PERSONAL)
 
 
-async def test_anonymization_erases_personal_bytes_from_db_and_wal(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+async def test_anonymization_erases_the_personal_data_from_every_table(
+    database_url: SecretStr, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Os dados pessoais precisam sumir dos bytes reais do `.db` e do `-wal`, não só das queries SQL."""
-    nickname = "ApelidoCanarioUnico"
-    message = "RecadoCanarioSuperUnico"
+    """Os dados pessoais precisam sumir de todas as colunas de todas as tabelas, não só das que o site lê."""
     qr_image = "QRIMAGE_CANARIO_SECRETO_XYZ"
     qr_payload = "PIXCOPYPASTE_CANARIO_SECRETO_XYZ"
-    needles = (NAME, "Zenobia", "Quintaneiro", EMAIL, nickname, message, qr_image, qr_payload, CPF, CARD)
+    needles = (NAME, "Zenobia", "Quintaneiro", EMAIL, NICKNAME, MESSAGE, qr_image, qr_payload, CPF, CARD)
 
     with _verbose_logs():
-        async with running_production(tmp_path) as shop:
+        async with running_production(database_url) as shop:
             shop.network.answers["qr_code"] = reply(200, QR_CODE | {"encodedImage": qr_image, "payload": qr_payload})
-            created = await shop.order(payer=PAYER, nickname=nickname, message=message)
+            created = await shop.order(payer=PAYER, nickname=NICKNAME, message=MESSAGE)
             assert created.status_code == 201
             order_id = order_id_of(created)
             cookies = created.headers.get_list("set-cookie")
             assert len(cookies) == 1
             attributes = [part.strip().lower() for part in cookies[0].split(";")]
             assert {"httponly", "samesite=strict", "secure", f"path=/api/orders/{order_id}"} <= set(attributes)
+            # Antes do pagamento, que já apaga o código Pix.
+            stored = dump(database_url)["orders"]
+            for stored_pii in (NAME, EMAIL, NICKNAME, MESSAGE, qr_image, qr_payload):
+                assert stored_pii in stored, f"esperava {stored_pii!r} no banco antes de anonimizar"
             assert (await shop.webhook("PAYMENT_CONFIRMED", order_id)).status_code == 200
             _ = await shop.next_email(), await shop.next_email()
-
-            before = b"".join(_raw_files(tmp_path).values())
-            for stored_pii in (NAME, EMAIL, nickname, message, qr_image, qr_payload):
-                assert stored_pii.encode() in before, f"esperava {stored_pii!r} no banco antes de anonimizar"
 
             erased = await shop.client.delete(
                 f"/api/admin/orders/{order_id}/personal-data",
                 headers={"Cf-Access-Jwt-Assertion": access_token()},
             )
             assert erased.status_code == 200, erased.text
-
-            while_open = _raw_files(tmp_path)
-            assert while_open.get("nossafase.db-wal", b"") == b""
-            for filename, raw in while_open.items():
-                for needle in needles:
-                    assert needle.encode() not in raw, f"{needle!r} ainda nos bytes de {filename} (aberto)"
-
-        for filename, raw in _raw_files(tmp_path).items():
-            for needle in needles:
-                assert needle.encode() not in raw, f"{needle!r} ainda nos bytes de {filename} (fechado)"
+            _assert_never_stored(database_url, *needles)
+        # As rotinas de fundo também terminaram, e nenhuma trouxe nada de volta.
+        _assert_never_stored(database_url, *needles)
 
     logs = capsys.readouterr().out
     assert "order_anonymized" in logs
     _assert_clean(logs, *needles)
 
 
+async def test_a_row_refused_by_the_database_never_leaks(
+    database_url: SecretStr, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """O erro do PostgreSQL repete a linha recusada. Dele só podem sair o tipo, o código, a tabela e a restrição."""
+    originals: list[str] = []
+
+    def remember(exc: psycopg.Error, *, doing: str = "") -> StorageError:
+        originals.append(str(exc))
+        return storage_error(exc, doing=doing)
+
+    monkeypatch.setattr("app.infra.db.database.storage_error", remember)
+    with _verbose_logs():
+        async with running_production(database_url) as shop:
+            answers = await _refused_rows(shop, database_url)
+
+    # Se os dados não estivessem no erro original, o resto do teste não provaria nada.
+    row = [NAME, EMAIL, NICKNAME, MESSAGE]
+    carried = [[text for text in (*row, COMMENT) if text in original] for original in originals]
+    assert carried == [row, row, [COMMENT], row]
+
+    logs = capsys.readouterr().out
+    assert re.findall(r"StorageError: ([\w ]+)", logs) == [
+        "CheckViolation 23514 orders orders_canary",
+        "CheckViolation 23514 orders orders_canary",
+        "CheckViolation 23514 refund_requests refunds_canary",
+        "UniqueViolation 23505 orders orders_canary_key",
+    ]
+    _assert_clean(logs, *NUMBERS, *PERSONAL, NICKNAME, MESSAGE, COMMENT)
+    for answer in answers:
+        _ = assert_problem(answer, 500, "internal")
+        _assert_clean(answer.text, *NUMBERS, *PERSONAL, NICKNAME, MESSAGE, COMMENT)
+
+
 async def test_brand_installment_refusal_never_leaks_card_or_brand_policy(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    database_url: SecretStr, capsys: pytest.CaptureFixture[str]
 ) -> None:
     with _verbose_logs():
-        async with running_production(tmp_path) as shop:
+        async with running_production(database_url) as shop:
             response = await shop.order(payer=PAYER, payment=card_payment(ELO_4_CARD, installments=13))
             problem = assert_problem(response, 422, "installments-invalid")
             assert ELO_4_CARD not in response.text

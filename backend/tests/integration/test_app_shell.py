@@ -3,17 +3,17 @@ from typing import TYPE_CHECKING
 
 import httpx
 import pytest
-from pydantic import TypeAdapter
+from psycopg.conninfo import make_conninfo
+from pydantic import SecretStr, TypeAdapter
 
 from app.application.keyed_lock import KeyedLock
 from app.domain.errors import StorageError
 from app.infra.db.database import Database
 from app.infra.db.rows import fetch_all
 from tests.conftest import build_world
+from tests.postgres import query
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from app.domain.models import Catalog
     from tests.conftest import World
 
@@ -75,27 +75,52 @@ async def test_openapi_describes_the_order_body(database: Database, catalog: Cat
 
 async def _write_half_and_fail(database: Database) -> None:
     async with database.transaction() as connection:
-        _ = await connection.execute("INSERT INTO webhook_events (event_id, type, received_at) VALUES ('a', 'b', 'c')")
-        _ = await connection.execute("INSERT INTO orders (id) VALUES ('x')")
+        _ = await connection.execute(
+            "INSERT INTO webhook_events (event_id, type, received_at) VALUES ('a', 'b', now())"
+        )
+        _ = await connection.execute("INSERT INTO orders (id) VALUES (uuidv7())")
 
 
-async def test_database_reopens_and_rolls_back(tmp_path: Path) -> None:
-    path = tmp_path / "pasta" / "nossafase.db"
+async def test_database_reopens_and_rolls_back(database_url: SecretStr) -> None:
     for _ in range(2):
-        database = Database(path)
+        database = Database(database_url)
         await database.open()
         assert await database.is_ready()
-        with pytest.raises(StorageError):
+        with pytest.raises(StorageError, match="NotNullViolation 23502 orders"):
             await _write_half_and_fail(database)
-        async with database.read() as connection, connection.execute("SELECT * FROM webhook_events") as cursor:
-            assert await cursor.fetchone() is None
+        # A primeira gravação era válida, e foi desfeita junto com a que falhou.
+        assert query(database_url, "SELECT * FROM webhook_events") == []
         await database.close()
+        assert not await database.is_ready()
 
 
-async def test_every_commit_reaches_the_disk(database: Database) -> None:
-    """Em WAL, só o `synchronous = FULL` (2) garante o pagamento já confirmado ao Asaas depois de uma queda de luz."""
+async def _session(url: SecretStr, *, options: str) -> dict[object, object]:
+    """O que vale na conexão que grava, quando a URL do banco já traz opções."""
+    database = Database(SecretStr(make_conninfo(url.get_secret_value(), options=options)))
+    await database.open()
     async with database.transaction() as connection:
-        assert await fetch_all(connection, "PRAGMA synchronous", {}) == [{"synchronous": 2}]
+        rows = await fetch_all(connection, "SELECT name, setting FROM pg_settings WHERE source = 'client'", {})
+    await database.close()
+    return {row["name"]: row["setting"] for row in rows}
+
+
+async def test_every_commit_reaches_the_disk(database_url: SecretStr) -> None:
+    """Só o `synchronous_commit` garante o pagamento já confirmado ao Asaas depois de uma queda de luz.
+
+    O PostgreSQL vem com ele ligado. O servidor dos testes o desliga para ganhar tempo, então aqui a URL o liga de novo.
+    """
+    assert (await _session(database_url, options="-c synchronous_commit=on"))["synchronous_commit"] == "on"
+
+
+async def test_the_url_cannot_change_the_time_zone_nor_the_limits(database_url: SecretStr) -> None:
+    loose = "-c timezone=America/Sao_Paulo -c statement_timeout=0 -c lock_timeout=0"
+    assert await _session(database_url, options=loose) == {
+        "application_name": "nossafase",
+        "TimeZone": "UTC",
+        "statement_timeout": "15000",
+        "lock_timeout": "5000",
+        "idle_in_transaction_session_timeout": "30000",
+    }
 
 
 async def test_keyed_lock_serialises_only_the_same_key() -> None:

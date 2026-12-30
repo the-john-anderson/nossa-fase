@@ -30,9 +30,6 @@ playwright-report/
 test-results/
 
 # Dados locais
-*.db
-*.db-shm
-*.db-wal
 backups/
 
 .DS_Store

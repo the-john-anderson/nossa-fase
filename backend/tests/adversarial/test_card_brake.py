@@ -19,7 +19,8 @@ from tests.fake_http import bank_refusal, errors, reply
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
-    from pathlib import Path
+
+    from pydantic import SecretStr
 
     from app.domain.models import Catalog, Order, PaymentCapabilities
     from app.infra.db.database import Database
@@ -149,26 +150,26 @@ async def _pay_from(running: Production, address: str) -> int:
 
 
 @pytest.mark.parametrize("refusal", [errors("invalid_creditCard"), bank_refusal()], ids=["dados", "banco"])
-async def test_many_addresses_share_the_same_brake(tmp_path: Path, refusal: httpx.Response) -> None:
-    async with running_production(tmp_path, rate_limit_card_declines=LIMIT) as running:
+async def test_many_addresses_share_the_same_brake(database_url: SecretStr, refusal: httpx.Response) -> None:
+    async with running_production(database_url, rate_limit_card_declines=LIMIT) as running:
         running.network.answers["payments"] = refusal
         codes = [await _pay_from(running, f"2001:db8:{turn}::1") for turn in range(1, 2 * LIMIT + 1)]
         assert codes == [402] * LIMIT + [429] * LIMIT
         assert running.charges() == LIMIT
 
 
-async def test_a_few_addresses_testing_many_cards_trip_the_brake(tmp_path: Path) -> None:
+async def test_a_few_addresses_testing_many_cards_trip_the_brake(database_url: SecretStr) -> None:
     """Um teto de recusas por endereço deixaria estes três testarem cartões sem nunca acionar a pausa."""
-    async with running_production(tmp_path, rate_limit_card_declines=12) as running:
+    async with running_production(database_url, rate_limit_card_declines=12) as running:
         running.network.answers["payments"] = errors("invalid_creditCard")
         codes = [await _pay_from(running, f"198.51.100.{turn % 3 + 1}") for turn in range(15)]
         assert codes == [402] * 12 + [429] * 3
         assert running.charges() == 12
 
 
-async def test_one_ipv6_customer_pauses_only_itself(tmp_path: Path) -> None:
+async def test_one_ipv6_customer_pauses_only_itself(database_url: SecretStr) -> None:
     """Um servidor alugado recebe 65 mil redes /64. Sozinho, ele não pode parar o cartão de todos os convidados."""
-    async with running_production(tmp_path, rate_limit_card_declines=30, rate_limit_orders=10) as running:
+    async with running_production(database_url, rate_limit_card_declines=30, rate_limit_orders=10) as running:
         running.network.answers["payments"] = errors("invalid_creditCard")
         codes = [await _pay_from(running, f"2001:db8:1:{turn:x}::1") for turn in range(20)]
         assert codes == [402] * 10 + [429] * 10
@@ -177,8 +178,8 @@ async def test_one_ipv6_customer_pauses_only_itself(tmp_path: Path) -> None:
         assert await _pay_from(running, "198.51.100.7") == 201
 
 
-async def test_a_refused_payer_does_not_count_as_a_refused_card(tmp_path: Path) -> None:
-    async with running_production(tmp_path, rate_limit_card_declines=LIMIT) as running:
+async def test_a_refused_payer_does_not_count_as_a_refused_card(database_url: SecretStr) -> None:
+    async with running_production(database_url, rate_limit_card_declines=LIMIT) as running:
         running.network.answers["customers"] = errors("invalid_email")
         for turn in range(1, 2 * LIMIT + 1):
             assert await _pay_from(running, f"198.51.100.{turn}") == 402

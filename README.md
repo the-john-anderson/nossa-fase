@@ -14,19 +14,25 @@ docker compose up --build
 ```
 
 Abra <http://127.0.0.1:8080>. Pagamento e e-mail são simulados: dá para fazer um pedido inteiro sem nenhuma conta nem
-chave. Para apagar tudo, inclusive o banco: `docker compose down --volumes`.
+chave. O banco fica na porta 5432; se ela já estiver ocupada, ponha `NOSSAFASE_DB_PORT=5433` antes do comando. Para
+apagar tudo, inclusive o banco: `docker compose down --volumes`.
 
 ## Desenvolver
 
 Requer [uv](https://docs.astral.sh/uv/), Node 26 (LTS) e Docker.
 
 ```bash
+# Banco em 127.0.0.1:5432, para a API e para os testes
+docker compose up --detach --wait postgres
+
 # API em http://127.0.0.1:8000
 cd backend && uv sync --locked && uv run uvicorn app.main:app --reload
 
 # Site em http://127.0.0.1:4200, com /api apontando para a API acima
 cd frontend && npm ci && npm start
 ```
+
+A API cria e atualiza as tabelas ao subir. Para usar outro banco, defina `NOSSAFASE_DATABASE_URL`.
 
 O `npm ci` instala os hooks do Git. Eles checam só os arquivos do commit e chamam o
 [pre-commit](https://pre-commit.com) pelo `uvx`; não rode `pre-commit install`.
@@ -38,26 +44,29 @@ O `npm ci` instala os hooks do Git. Eles checam só os arquivos do commit e cham
 | `frontend/`, com o Compose no ar | `npm run e2e` |
 | `scripts/` | `uv run ruff check .` · `uv run ruff format --check .` · `uv run basedpyright` · `uv run pytest` |
 
+O `uv run pytest`, nas duas pastas, precisa do banco no ar. Cada teste cria e apaga um banco só dele, sem tocar no que
+você usa. Para usar outro servidor, defina `NOSSAFASE_TEST_DATABASE_URL`, com um usuário que possa criar bancos.
+
 Para rodar tudo de uma vez, com as mesmas 13 checagens do GitHub Actions, inclusive as de ponta a ponta:
 
 ```bash
 ./scripts/ci_local.sh
 ```
 
-Precisa de Docker, uv, Node e Google Chrome. O site de teste sobe à parte, na porta 8099, e é removido no fim. Para
-repetir só uma checagem, passe o nome: `./scripts/ci_local.sh e2e`. Arquivo novo só entra no Semgrep e no Trivy depois
-do `git add`.
+Precisa de Docker, uv, Node e Google Chrome. O site de teste, na porta 8099, e os bancos das checagens sobem à parte e
+são removidos no fim. Para repetir só uma checagem, passe o nome: `./scripts/ci_local.sh e2e`. Arquivo novo só entra no
+Semgrep e no Trivy depois do `git add`.
 
 ## Onde fica cada coisa
 
 | Caminho | Conteúdo |
 | --- | --- |
-| `backend/` | API em Python 3.15 e FastAPI, com SQLite. O catálogo é `backend/data/catalog.json` |
+| `backend/` | API em Python 3.15 e FastAPI, com PostgreSQL 19. O catálogo é `backend/data/catalog.json` |
 | `frontend/` | Site em Angular 22, estático, servido pelo nginx (`frontend/nginx/`) |
-| `scripts/` | Prévia do WhatsApp, backup do banco, expurgo de dados pessoais e as checagens do CI na sua máquina |
-| `docker-compose.yml` | Ambiente local, com mocks |
+| `scripts/` | Prévia do WhatsApp, expurgo de dados pessoais e as checagens do CI na sua máquina |
+| `docker-compose.yml` | Ambiente local, com PostgreSQL e mocks |
 | `docker-compose.sandbox.yml` | Teste local com o sandbox do Asaas (e Resend opcional) |
-| `docker-compose.prod.yml` | Camada de produção: Cloudflare Tunnel, Asaas e Resend |
+| `docker-compose.prod.yml` | Camada de produção: PostgreSQL da Azure, Cloudflare Tunnel, Asaas e Resend |
 
 ## Documentação
 
@@ -66,6 +75,7 @@ do `git add`.
 - [docs/ASSETS.md](docs/ASSETS.md): onde cada desenho, música e som é feito, e como mudar.
 - [docs/LGPD_COMPLIANCE.md](docs/LGPD_COMPLIANCE.md): dados pessoais, prazos, pedidos de titulares e o que conferir antes de abrir.
 - [docs/API_CONTRACT.md](docs/API_CONTRACT.md): contrato entre o site e a API.
+- [docs/DATABASE.md](docs/DATABASE.md): tabelas, gravações ao mesmo tempo, migrações e acesso de agentes de IA ao banco.
 - [AGENTS.md](AGENTS.md): regras para quem altera o código, pessoa ou IA.
 
 ## Licença

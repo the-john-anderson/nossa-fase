@@ -63,8 +63,6 @@ class AdminService:
             raise OrderPendingError
         if order.anonymized_at == now:
             logger.info("order_anonymized", extra={"order_id": str(order_id)})
-        # Também ao repetir: se a limpeza do arquivo falhou da primeira vez, é aqui que ela se completa.
-        await self._repository.scrub()
         return order
 
     async def cancel_pix_automatic(self, order_id: OrderId) -> Order:

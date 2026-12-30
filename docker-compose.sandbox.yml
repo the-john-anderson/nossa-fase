@@ -5,6 +5,10 @@
 name: nossafase-sandbox
 
 services:
+  # Sem porta nesta máquina: a 5432 é do banco de desenvolvimento.
+  postgres:
+    ports: !reset []
+
   backend:
     environment:
       NOSSAFASE_PAYMENT_PROVIDER: asaas

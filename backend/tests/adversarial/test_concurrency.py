@@ -1,45 +1,66 @@
-"""Corridas contra um SQLite em disco, inclusive com dois processos simulados no mesmo arquivo."""
+"""Corridas contra um PostgreSQL de verdade, inclusive com dois processos simulados no mesmo banco.
+
+O SQLite deixava escrever um por vez. Aqui as escritas correm juntas, e quem decide a partir do que leu precisa ter
+travado o pedido antes.
+"""
 
 import asyncio
-import threading
-from typing import TYPE_CHECKING, Protocol, cast
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, LiteralString
 from uuid import uuid4
 
 import pytest
 
-from app.domain.models import PAYMENT_EMAILS, ChargeState, OrderStatus, PaymentEventKind
+from app.domain.errors import StorageError
+from app.domain.models import (
+    PAYMENT_EMAILS,
+    ChargeState,
+    EmailKind,
+    InstallmentStatus,
+    OrderStatus,
+    PaymentEventKind,
+    PixAutoAuthStatus,
+    RefundReason,
+    RefundRequest,
+    RefundState,
+)
 from app.infra.db.database import Database
+from app.infra.db.order_rules import lock_order
 from app.infra.db.rows import fetch_all
 from tests.adversarial.support import ScriptedGateway, as_object, order_id_of, place, submit
 from tests.conftest import WEBHOOK_TOKEN, World, build_world
-from tests.factories import WITHOUT_MESSAGE, PaymentEventFactory, PlaceOrderFactory, card_payment
+from tests.factories import (
+    WITHOUT_MESSAGE,
+    PaymentEventFactory,
+    PlaceOrderFactory,
+    card_payment,
+    order_with,
+    pix_automatic_payment,
+)
+from tests.postgres import PostgresServer, query
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Callable
-    from pathlib import Path
+    from collections.abc import AsyncGenerator, Coroutine
 
     import httpx
+    from pydantic import SecretStr
 
     from app.domain.models import Catalog, Order, PaymentCapabilities
+    from app.infra.db.rows import Connection
 
 pytestmark = pytest.mark.anyio
 
 BURST = 32
 
 
-class _WithFunctions(Protocol):
-    """O aiosqlite publica este método com o tipo da função incompleto."""
-
-    async def create_function(self, name: str, num_params: int, func: Callable[[], int]) -> None: ...
-
-
 @pytest.fixture
 async def twins(
-    tmp_path: Path, catalog: Catalog, capabilities: PaymentCapabilities
+    database_url: SecretStr, catalog: Catalog, capabilities: PaymentCapabilities
 ) -> AsyncGenerator[tuple[World, World]]:
-    """Dois backends com conexões próprias no mesmo arquivo e o mesmo gateway."""
+    """Dois backends com conexões próprias no mesmo banco e o mesmo gateway."""
     gateway = ScriptedGateway(capabilities)
-    databases = [Database(tmp_path / "compartilhado.db") for _ in range(2)]
+    databases = [Database(database_url) for _ in range(2)]
     for database in databases:
         await database.open()
     first, second = (build_world(database, catalog, gateway) for database in databases)
@@ -49,14 +70,14 @@ async def twins(
 
 
 async def _count(world: World, table: str) -> int:
-    queries = {
+    queries: dict[str, LiteralString] = {
         "orders": "SELECT count(*) AS n FROM orders",
         "email_outbox": "SELECT count(*) AS n FROM email_outbox",
         "mural_entries": "SELECT count(*) AS n FROM mural_entries",
         "webhook_events": "SELECT count(*) AS n FROM webhook_events",
         "order_lines": "SELECT count(*) AS n FROM order_lines",
     }
-    async with world.database.read() as connection:
+    async with world.database.connection() as connection:
         rows = await fetch_all(connection, queries[table], {})
     return int(str(rows[0]["n"]))
 
@@ -178,33 +199,213 @@ async def test_parallel_different_orders_do_not_mix(client: httpx.AsyncClient, w
     assert await _count(world, "order_lines") == BURST
 
 
+@asynccontextmanager
+async def _holding(world: World, order: Order) -> AsyncGenerator[Connection]:
+    """Outra gravação do mesmo pedido, parada no meio: já travou e ainda não confirmou."""
+    async with world.database.transaction() as connection:
+        assert await lock_order(connection, order.id)
+        yield connection
+
+
+async def _start_and_block[T](work: Coroutine[object, object, T]) -> asyncio.Task[T]:
+    """Põe a gravação para correr e confere que ela ficou na fila da trava, em vez de seguir com dados velhos."""
+    task = asyncio.create_task(work)
+    await asyncio.sleep(0.15)
+    assert not task.done()
+    return task
+
+
+async def _change(connection: Connection, order: Order, statement: LiteralString) -> None:
+    cursor = await connection.execute(statement, {"id": order.id, "at": datetime.now(UTC)})
+    assert cursor.rowcount == 1
+
+
+_PAY = "UPDATE orders SET status = 'paid', paid_at = %(at)s WHERE id = %(id)s"
+_REFUND = "UPDATE orders SET status = 'refunded' WHERE id = %(id)s"
+_ERASE = (
+    "UPDATE orders SET anonymized_at = %(at)s, payer_name = NULL, payer_email = NULL, nickname = NULL, message = NULL, "
+    "fingerprint = '', pix_qr_code = NULL, pix_copy_paste = NULL, pix_expires_at = NULL WHERE id = %(id)s"
+)
+
+
+async def _expired(world: World) -> Order:
+    order = await place(world)
+    event = PaymentEventFactory.build(order_id=order.id, kind=PaymentEventKind.EXPIRED)
+    assert await world.payment_events.handle(event) is OrderStatus.EXPIRED
+    return order
+
+
+async def _paid_in_installments(world: World) -> Order:
+    order = await place(world, order_with(pix_automatic_payment(3)))
+    await world.payment_events.simulate_confirmation(order.id)
+    return order
+
+
+async def test_the_cleanup_never_deletes_an_order_that_is_being_paid(world: World) -> None:
+    """O pagamento atrasado chega no mesmo instante da faxina, que já tinha escolhido o pedido para apagar."""
+    order = await _expired(world)
+    later = datetime.now(UTC) + timedelta(days=31)
+    async with _holding(world, order) as connection:
+        await _change(connection, order, _PAY)
+        assert await world.orders.delete_unpaid(created_before=later, limit=10) == 0
+    assert await world.orders.get_status(order.id) is OrderStatus.PAID
+    assert await world.orders.delete_unpaid(created_before=later, limit=10) == 0
+
+
+async def test_an_erased_order_never_gets_a_new_credential(world: World) -> None:
+    order = await _expired(world)
+    async with _holding(world, order) as connection:
+        await _change(connection, order, _ERASE)
+        _ = await connection.execute("DELETE FROM order_tokens WHERE order_id = %(id)s", {"id": order.id})
+        retrying = await _start_and_block(world.orders.add_token(order.id, "f" * 64))
+    await retrying
+    assert await world.orders.token_hashes(order.id) == ()
+
+
+async def test_a_refund_is_not_opened_for_an_order_refunded_meanwhile(world: World) -> None:
+    order = await place(world)
+    assert await world.payment_events.handle(PaymentEventFactory.build(order_id=order.id)) is OrderStatus.PAID
+    now = datetime.now(UTC)
+    request = RefundRequest(state=RefundState.QUEUED, reason=RefundReason.OTHER, comment=None, requested_at=now)
+    async with _holding(world, order) as connection:
+        await _change(connection, order, _REFUND)
+        asking = await _start_and_block(world.refunds.open(order.id, request))
+    assert await asking is False
+    assert await world.refunds.due(now=now, limit=10) == ()
+
+
+async def test_a_refund_confirmed_meanwhile_is_not_handed_to_the_couple(world: World) -> None:
+    order = await place(world)
+    assert await world.payment_events.handle(PaymentEventFactory.build(order_id=order.id)) is OrderStatus.PAID
+    now = datetime.now(UTC)
+    request = RefundRequest(state=RefundState.QUEUED, reason=RefundReason.OTHER, comment=None, requested_at=now)
+    assert await world.refunds.open(order.id, request)
+    async with _holding(world, order) as connection:
+        await _change(connection, order, _REFUND)
+        giving_up = await _start_and_block(world.refunds.hand_over(order.id, at=now))
+    assert await giving_up is False
+    assert EmailKind.REFUND_FAILED not in {
+        email.kind for email in await world.outbox.due_emails(now=now + timedelta(days=1), limit=50)
+    }
+
+
+async def test_a_notice_decides_with_what_the_previous_one_saved(world: World) -> None:
+    """Dois avisos do mesmo pedido: o segundo só lê as parcelas depois que o primeiro confirmou a mudança dele."""
+    order = await _paid_in_installments(world)
+    ended = PaymentEventFactory.build(order_id=order.id, kind=PaymentEventKind.PIX_AUTO_CANCELLED)
+    async with _holding(world, order) as connection:
+        _ = await connection.execute(
+            "UPDATE pix_automatic_plans SET status = 'refused' WHERE order_id = %(id)s", {"id": order.id}
+        )
+        handling = await _start_and_block(world.payment_events.handle(ended))
+    assert await handling is None
+    stored = await world.orders.get(order.id)
+    assert stored is not None
+    assert stored.pix_automatic is not None
+    # Com a leitura velha, o cancelamento passaria por cima da recusa.
+    assert stored.pix_automatic.status is PixAutoAuthStatus.REFUSED
+
+
+async def test_an_installment_cancelled_meanwhile_is_not_refused_again(world: World) -> None:
+    order = await _paid_in_installments(world)
+    before = len(await world.outbox.due_emails(now=datetime.now(UTC) + timedelta(days=1), limit=50))
+    async with _holding(world, order) as connection:
+        _ = await connection.execute(
+            "UPDATE pix_automatic_installments SET status = 'cancelled' WHERE order_id = %(id)s AND number = 2",
+            {"id": order.id},
+        )
+        refusing = await _start_and_block(world.orders.refuse_installment(order.id, 2, at=datetime.now(UTC)))
+    assert await refusing is False
+    stored = await world.orders.get(order.id)
+    assert stored is not None
+    assert stored.pix_automatic is not None
+    assert stored.pix_automatic.installments[1].status is InstallmentStatus.CANCELLED
+    assert len(await world.outbox.due_emails(now=datetime.now(UTC) + timedelta(days=1), limit=50)) == before
+
+
+async def test_the_daily_cap_of_boleto_emails_holds_under_a_burst(
+    database: Database, catalog: Catalog, capabilities: PaymentCapabilities
+) -> None:
+    world = build_world(database, catalog, ScriptedGateway(capabilities), boleto_emails_per_day=3)
+    payers = [{"full_name": "Maria", "cpf": "52998224725", "email": f"maria{index}@example.com"} for index in range(12)]
+    _ = await asyncio.gather(*(place(world, order_with({"method": "boleto"}, payer=payer)) for payer in payers))
+    assert await _count(world, "orders") == len(payers)
+    assert await _count(world, "email_outbox") == 3
+
+
+async def test_everything_at_once_on_a_few_orders_never_deadlocks(twins: tuple[World, World]) -> None:
+    """Quem trava em ordens diferentes se bloqueia para sempre, e o PostgreSQL encerra um dos dois."""
+    orders = [await _paid_in_installments(twins[0]) for _ in range(3)]
+    now = datetime.now(UTC)
+
+    async def stir(index: int) -> None:
+        world, order = twins[index // 3 % 2], orders[index // 6 % 3]
+        match index % 6:
+            case 0:
+                kind = PaymentEventKind.PIX_AUTO_INSTRUCTION_REFUSED
+                _ = await world.payment_events.handle(
+                    PaymentEventFactory.build(order_id=order.id, kind=kind, installment_number=2)
+                )
+            case 1:
+                await world.orders.mark_installment_created(order.id, 2, payment_id=f"pay_{index}")
+            case 2:
+                await world.orders.postpone_installment(order.id, 3, next_attempt_at=now)
+            case 3:
+                _ = await world.orders.cancel_pix_automatic_order(order.id, reason="TESTE", at=now)
+            case 4:
+                await world.orders.add_token(order.id, f"{index:064x}")
+            case _:
+                _ = await world.admin.anonymize(order.id)
+
+    _ = await asyncio.gather(*(stir(index) for index in range(6 * BURST)))
+    for order in orders:
+        stored = await twins[1].orders.get(order.id)
+        assert stored is not None
+        assert stored.anonymized_at is not None
+        assert stored.pix_automatic is not None
+        assert stored.pix_automatic.status is PixAutoAuthStatus.CANCELLED
+        assert stored.pix_automatic.customer_id is None
+        assert await twins[0].orders.token_hashes(order.id) == ()
+
+
+async def test_two_copies_of_the_site_starting_together_migrate_once(postgres: PostgresServer) -> None:
+    with postgres.new_database(migrated=False) as url:
+        databases = [Database(url) for _ in range(4)]
+        _ = await asyncio.gather(*(database.open() for database in databases))
+        assert [await database.is_ready() for database in databases] == [True] * 4
+        assert query(url, "SELECT version FROM schema_migrations") == [{"version": 1}]
+        for database in databases:
+            await database.close()
+
+
 async def _abandoned_write(database: Database, started: asyncio.Event) -> None:
     async with database.transaction() as connection:
-        _ = await connection.execute("INSERT INTO webhook_events (event_id, type, received_at) VALUES ('a', 'b', 'c')")
+        _ = await connection.execute(
+            "INSERT INTO webhook_events (event_id, type, received_at) VALUES ('a', 'b', %(at)s)",
+            {"at": datetime.now(UTC)},
+        )
         started.set()
         await asyncio.sleep(30)
 
 
-async def test_a_slow_reader_never_hides_what_was_just_saved(world: World) -> None:
-    """Uma consulta lenta aberta na mesma conexão prendia a leitura seguinte em uma foto antiga do banco."""
-    running, may_finish = threading.Event(), threading.Event()
+async def test_a_long_read_sees_one_instant_and_hides_nothing_from_the_others(world: World) -> None:
+    order = await place(world)
+    async with world.database.connection() as reader:
+        assert (await fetch_all(reader, "SELECT count(*) AS n FROM orders", {})) == [{"n": 1}]
+        assert await world.payment_events.handle(PaymentEventFactory.build(order_id=order.id)) is OrderStatus.PAID
+        # Esta leitura continua no instante em que começou; as novas já veem o pagamento.
+        assert (await fetch_all(reader, "SELECT status FROM orders", {})) == [{"status": "pending"}]
+        assert (await fetch_all(reader, "SELECT count(*) AS n FROM email_outbox", {})) == [{"n": 0}]
+        assert await world.orders.get_status(order.id) is OrderStatus.PAID
+        assert await _count(world, "email_outbox") == len(PAYMENT_EMAILS)
 
-    def slow() -> int:
-        running.set()
-        return int(may_finish.wait(5))
 
-    async with world.database.read() as connection:
-        await cast("_WithFunctions", cast("object", connection)).create_function("slow", 0, slow)
-        reading = asyncio.create_task(fetch_all(connection, "SELECT slow() AS n FROM schema_migrations LIMIT 1", {}))
-        assert await asyncio.to_thread(running.wait, 5)
-        async with world.database.transaction() as writer:
-            _ = await writer.execute("INSERT INTO webhook_events (event_id, type, received_at) VALUES ('a', 'b', 'c')")
-        counting = asyncio.create_task(_count(world, "webhook_events"))
-        # A contagem entra na fila da conexão antes de a consulta lenta terminar.
-        await asyncio.sleep(0.01)
-        may_finish.set()
-        assert await counting == 1
-        assert [row["n"] for row in await reading] == [1]
+async def test_a_read_can_never_write(world: World) -> None:
+    order = await place(world)
+    with pytest.raises(StorageError, match="ReadOnlySqlTransaction"):
+        async with world.database.connection() as reader:
+            await _change(reader, order, _PAY)
+    assert await world.orders.get_status(order.id) is OrderStatus.PENDING
 
 
 async def test_a_cancelled_write_leaves_the_database_usable(world: World) -> None:

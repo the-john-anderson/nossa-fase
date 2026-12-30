@@ -47,7 +47,7 @@ describe.each([
     expect(root.dataset['testid']).toBe(testId);
     expect(textOf(root.querySelector('h1'))).toBe(heading);
     expect(textOf(root.querySelector('[data-testid="legal-version"]'))).toBe(
-      `Versão ${PRIVACY_VERSION}, em vigor desde 28 de dezembro de 2026`,
+      `Versão ${PRIVACY_VERSION}, em vigor desde 30 de dezembro de 2026`,
     );
     const card = root.querySelector('[data-testid="controller-info"]');
     expect(textOf(card)).toContain('Fulana de Tal & Cia.');

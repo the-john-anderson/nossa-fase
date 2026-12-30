@@ -1,5 +1,7 @@
 import { type APIResponse, expect, test } from '@playwright/test';
 
+import { PRIVACY_VERSION } from '../src/app/core/legal/legal';
+
 /** Superfície HTTP como o convidado a recebe, já depois do nginx: cabeçalhos, CORS e cookies. */
 const PAGES = [
   '/',
@@ -21,7 +23,7 @@ const ORDER = {
   immortal_tier: 'none',
   message: null,
   nickname: null,
-  privacy_version: '2026-12-28',
+  privacy_version: PRIVACY_VERSION,
   lines: [{ item_id: 'ima-de-geladeira', amount: '30.00' }],
   payer: { full_name: 'Maria de Teste', cpf: '52998224725', email: 'maria@example.com' },
   payment: { method: 'pix' },

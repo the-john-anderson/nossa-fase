@@ -1,6 +1,7 @@
 import logging
 import re
 import time
+import traceback
 import unicodedata
 from typing import TYPE_CHECKING
 
@@ -22,12 +23,14 @@ if TYPE_CHECKING:
     from app.domain.models import Catalog
 
 LONG_SECRET = "x" * 40
+DATABASE = f"postgresql://nossafase:{LONG_SECRET}@banco.loja.test/nossafase"
 _objects: TypeAdapter[dict[str, object]] = TypeAdapter(dict[str, object])
 
 
 def _production(**changes: object) -> dict[str, object]:
     values: dict[str, object] = {
         "environment": Environment.PRODUCTION,
+        "database_url": SecretStr(f"{DATABASE}?sslmode=require"),
         "payment_provider": "asaas",
         "asaas_api_key": SecretStr(LONG_SECRET),
         "asaas_base_url": "https://api.asaas.com",
@@ -144,12 +147,65 @@ def test_secrets_copied_with_dirt_are_refused_at_startup(name: str, dirt: str) -
         assert LONG_SECRET[:20] not in str(caught.value)
 
 
-@pytest.mark.parametrize("missing", ["asaas_webhook_token", "idempotency_secret", "email_from"])
+@pytest.mark.parametrize("missing", ["database_url", "asaas_webhook_token", "idempotency_secret", "email_from"])
 def test_production_requires_explicit_values(missing: str) -> None:
     values = _production()
     del values[missing]
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValidationError, match=f"{missing.upper()} (é obrigatório|precisa de pelo menos)"):
         _ = Settings.model_validate(values)
+
+
+@pytest.mark.parametrize("sslmode", ["require", "verify-ca", "verify-full"])
+def test_production_accepts_an_encrypted_database(sslmode: str) -> None:
+    url = f"{DATABASE}?sslmode={sslmode}"
+    settings = Settings.model_validate(_production(database_url=SecretStr(url)))
+    assert settings.database_url.get_secret_value() == url
+
+
+@pytest.mark.parametrize("query", ["", "?sslmode=", "?sslmode=disable", "?sslmode=allow", "?sslmode=prefer"])
+def test_production_refuses_a_database_that_may_talk_in_the_clear(query: str) -> None:
+    with pytest.raises(ValidationError, match="DATABASE_URL precisa de sslmode=require") as caught:
+        _ = Settings.model_validate(_production(database_url=SecretStr(DATABASE + query)))
+    assert LONG_SECRET not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("url", "piece"),
+    [
+        ("postgresql://u:se%nha@h/db", "se%nha"),
+        ("postgresql://u:Gato@Azul9@postgres:5432/db", "Azul9"),
+        ("postgresql://u:Gato Azul@h/db", "Azul"),
+        ("host=h user=u password=Gato Azul", "Azul"),
+        ("mysql://u:Azul@h/db", "Azul"),
+    ],
+)
+def test_a_malformed_database_url_is_refused_without_being_repeated(
+    monkeypatch: pytest.MonkeyPatch, url: str, piece: str
+) -> None:
+    """O PostgreSQL repete na mensagem o trecho que não entendeu, e ele costuma ser a senha."""
+    with pytest.raises(ValidationError, match="database_url") as given:
+        _ = Settings.model_validate({"database_url": SecretStr(url)})
+    monkeypatch.setenv("NOSSAFASE_DATABASE_URL", url)
+    with pytest.raises(ValidationError, match="não é uma URL do PostgreSQL") as from_environment:
+        _ = Settings()
+    assert piece not in str(given.value.errors()) + given.value.json()
+    for error in (given.value, from_environment.value):
+        for shown in (str(error), repr(error), "".join(traceback.format_exception(error))):
+            assert piece not in shown
+
+
+def test_the_database_password_never_shows() -> None:
+    settings = Settings.model_validate({"database_url": DATABASE})
+    for shown in (repr(settings), str(settings), str(settings.model_dump()), settings.model_dump_json()):
+        assert LONG_SECRET not in shown
+    assert LONG_SECRET in settings.database_url.get_secret_value()
+
+
+def test_the_connection_pool_cannot_start_above_its_limit() -> None:
+    assert Settings(db_pool_min_size=3, db_pool_max_size=3).db_pool_min_size == 3
+    for sizes in ({"db_pool_min_size": 3, "db_pool_max_size": 2}, {"db_pool_max_size": 1}, {"db_pool_min_size": 11}):
+        with pytest.raises(ValidationError, match="DB_POOL_MIN_SIZE não pode passar de DB_POOL_MAX_SIZE"):
+            _ = Settings.model_validate(sizes)
 
 
 @pytest.mark.parametrize(

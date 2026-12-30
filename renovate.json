@@ -59,9 +59,10 @@
       "groupName": "pillow"
     },
     {
-      "description": "O Alpine do backup anda junto no Dockerfile e no teste do CI",
-      "matchPackageNames": ["public.ecr.aws/docker/library/alpine"],
-      "groupName": "alpine"
+      "description": "O PostgreSQL anda junto no compose e no CI (alvo PG 19)",
+      "matchPackageNames": ["public.ecr.aws/docker/library/postgres"],
+      "allowedVersions": "/^19\\.\\d+-alpine\\d+\\.\\d+$/",
+      "groupName": "postgres"
     },
     {
       "groupName": "angular",
@@ -79,6 +80,11 @@
       "groupName": "ferramentas do backend",
       "matchManagers": ["pep621"],
       "matchDepTypes": ["dependency-groups"]
+    },
+    {
+      "description": "O psycopg aparece no backend, em scripts/pyproject.toml e no cabeçalho PEP 723 de lgpd_purge.py: as versões andam juntas",
+      "matchPackageNames": ["psycopg"],
+      "groupName": "psycopg"
     },
     {
       "groupName": "github actions",

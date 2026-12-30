@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from app.domain.errors import PaymentAmbiguousError, PaymentUnavailableError, StorageError
-from app.infra.db.orders import SqliteOrderRepository
+from app.infra.db.orders import PostgresOrderRepository
 from tests.adversarial.production import running_production
 from tests.adversarial.support import ScriptedGateway, as_object, assert_problem, order_id_of, submit
 from tests.conftest import World, build_world
@@ -16,7 +16,8 @@ from tests.fake_http import Reply, errors, reply
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
-    from pathlib import Path
+
+    from pydantic import SecretStr
 
     from app.domain.models import Catalog, Order, PaymentCapabilities
     from app.infra.db.database import Database
@@ -64,9 +65,9 @@ async def _limited(shop: World, buyer: httpx.AsyncClient, key: str) -> dict[str,
     ],
 )
 async def test_an_unavailable_gateway_says_when_nothing_was_charged(
-    tmp_path: Path, route: str, answer: Reply, *, certain: bool
+    database_url: SecretStr, route: str, answer: Reply, *, certain: bool
 ) -> None:
-    async with running_production(tmp_path) as running:
+    async with running_production(database_url) as running:
         running.network.answers[route] = answer
         problem = assert_problem(await running.order(payment=card_payment()), 503, "payment-unavailable")
         assert problem.get("not_charged") is (True if certain else None)
@@ -240,10 +241,10 @@ async def test_a_webhook_during_the_failure_also_wins(
 async def test_an_unreadable_database_promises_nothing(
     shop: World, buyer: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def broken(_self: SqliteOrderRepository, _key: UUID) -> Order | None:
+    async def broken(_self: PostgresOrderRepository, _key: UUID) -> Order | None:
         raise StorageError
 
-    monkeypatch.setattr(SqliteOrderRepository, "get_by_key", broken)
+    monkeypatch.setattr(PostgresOrderRepository, "get_by_key", broken)
     assert "not_charged" not in await _limited(shop, buyer, str(uuid4()))
 
 

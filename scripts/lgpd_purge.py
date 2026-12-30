@@ -1,16 +1,19 @@
 # Copyright 2026 John e Laila
 # /// script
 # requires-python = ">=3.13"
-# dependencies = []
+# dependencies = ["psycopg[binary]==3.3.11"]
 # ///
 """Apaga os dados pessoais dos pedidos: os de um convidado (LGPD, art. 18) ou todos, no fim do prazo (arts. 15 e 16).
 
-Só usa a biblioteca padrão e chega pela entrada padrão, então roda no container do backend, que é somente leitura.
-No servidor, na pasta do projeto, com o site no ar:
+Só usa a biblioteca padrão e o psycopg e chega pela entrada padrão, então roda no container do backend, que é somente
+leitura. No servidor, na pasta do projeto, com o site no ar:
 
     docker compose exec -T backend python - --dry-run < scripts/lgpd_purge.py
     docker compose exec -T backend python - < scripts/lgpd_purge.py
     docker compose exec -T backend python - --order CODIGO-DO-PEDIDO < scripts/lgpd_purge.py
+
+O banco é o da variável NOSSAFASE_DATABASE_URL, que o container já tem. Não há opção para ele: a senha apareceria na
+lista de processos.
 
 Saem: nome, e-mail, apelido, recado, código Pix, boleto, código do cliente no Asaas, assinatura do envio, entrada no
 mural, credencial de acompanhamento, fila de e-mails e motivo e comentário da devolução. Ficam: presentes, valores, o
@@ -21,13 +24,18 @@ foram pagos: sem dado pessoal, a linha que sobra só leva a alguém dentro da co
 Uma exceção: o código do cliente fica enquanto um Pix Automático pago e ativo ainda tiver parcela por criar, porque sem
 ele não dá para cobrá-la. O site o apaga sozinho depois da última, e rodar este script de novo também.
 
-Rodar de novo é seguro. A saída não traz dado pessoal e pode ser guardada como registro do que foi feito.
+Tudo acontece em uma transação só, com os pedidos travados: ou sai tudo, ou nada muda, e um pagamento que chegue no meio
+espera. As colunas pessoais não entram nas amostras do planejador (`STATISTICS 0`); as versões antigas das linhas somem
+com o autovacuum (docs/DEPLOY.md mostra como adiantar), e as cópias dos backups, com o fim da retenção deles na Azure.
+
+Rodar de novo é seguro. A saída não traz dado pessoal nem a senha do banco e pode ser guardada como registro do que foi
+feito.
 
 Códigos de saída:
     0  feito, simulado ou nada a apagar
     1  erro no banco (a mensagem diz o que aconteceu com os dados)
     2  argumento inválido
-    3  banco inexistente ou vazio
+    3  banco inacessível, sem a variável ou sem as tabelas do site
     4  expurgo geral antes do prazo, sem --force-before-deadline
     5  pedido não encontrado
     6  há pedido à espera de pagamento: com --order, nada mudou; no expurgo geral, só ele ficou de fora
@@ -36,27 +44,38 @@ Códigos de saída:
 from __future__ import annotations
 
 import argparse
-import sqlite3
+import os
 import sys
+from collections import Counter
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta, timezone
-from pathlib import Path
-from typing import TYPE_CHECKING, Final, cast
+from typing import TYPE_CHECKING, Final, LiteralString
 from uuid import UUID
 
-if TYPE_CHECKING:
-    from collections.abc import Sequence
+import psycopg
+from psycopg import IsolationLevel, errors
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
+from psycopg.rows import class_row
 
-    type Row = tuple[object, ...]
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
 
 # 180 dias depois da festa de 29/05/2027. É a data que /privacidade promete (frontend/src/app/core/legal/legal.ts).
 RETENTION_DEADLINE: Final = date(2027, 11, 25)
-# Horário de Brasília, sem horário de verão. A imagem do backend não traz a base de fusos.
+# Horário de Brasília, sem horário de verão.
 BRASILIA: Final = timezone(timedelta(hours=-3))
 EARLY_NOTICE: Final = f"O expurgo geral só é liberado a partir de {RETENTION_DEADLINE:%d/%m/%Y}."
-DEFAULT_DATABASE: Final = Path("/data/nossafase.db")
-BUSY_TIMEOUT_MS: Final = 30_000
+
+URL_VARIABLE: Final = "NOSSAFASE_DATABASE_URL"
+# O que vier na URL vale mais.
+CONNECTION_DEFAULTS: Final = {"application_name": "lgpd_purge", "connect_timeout": 10}
+# Menos que os 5 s do site: se os dois disputarem um pedido, quem desiste é o expurgo, e não um pagamento.
+LOCK_TIMEOUT: Final = "4s"
+# Cada comando leva milissegundos. A folga é para um banco lento.
+STATEMENT_TIMEOUT: Final = "60s"
+# Se o script morrer no meio, o banco solta os pedidos sem esperar a rede notar.
+IDLE_TIMEOUT: Final = "30s"
 
 EXIT_OK: Final = 0
 EXIT_ERROR: Final = 1
@@ -73,54 +92,55 @@ STATUS_LABELS: Final = {
     "pending": "à espera de pagamento",
 }
 
-# Uma coluna de cada migração de que o expurgo depende, da mais antiga para a mais nova.
-REQUIRED_COLUMNS: Final = (("anonymized_at", "0003"), ("pix_auto_customer_id", "0007"))
-
-# Os pedidos alcançados por esta execução. Os já anonimizados entram para que nada ligado a eles sobre.
-SELECT_TARGET: Final = """
-CREATE TEMP TABLE target AS
-SELECT id, status, anonymized_at IS NULL AS has_data
-FROM orders
-WHERE (:order_id IS NULL OR id = :order_id)
-  AND (:include_pending OR status <> 'pending' OR anonymized_at IS NOT NULL)
+SET_LIMITS: Final = """
+SELECT set_config('lock_timeout', %(lock)s, true), set_config('statement_timeout', %(statement)s, true),
+       set_config('idle_in_transaction_session_timeout', %(idle)s, true)
 """
-COUNT_BY_STATUS: Final = "SELECT status, count(*) FROM target WHERE has_data GROUP BY status ORDER BY status"
+# Sem filtrar por situação: o filtro valeria para antes da espera pela trava, e um pedido pago nesse tempo escaparia.
+SELECT_ORDERS: Final = """
+SELECT id, status, anonymized_at IS NOT NULL AS is_erased
+FROM orders
+WHERE %(order_id)s::uuid IS NULL OR id = %(order_id)s
+ORDER BY id
+"""
 COUNT_RELATED: Final = """
 SELECT
-    (SELECT count(*) FROM target WHERE NOT has_data),
-    (SELECT count(*) FROM orders WHERE :order_id IS NULL AND id NOT IN (SELECT id FROM target)),
-    (SELECT count(*) FROM mural_entries WHERE order_id IN (SELECT id FROM target)),
-    (SELECT count(*) FROM order_tokens WHERE order_id IN (SELECT id FROM target)),
-    (SELECT count(*) FROM email_outbox WHERE order_id IN (SELECT id FROM target))
+    (SELECT count(*) FROM mural_entries WHERE order_id = ANY(%(ids)s)) AS mural_entries,
+    (SELECT count(*) FROM order_tokens WHERE order_id = ANY(%(ids)s)) AS order_tokens,
+    (SELECT count(*) FROM email_outbox WHERE order_id = ANY(%(ids)s)) AS emails
 """
 ERASE: Final = (
-    "DELETE FROM mural_entries WHERE order_id IN (SELECT id FROM target)",
-    "DELETE FROM order_tokens WHERE order_id IN (SELECT id FROM target)",
-    "DELETE FROM email_outbox WHERE order_id IN (SELECT id FROM target)",
+    "DELETE FROM mural_entries WHERE order_id = ANY(%(ids)s)",
+    "DELETE FROM order_tokens WHERE order_id = ANY(%(ids)s)",
+    "DELETE FROM email_outbox WHERE order_id = ANY(%(ids)s)",
     # A linha fica: um estorno em andamento não pode ser esquecido.
-    "UPDATE refund_requests SET reason = NULL, comment = NULL WHERE order_id IN (SELECT id FROM target)",
+    "UPDATE refund_requests SET reason = NULL, comment = NULL WHERE order_id = ANY(%(ids)s)",
     """
     UPDATE orders
     SET payer_name = NULL, payer_email = NULL, nickname = NULL, message = NULL, fingerprint = '',
         pix_qr_code = NULL, pix_copy_paste = NULL, pix_expires_at = NULL,
-        boleto_line = NULL, boleto_barcode = NULL, boleto_due_date = NULL, anonymized_at = :now
-    WHERE anonymized_at IS NULL AND id IN (SELECT id FROM target)
+        boleto_line = NULL, boleto_barcode = NULL, boleto_due_date = NULL, anonymized_at = %(now)s
+    WHERE anonymized_at IS NULL AND id = ANY(%(ids)s)
     """,
     # Também nos anonimizados antes: o código só fica enquanto houver parcela a criar com ele.
     """
-    UPDATE orders
-    SET pix_auto_customer_id = NULL
-    WHERE pix_auto_customer_id IS NOT NULL AND id IN (SELECT id FROM target)
+    UPDATE pix_automatic_plans AS plan
+    SET customer_id = NULL
+    FROM orders
+    WHERE orders.id = plan.order_id AND plan.customer_id IS NOT NULL AND plan.order_id = ANY(%(ids)s)
       AND NOT (
-          status = 'paid' AND pix_auto_status IS 'active'
-          AND EXISTS (SELECT 1 FROM order_installments WHERE order_id = orders.id AND status = 'scheduled')
+          orders.status = 'paid' AND plan.status = 'active'
+          AND EXISTS (
+              SELECT 1 FROM pix_automatic_installments AS installment
+              WHERE installment.order_id = plan.order_id AND installment.status = 'scheduled'
+          )
       )
     """,
 )
 
 
 class PurgeError(Exception):
-    """Falha prevista, com mensagem sem dado pessoal."""
+    """Falha prevista, com mensagem sem dado pessoal nem senha."""
 
     def __init__(self, message: str, exit_code: int = EXIT_ERROR) -> None:
         """Guarda o código de saída junto da mensagem."""
@@ -131,11 +151,28 @@ class PurgeError(Exception):
 class Arguments(argparse.Namespace):
     """Argumentos da linha de comando, com tipos."""
 
-    db: Path = DEFAULT_DATABASE
     order: UUID | None = None
     dry_run: bool = False
     force_before_deadline: bool = False
     include_pending: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Order:
+    """O que decide se um pedido entra no expurgo."""
+
+    id: UUID
+    status: str
+    is_erased: bool
+
+
+@dataclass(frozen=True, slots=True)
+class Related:
+    """Quantas linhas ligadas aos pedidos saem inteiras."""
+
+    mural_entries: int
+    order_tokens: int
+    emails: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,76 +182,116 @@ class Report:
     by_status: dict[str, int]
     already_erased: int
     pending_left: int
-    mural_entries: int
-    order_tokens: int
-    emails: int
+    related: Related
 
     def lines(self) -> list[str]:
         """Uma contagem por linha, para ler no terminal e guardar."""
         details = ", ".join(f"{STATUS_LABELS.get(status, status)}: {total}" for status, total in self.by_status.items())
         return [
             f"  pedidos com dados pessoais: {sum(self.by_status.values())}" + (f" ({details})" if details else ""),
-            f"  recados no mural: {self.mural_entries}",
-            f"  credenciais de acompanhamento: {self.order_tokens}",
-            f"  registros de e-mail: {self.emails}",
+            f"  recados no mural: {self.related.mural_entries}",
+            f"  credenciais de acompanhamento: {self.related.order_tokens}",
+            f"  registros de e-mail: {self.related.emails}",
             f"  pedidos anonimizados antes: {self.already_erased}",
             f"  pedidos à espera de pagamento, mantidos: {self.pending_left}",
         ]
 
 
-def fetch(connection: sqlite3.Connection, sql: str, parameters: dict[str, object] | None = None) -> list[Row]:
-    """Executa e lê até o fim: um cursor aberto impediria o COMMIT e o VACUUM."""
-    return cast("list[Row]", connection.execute(sql, parameters or {}).fetchall())
+def error_name(exc: psycopg.Error) -> str:
+    """Só nomes e códigos: a mensagem de um comando recusado pode repetir a linha inteira, com nome e e-mail."""
+    parts = (type(exc).__name__, exc.sqlstate, exc.diag.table_name, exc.diag.constraint_name)
+    return " ".join(part for part in parts if part)
 
 
-def as_count(value: object) -> int:
-    """Estreita uma contagem lida do SQLite."""
-    if not isinstance(value, int):
-        message = "O banco devolveu uma contagem que não é número. Nada foi alterado."
-        raise PurgeError(message)
-    return value
-
-
-def error_name(exc: Exception) -> str:
-    """Só o nome do erro: a mensagem do SQLite pode trazer valores."""
-    name: object = getattr(exc, "sqlite_errorname", None)
-    return name if isinstance(name, str) else type(exc).__name__
-
-
-def connect(path: Path) -> sqlite3.Connection:
-    """Abre um banco que já existe. Nunca cria um novo."""
-    if not path.is_file() or path.stat().st_size == 0:
-        message = f"Banco inexistente ou vazio: {path}"
-        raise PurgeError(message, EXIT_NO_DATABASE)
-    # isolation_level=None: BEGIN e COMMIT são nossos.
-    return sqlite3.connect(f"{path.resolve().as_uri()}?mode=rw", uri=True, isolation_level=None)
-
-
-def prepare(connection: sqlite3.Connection) -> None:
-    """Ajusta a conexão e confere se o banco tem as colunas que o expurgo usa."""
-    for setting in (
-        f"busy_timeout = {BUSY_TIMEOUT_MS}",
-        "foreign_keys = ON",
-        "secure_delete = ON",
-        "temp_store = MEMORY",  # o /tmp do container tem só 16 MB
-    ):
-        _ = fetch(connection, f"PRAGMA {setting}")
-    columns = {column[1] for column in fetch(connection, "PRAGMA table_info(orders)")}
-    for column, migration in REQUIRED_COLUMNS:
-        if column not in columns:
-            message = (
-                f"O banco ainda não tem a migração {migration}. Suba antes a versão atual do site. Nada foi alterado."
+def translate(exc: psycopg.Error) -> PurgeError:
+    """Diz o que fazer com um erro que veio antes do COMMIT, quando nada mudou ainda."""
+    match exc:
+        case errors.LockNotAvailable():
+            return PurgeError(
+                f"Um dos pedidos está em uso há mais de {LOCK_TIMEOUT}. Nada foi alterado. "
+                "Rode de novo em um minuto. Se repetir, feche as outras sessões abertas no banco."
             )
-            raise PurgeError(message)
+        case errors.QueryCanceled():
+            return PurgeError(
+                f"O banco demorou mais de {STATEMENT_TIMEOUT} em um comando. Nada foi alterado. "
+                "Rode de novo quando ele estiver menos ocupado."
+            )
+        case errors.UndefinedTable() | errors.UndefinedColumn():
+            return PurgeError(
+                "O banco não tem as tabelas que este script conhece. Suba antes a versão atual do site. "
+                "Nada foi alterado.",
+                EXIT_NO_DATABASE,
+            )
+        case _:
+            return PurgeError(f"erro no banco ({error_name(exc)}). Nada foi alterado.")
 
 
-def select_target(connection: sqlite3.Connection, args: Arguments) -> Report:
-    """Marca os pedidos alcançados e conta o que há neles, sem alterar o banco."""
-    order_id = None if args.order is None else str(args.order)
-    parameters: dict[str, object] = {"order_id": order_id, "include_pending": args.include_pending}
-    _ = fetch(connection, SELECT_TARGET, parameters)
-    if order_id is not None and not fetch(connection, "SELECT 1 FROM target"):
-        if fetch(connection, "SELECT 1 FROM orders WHERE id = :order_id", parameters):
+def connection_string() -> str:
+    """Lê o endereço do banco na variável de ambiente e o completa com os padrões do script."""
+    url = os.environ.get(URL_VARIABLE)
+    if not url:
+        message = f"Falta a variável {URL_VARIABLE}, que o container do backend já tem. Nada foi alterado."
+        raise PurgeError(message, EXIT_NO_DATABASE)
+    message = (
+        f"{URL_VARIABLE} não é uma URL do PostgreSQL. Na senha, troque os caracteres especiais: %40 no lugar de @. "
+        "Nada foi alterado."
+    )
+    try:
+        given = conninfo_to_dict(url)
+    except psycopg.ProgrammingError:
+        raise PurgeError(message, EXIT_NO_DATABASE) from None
+    # Com um "@" ou uma "/" soltos, o resto da senha vira endereço, e o erro da conexão o mostraria.
+    if any("@" in str(value) for name, value in given.items() if name not in {"user", "password"}):
+        raise PurgeError(message, EXIT_NO_DATABASE)
+    return make_conninfo("", **(CONNECTION_DEFAULTS | given))
+
+
+def connect() -> psycopg.Connection:
+    """Abre a conexão. O motivo de uma falha pode aparecer: ele traz endereço e usuário, mas não a senha."""
+    conninfo = connection_string()
+    try:
+        return psycopg.connect(conninfo)
+    except psycopg.Error as exc:
+        message = f"Sem acesso ao banco. Nada foi alterado. {' '.join(str(exc).split())}"
+        raise PurgeError(message, EXIT_NO_DATABASE) from None
+
+
+def commit(connection: psycopg.Connection) -> None:
+    """Confirma. Só aqui uma falha deixa dúvida: a resposta pode se perder depois de o banco gravar."""
+    try:
+        connection.commit()
+    except psycopg.Error as exc:
+        message = (
+            f"A confirmação falhou ({error_name(exc)}), e não dá para saber se os dados saíram. "
+            "Rode o mesmo comando de novo."
+        )
+        raise PurgeError(message) from None
+
+
+def fetch[T](
+    connection: psycopg.Connection, kind: type[T], sql: LiteralString, parameters: Mapping[str, object]
+) -> list[T]:
+    """Lê cada linha como um objeto, pelos nomes das colunas."""
+    return connection.cursor(row_factory=class_row(kind)).execute(sql, parameters).fetchall()
+
+
+def find_orders(connection: psycopg.Connection, args: Arguments) -> list[Order]:
+    """Busca os pedidos e os trava, do menor código para o maior. A simulação não trava nenhum.
+
+    A trava pode demorar, e nesse tempo chegam pedidos novos: a busca se repete até não achar mais nenhum.
+    """
+    sql = SELECT_ORDERS if args.dry_run else f"{SELECT_ORDERS} FOR UPDATE"
+    found: list[Order] = []
+    while (latest := fetch(connection, Order, sql, {"order_id": args.order})) != found:
+        found = latest
+    return found
+
+
+def select_reached(args: Arguments, found: list[Order]) -> list[Order]:
+    """Separa os que o expurgo alcança. Os já anonimizados entram, para que nada ligado a eles sobre."""
+    reached = [order for order in found if args.include_pending or order.status != "pending" or order.is_erased]
+    if args.order is not None and not reached:
+        if found:
             message = (
                 "Este pedido ainda espera pagamento. Nada foi alterado. "
                 "Tente de novo quando ele for pago, recusado ou vencer."
@@ -222,16 +299,30 @@ def select_target(connection: sqlite3.Connection, args: Arguments) -> Report:
             raise PurgeError(message, EXIT_PENDING)
         message = "Pedido não encontrado. Nada foi alterado. Confira o código."
         raise PurgeError(message, EXIT_ORDER_NOT_FOUND)
-    already_erased, pending_left, mural_entries, order_tokens, emails = map(
-        as_count, fetch(connection, COUNT_RELATED, parameters)[0]
-    )
+    return reached
+
+
+def erase(connection: psycopg.Connection, args: Arguments, moment: datetime) -> Report:
+    """Trava, conta e apaga, sem confirmar.
+
+    A simulação conta e só pede ao banco o plano de cada comando: se faltar uma coluna ou permissão, ela já acusa.
+    """
+    connection.read_only = args.dry_run
+    # READ COMMITTED: cada comando vê também o que foi gravado durante a espera pelas travas.
+    connection.isolation_level = IsolationLevel.REPEATABLE_READ if args.dry_run else IsolationLevel.READ_COMMITTED
+    limits = {"lock": LOCK_TIMEOUT, "statement": STATEMENT_TIMEOUT, "idle": IDLE_TIMEOUT}
+    _ = connection.execute(SET_LIMITS, limits)
+    found = find_orders(connection, args)
+    reached = select_reached(args, found)
+    parameters = {"ids": [order.id for order in reached], "now": moment}
+    (related,) = fetch(connection, Related, COUNT_RELATED, parameters)
+    for statement in ERASE:
+        _ = connection.execute(f"EXPLAIN {statement}" if args.dry_run else statement, parameters)
     return Report(
-        by_status={str(status): as_count(total) for status, total in fetch(connection, COUNT_BY_STATUS)},
-        already_erased=already_erased,
-        pending_left=pending_left,
-        mural_entries=mural_entries,
-        order_tokens=order_tokens,
-        emails=emails,
+        by_status=Counter(sorted(order.status for order in reached if not order.is_erased)),
+        already_erased=sum(order.is_erased for order in reached),
+        pending_left=len(found) - len(reached),
+        related=related,
     )
 
 
@@ -241,52 +332,24 @@ def is_early(args: Arguments, moment: datetime) -> bool:
 
 
 def purge(args: Arguments, moment: datetime) -> Report:
-    """Apaga em uma transação só e depois limpa o arquivo. Na simulação, apenas conta."""
+    """Confere o prazo e faz tudo em uma transação só."""
     if is_early(args, moment) and not args.dry_run and not args.force_before_deadline:
         message = f"{EARLY_NOTICE} Nada foi alterado. Para antecipar, use --force-before-deadline."
         raise PurgeError(message, EXIT_BEFORE_DEADLINE)
-    with closing(connect(args.db)) as connection:
-        prepare(connection)
-        _ = fetch(connection, "BEGIN" if args.dry_run else "BEGIN IMMEDIATE")
+    # Fechar a conexão sem COMMIT desfaz tudo.
+    with closing(connect()) as connection:
         try:
-            report = select_target(connection, args)
-            if not args.dry_run:
-                for statement in ERASE:
-                    _ = fetch(connection, statement, {"now": moment.isoformat(timespec="microseconds")})
-            _ = fetch(connection, "ROLLBACK" if args.dry_run else "COMMIT")
-        except BaseException:
-            if connection.in_transaction:
-                _ = fetch(connection, "ROLLBACK")
-            raise
+            report = erase(connection, args, moment)
+        except psycopg.Error as exc:
+            raise translate(exc) from None
         if not args.dry_run:
-            clean_file(connection)
+            commit(connection)
     return report
-
-
-def clean_file(connection: sqlite3.Connection) -> None:
-    """Tira do arquivo o que as tabelas já não mostram: páginas livres e o conteúdo antigo do -wal.
-
-    Roda mesmo sem nada a apagar: o site deixa sobras, e uma execução anterior pode ter parado aqui.
-    """
-    try:
-        # Antes também: se faltar memória para o VACUUM, pelo menos o WAL já não tem os dados apagados.
-        _ = fetch(connection, "PRAGMA wal_checkpoint(TRUNCATE)")
-        _ = fetch(connection, "VACUUM")
-        reason = "banco em uso" if fetch(connection, "PRAGMA wal_checkpoint(TRUNCATE)")[0][0] else ""
-    except sqlite3.Error as exc:
-        reason = error_name(exc)
-    if reason:
-        message = (
-            f"Os dados já saíram das tabelas, mas o arquivo do banco ainda pode ter restos deles ({reason}). "
-            "Rode o mesmo comando de novo."
-        )
-        raise PurgeError(message)
 
 
 def parse_arguments(argv: Sequence[str] | None) -> Arguments:
     """Lê a linha de comando."""
     parser = argparse.ArgumentParser(prog="lgpd_purge.py", description="Apaga os dados pessoais dos pedidos (LGPD).")
-    _ = parser.add_argument("--db", type=Path, help=f"arquivo do SQLite (padrão: {DEFAULT_DATABASE})")
     _ = parser.add_argument("--order", type=UUID, metavar="CODIGO", help="só este pedido, em qualquer data")
     _ = parser.add_argument("--dry-run", action="store_true", help="só conta, sem alterar nada")
     _ = parser.add_argument(
@@ -311,9 +374,6 @@ def main(argv: Sequence[str] | None = None, now: datetime | None = None) -> int:
     except PurgeError as exc:
         _ = sys.stderr.write(f"lgpd_purge: {exc}\n")
         return exc.exit_code
-    except (sqlite3.Error, OSError) as exc:
-        _ = sys.stderr.write(f"lgpd_purge: erro no banco ({error_name(exc)}). Nada foi alterado.\n")
-        return EXIT_ERROR
 
     scope = "todos os pedidos" if args.order is None else f"pedido {args.order}"
     result = "simulação, nada foi alterado" if args.dry_run else "dados pessoais apagados"

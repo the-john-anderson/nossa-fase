@@ -15,7 +15,7 @@ def main() -> None:
         "app.main:app",
         host=settings.host,
         port=settings.port,
-        # Um só processo: SQLite, limites por IP e avisos do SSE vivem na memória dele.
+        # Um só processo: os limites por IP, as travas por pedido e os avisos do SSE vivem na memória dele.
         workers=1,
         access_log=False,
         server_header=False,

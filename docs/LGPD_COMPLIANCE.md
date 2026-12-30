@@ -9,10 +9,10 @@ pessoais, por quê, e o que vocês precisam fazer com as próprias mãos.
 
 | Referência | Valor |
 | --- | --- |
-| Versão da Política e dos Termos | `2026-12-28` |
+| Versão da Política e dos Termos | `2026-12-30` |
 | Dados pessoais no site | até **25/11/2027**, 180 dias depois da festa. Só o código do cliente no Asaas pode passar disso, enquanto houver parcela do Pix Automático por criar (seção 4) |
 | Pedido que não foi pago | apagado por inteiro em 30 dias; o código Pix e a linha do boleto, assim que o pedido é pago, recusado ou vence |
-| Backups | 30 dias, no servidor e fora dele |
+| Backups | 30 dias, na Azure. Ela pode levar até 3 dias a mais para apagar os arquivos, já sem dar para restaurar deles |
 | Quem responde (controlador) | John Anderson Ferreira Pereira, por e-mail e WhatsApp. O padrão fica no `define` de `frontend/angular.json`; `LEGAL_CONTROLLER_NAME`, `LEGAL_CONTACT_EMAIL`, `LEGAL_CONTACT_PHONE` e `LEGAL_CONTROLLER_DOCUMENT` no `.env` têm prioridade |
 
 Mudou o que o site coleta, para quem envia ou por quanto tempo guarda? No mesmo PR, mude `/privacidade`, este
@@ -53,9 +53,10 @@ Registro simplificado, para apresentar à ANPD se ela pedir. Os titulares são o
 | **Aceite** | Versão, data e hora | Provar o que foi aceito | Art. 7º, VI | Azure | Fica com o pedido, sem o nome depois do expurgo | Gravado pelo servidor |
 | **Segurança** | IP | Conter ataque e excesso de pedidos | Art. 7º, IX (seção 3) | Cloudflare | No servidor, minutos em memória | Logs do site sem IP nem navegador |
 | **Painel** | E-mail dos noivos | Controlar quem entra | Art. 7º, VI | Cloudflare Access | Logs rotativos: 5 arquivos de 10 MB por serviço | Login na Cloudflare e lista de e-mails na API |
-| **Backup** | Cópia do banco | Não perder os pedidos | Art. 7º, IX (seção 3) | Azure | 30 dias | Container sem rede; cópia externa criptografada |
+| **Backup** | Cópia do banco | Não perder os pedidos | Art. 7º, IX (seção 3) | Azure | 30 dias | Feito e criptografado pela Azure; não dá para baixar, só restaurar com a conta de vocês |
 
-O servidor, o banco e os backups automáticos ficam na Azure, em São Paulo.
+O servidor, o banco (PostgreSQL gerenciado) e os backups automáticos ficam na Azure, em São Paulo. A conexão entre o
+servidor e o banco é criptografada: sem isso, o site não sobe em produção.
 
 ## 3. Legítimo interesse: a avaliação (art. 10)
 
@@ -65,8 +66,8 @@ Usado só na segurança, na prevenção a fraude e no backup. Segue as fases do 
 | --- | --- | --- |
 | **Finalidade** | Barrar ataques e teste de cartões roubados, que prejudicam os convidados e o site | Recuperar pedidos pagos depois de uma falha |
 | **Necessidade** | Sem IP não há como limitar abuso. Fica em memória, por até 10 minutos, e não vai para o banco nem para os logs | A cópia é do banco inteiro, mas o banco já não tem CPF nem cartão. 30 dias bastam para notar um erro |
-| **Balanceamento** | Quem paga pela internet espera essa proteção. Não há perfil nem outro uso | Quem deu um presente espera que o registro não se perca. O risco é a cópia vazar |
-| **Salvaguardas** | Aviso em `/privacidade`; revisão humana de quem for barrado por engano | Container sem rede, criptografia fora do servidor, exclusão em 30 dias, exclusões refeitas ao restaurar |
+| **Balanceamento** | Quem paga pela internet espera essa proteção. Não há perfil nem outro uso | Quem deu um presente espera que o registro não se perca. O risco é alguém entrar na conta da Azure e restaurar uma cópia |
+| **Salvaguardas** | Aviso em `/privacidade`; revisão humana de quem for barrado por engano | Criptografia da Azure, conta com verificação em duas etapas, exclusão em 30 dias, exclusões refeitas ao restaurar |
 
 Conclusão: os dois usos cabem no legítimo interesse, enquanto essas salvaguardas existirem.
 
@@ -86,44 +87,65 @@ dados: o pedido veio do e-mail do pagamento, ou ela sabe o código do pedido. Nu
 | **Devolver o dinheiro** | Não é um pedido da LGPD: indicar o formulário `/devolucao`. No cartão, com um ou dois, o estorno é automático; no Pix e no boleto, vocês decidem e estornam no painel do Asaas. No Pix Automático, o convidado pode cancelar as parcelas futuras direto no aplicativo do banco quando quiser; para devolver as já pagas, vocês estornam cada uma no painel do Asaas, e o site cancela a autorização quando todas voltam. Havendo parcela para vencer, cancelem antes no `/admin` |
 | **Opor-se ou pedir revisão** (art. 18, § 2º, e art. 20) | Ler o caso e responder com o motivo |
 
-Todos os pedidos de um e-mail, no servidor:
+Os comandos abaixo são para colar no `psql`, que o comando `banco` abre no servidor
+([`DEPLOY.md`](DEPLOY.md#abrir-o-banco)). O primeiro traz todos os pedidos de um e-mail, um campo por linha, com os
+horários em UTC:
 
-```bash
-docker compose exec -T backup sqlite3 -json /data/nossafase.db "
-  SELECT id, status, method, installments, (gifts_cents + immortal_cents) / 100.0 AS total, created_at, paid_at,
-         payer_name, payer_email, nickname, message, boleto_line, boleto_due_date, privacy_version, privacy_accepted_at,
-         (SELECT group_concat(printf('%.2f em %dx', c.amount_cents / 100.0, c.installments), ' + ')
-          FROM order_cards AS c WHERE c.order_id = orders.id) AS cards,
-         pix_auto_auth_id, pix_auto_status, pix_auto_conciliation_id, pix_auto_customer_id,
-         pix_auto_cancellation_reason, pix_auto_start_date, pix_auto_finish_date,
-         pix_auto_first_cents / 100.0 AS pix_auto_first, pix_auto_installment_cents / 100.0 AS pix_auto_installment,
-         (SELECT group_concat(printf('%d: %.2f, vence %s, %s%s', i.number, i.amount_cents / 100.0, i.due_date, i.status,
-                                     coalesce(', paga em ' || i.paid_at, '')), ' | ')
-          FROM order_installments AS i WHERE i.order_id = orders.id) AS parcelas,
-         r.reason, r.comment, r.requested_at
-  FROM orders LEFT JOIN refund_requests AS r ON r.order_id = orders.id WHERE lower(payer_email) = lower('CONVIDADO@EXEMPLO.COM')"
+```sql
+SELECT o.id AS pedido, o.status, o.method, o.installments,
+       round((o.gifts_cents + o.immortal_cents) / 100.0, 2) AS total, o.created_at, o.paid_at, o.payer_name,
+       o.payer_email, o.nickname, o.message, o.privacy_version, o.privacy_accepted_at, o.pix_copy_paste, o.boleto_line,
+       o.boleto_due_date, coalesce(o.gateway_installment_id, o.gateway_payment_id) AS cobranca,
+       (SELECT string_agg(format('%s: %s', l.item_name, round(l.amount_cents / 100.0, 2)), ' | ' ORDER BY l.position)
+        FROM order_lines AS l WHERE l.order_id = o.id) AS presentes,
+       (SELECT string_agg(format('%s em %sx, %s', round(c.amount_cents / 100.0, 2), c.installments,
+                                 coalesce(c.installment_id, c.payment_id)), ' | ' ORDER BY c.position)
+        FROM order_cards AS c WHERE c.order_id = o.id) AS cartoes,
+       p.status AS pix_automatico, p.authorization_id, p.conciliation_id, p.customer_id, p.cancellation_reason,
+       p.start_date, p.finish_date,
+       (SELECT string_agg(format('%s: %s, vence %s, %s%s', i.number, round(i.amount_cents / 100.0, 2), i.due_date,
+                                 i.status, ', paga em ' || i.paid_at), ' | ' ORDER BY i.number)
+        FROM pix_automatic_installments AS i WHERE i.order_id = o.id) AS parcelas,
+       r.reason, r.comment, r.requested_at
+FROM orders AS o
+LEFT JOIN pix_automatic_plans AS p ON p.order_id = o.id
+LEFT JOIN refund_requests AS r ON r.order_id = o.id
+WHERE lower(o.payer_email) = lower('CONVIDADO@EXEMPLO.COM')
+ORDER BY o.created_at \gx
 ```
 
-Corrigir um dado (apóstrofo no nome se escreve dobrado, como em `D''Ávila`):
+O segundo corrige um dado. Apóstrofo no nome se escreve dobrado, como em `D''Ávila`. A resposta precisa ser `UPDATE 1`:
+`UPDATE 0` quer dizer que o código está errado ou que os dados do pedido já foram apagados.
 
-```bash
-docker compose exec -T backup sqlite3 /data/nossafase.db "
-  UPDATE orders SET payer_name = 'NOME CERTO' WHERE id = 'CODIGO-DO-PEDIDO' AND anonymized_at IS NULL"
+```sql
+UPDATE orders SET payer_name = 'NOME CERTO' WHERE id = 'CODIGO-DO-PEDIDO' AND anonymized_at IS NULL;
 ```
 
-**O que o botão de apagar faz.** Saem nome, e-mail, apelido, recado, entrada no mural, código Pix, boleto, código do
-cliente no Asaas, assinatura do envio, credencial de acompanhamento, fila de e-mails e motivo e comentário da devolução.
-Ficam presentes, valores (e, com dois cartões, o valor e as parcelas de cada um; no Pix Automático, o cronograma de
-parcelas), datas, aceite, situação da devolução e o código das cobranças ou da autorização. Pelo código, quem tem a senha
-do Asaas ainda acha o pagador lá: por isso `/privacidade` diz isso em vez de prometer anonimato completo. Pedido à espera
-de pagamento não pode ser apagado; esperem ele ser pago, recusado ou vencer.
+**O que o botão de apagar faz.** Saem das tabelas, na hora: nome, e-mail, apelido, recado, entrada no mural, código Pix,
+boleto, código do cliente no Asaas, assinatura do envio, credencial de acompanhamento, fila de e-mails e motivo e
+comentário da devolução. Ficam presentes, valores (e, com dois cartões, o valor e as parcelas de cada um; no Pix
+Automático, o cronograma de parcelas), datas, aceite, situação da devolução e o código das cobranças ou da autorização.
+Pelo código, quem tem a senha do Asaas ainda acha o pagador lá: por isso `/privacidade` diz isso em vez de prometer
+anonimato completo. Pedido à espera de pagamento não pode ser apagado; esperem ele ser pago, recusado ou vencer.
 
-**A exceção do Pix Automático.** O código do cliente no Asaas (`pix_auto_customer_id`) fica no banco enquanto três coisas
-forem verdade: o pedido está pago, a autorização está ativa e ainda há parcela por criar. Sem ele não dá para cobrar as
-parcelas que o próprio convidado autorizou: a finalidade ainda não acabou (art. 15, I, com o art. 7º, V). Ele some
-sozinho quando a última parcela é criada ou a autorização acaba, e não identifica ninguém fora do Asaas. A regra é a
-mesma no expurgo geral. Se o convidado quiser que o código saia já, cancelem a autorização no `/admin`, ou ele mesmo a
-cancela no aplicativo do banco. Isso encerra as cobranças.
+**O que o botão não alcança.** O dado sai do site, mas ainda existe por um tempo em dois lugares:
+
+- **nos backups da Azure**, de onde pode ser restaurado por até 30 dias. Não dá para apagar um pedido de dentro deles;
+- **nas sobras internas do banco**: a versão antiga da linha, que o site não mostra. O esquema desliga as amostras do
+  planejador (`STATISTICS 0`) nas colunas pessoais, então elas nunca entram em `pg_stats`, e ajusta o autovacuum para
+  limpar versões antigas mesmo em tabelas pequenas. No disco, que a Azure criptografa, os bytes só somem quando o espaço
+  é reaproveitado. Para adiantar a limpeza, colem isto no `psql`:
+
+  ```sql
+  VACUUM (ANALYZE) orders, refund_requests, pix_automatic_plans, order_tokens;
+  ```
+
+**A exceção do Pix Automático.** O código do cliente no Asaas (`pix_automatic_plans.customer_id`) fica no banco enquanto
+três coisas forem verdade: o pedido está pago, a autorização está ativa e ainda há parcela por criar. Sem ele não dá
+para cobrar as parcelas que o próprio convidado autorizou: a finalidade ainda não acabou (art. 15, I, com o art. 7º, V).
+Ele some sozinho quando a última parcela é criada ou a autorização acaba, e não identifica ninguém fora do Asaas. A
+regra é a mesma no expurgo geral. Se o convidado quiser que o código saia já, cancelem a autorização no `/admin`, ou ele
+mesmo a cancela no aplicativo do banco. Isso encerra as cobranças.
 
 ### Lista de exclusões
 
@@ -132,10 +154,12 @@ A cada exclusão:
 
 1. usem o botão e anotem na lista;
 2. apaguem da caixa de e-mail o aviso daquele presente;
-3. respondam ao convidado que os backups levam até 30 dias para sumir e que o Asaas guarda os registros dele por lei.
+3. respondam ao convidado que o dado ainda fica nos backups por até 33 dias, sem uso (30 de prazo e até 3 para a Azure
+   apagar os arquivos), e que o Asaas guarda os registros dele por lei.
 
 A lista serve para refazer as exclusões quando um backup for restaurado
-([`DEPLOY.md`, seção 8](DEPLOY.md#restaurar)). Sem ela, os dados voltariam sem ninguém perceber.
+([`DEPLOY.md`, seção 8](DEPLOY.md#restaurar)). Sem ela, os dados voltariam sem ninguém perceber. Restaurar cria outro
+servidor de banco: depois de conferir o novo, apaguem o antigo, que também tem os dados de todos.
 
 ## 5. Dados que saem do Brasil (art. 33)
 
@@ -143,7 +167,7 @@ A lista serve para refazer as exclusões quando um backup for restaurado
 | --- | --- | --- |
 | **Resend** | Estados Unidos, seja qual for a região de envio escolhida | Guarda mensagens e registros por 30 dias. Declara que não assina as cláusulas-padrão do Brasil. **Desligar Open Tracking e Click Tracking** no domínio no painel do Resend antes da produção, para evitar pixel de abertura e reescrita de links (`/devolucao#<id>`, `/privacidade`) via `resend-clicks.com` |
 | **Cloudflare** | Rede mundial, registros nos EUA e na União Europeia | O contrato de tratamento de dados não traz as cláusulas da ANPD |
-| **Azure** | São Paulo | Se o contrato traz as cláusulas da ANPD: **confirmar** |
+| **Azure** | São Paulo | Se o contrato traz as cláusulas da ANPD: **confirmar**. O backup com redundância geográfica precisa ficar **desligado**: ele guardaria uma cópia nos Estados Unidos, o que `/privacidade` não diz |
 | **Asaas** | Brasil | O site do Asaas recusou a consulta automática. Ler a política de privacidade e o contrato no painel e **confirmar** se há fornecedor no exterior |
 
 **Em que nos apoiamos.** A transferência é necessária para atender ao pedido do próprio convidado (art. 33, IX, com o
@@ -154,6 +178,10 @@ adequação de 2026 (Resolução CD/ANPD 32/2026) cobre a União Europeia, não 
 **Ponto fraco.** Para o aviso aos noivos, e não só para o recibo, "necessário para o contrato" é uma leitura
 defensável, mas não testada. Um serviço de e-mail com servidores no Brasil eliminaria a dúvida. **Confirmar** se vale
 a troca.
+
+**Assistentes de IA.** O que um assistente lê no banco vai para a empresa que o opera, em geral fora do Brasil. O acesso
+de leitura descrito em [`DATABASE.md`](DATABASE.md#produção-só-leitura-e-sem-as-colunas-pessoais) não mostra nome,
+e-mail, apelido nem recado. Liberar essas colunas seria um compartilhamento novo, que a Política teria de contar antes.
 
 ## 6. Cartão e PCI DSS
 
@@ -175,13 +203,15 @@ quatro últimos dígitos. A tabela dos dois cartões (`order_cards`) não tem ne
 
 ## 7. Se houver um incidente de segurança
 
-Incidente é acesso indevido, vazamento, perda ou alteração de dados pessoais: chave exposta, notebook com backup
-roubado, servidor invadido, e-mail mandado para a pessoa errada.
+Incidente é acesso indevido, vazamento, perda ou alteração de dados pessoais: chave ou senha do banco exposta, conta da
+Azure ou servidor invadidos, e-mail mandado para a pessoa errada.
 
-1. **Conter, na hora.** Revogar as chaves no Asaas, no Resend e na Cloudflare. Servidor suspeito: desligar o túnel,
-   sem apagar nada. Anotar a hora em que souberam.
+1. **Conter, na hora.** Revogar as chaves no Asaas, no Resend e na Cloudflare e trocar as senhas do banco
+   ([`DEPLOY.md`, seção 10](DEPLOY.md#10-quando-algo-der-errado)). Servidor suspeito: desligar o túnel, sem apagar nada.
+   Anotar a hora em que souberam.
 2. **Avaliar.** O que vazou e de quem? O banco tem nome, e-mail, recado e valores. CPF e cartão não ficam nele, mas quem
-   controlou o servidor pode ter visto os que passaram naquele período.
+   controlou o servidor pode ter visto os que passaram naquele período. Quem entrou na conta da Azure pode ter
+   restaurado um backup, com o que vocês já tinham apagado nos últimos 30 dias.
 3. **Comunicar, se puder causar risco ou dano relevante** (art. 5º da Resolução 15/2024; dados financeiros e senhas
    contam).
 
@@ -194,8 +224,8 @@ roubado, servidor invadido, e-mail mandado para a pessoa errada.
    Na dúvida sobre o porte, usem o prazo curto. Digam o que aconteceu, quais dados, os riscos, o que já foi feito, o
    que a pessoa pode fazer e o contato.
 4. **Registrar.** Todo incidente, mesmo o que não precise ser comunicado, com guarda de pelo menos 5 anos (art. 10).
-5. **Voltar.** Trocar `NOSSAFASE_IDEMPOTENCY_SECRET`, `NOSSAFASE_ASAAS_WEBHOOK_TOKEN` e a chave SSH, reconstruir e só
-   então religar.
+5. **Voltar.** Pôr a senha nova em `NOSSAFASE_DATABASE_URL`, trocar `NOSSAFASE_IDEMPOTENCY_SECRET`,
+   `NOSSAFASE_ASAAS_WEBHOOK_TOKEN` e a chave SSH, reconstruir e só então religar.
 
 ## 8. Dinheiro, MEI e imposto: para conferir com o contador
 
@@ -261,21 +291,31 @@ Perguntem se o contador vê aí uma prestação de serviço.
 - [ ] Verificação em duas etapas no GitHub, na Azure, na Cloudflare, no Asaas, no Resend e nas caixas de e-mail do
       casal.
 - [ ] `/admin` e `/api/admin/summary` pedem login numa janela anônima.
+- [ ] Banco da Azure em `brazilsouth`, com `backupRetentionDays` em `30` e `geoRedundantBackup` em `Disabled`
+      ([`DEPLOY.md`, seção 8](DEPLOY.md#8-backup)). A redundância geográfica levaria uma cópia para os Estados Unidos e
+      só se escolhe ao criar o servidor: errou, crie outro.
+- [ ] `log_error_verbosity` do banco em `terse`, que o [`DEPLOY.md`](DEPLOY.md#banco-de-dados) ajusta ao criar e ao
+      restaurar o servidor. No padrão, quando o PostgreSQL recusa uma gravação, ele anota a linha inteira no próprio
+      registro, com nome, e-mail e recado.
 - [ ] Pedido de teste pago, estornado e apagado pelo botão do painel.
 - [ ] Nome que aparece na fatura do cartão conferido no teste, para o convidado reconhecer a cobrança.
-- [ ] Lista de exclusões criada, e lembretes na agenda: cópia semanal, faxina de cópias com 30 dias e **25/11/2027**.
+- [ ] Lista de exclusões criada, e **25/11/2027** na agenda dos dois.
 
 ### Enquanto o site estiver no ar
 
-- [ ] Toda semana: ler o canal de atendimento, o mural e a aba **Devoluções** do `/admin` (o prazo é de 15 dias), copiar o backup e apagar as cópias com mais de 30 dias.
+- [ ] Toda semana: ler o canal de atendimento, o mural e a aba **Devoluções** do `/admin` (o prazo é de 15 dias).
+- [ ] Cópia do banco feita à mão (`pg_dump`) não é obrigatória. Se fizerem uma, guardem criptografada e apaguem em até
+      30 dias, também da nuvem e da lixeira.
 - [ ] Mudou a Política de um jeito que atinge dados já recebidos: avisar por e-mail, antes, quem fez pedido. O site não
       manda esse aviso sozinho.
 
 ### Em 25/11/2027
 
 - [ ] Relatórios do Asaas baixados para o contador.
-- [ ] Expurgo rodado e backups trocados ([`DEPLOY.md`, seção 11](DEPLOY.md#11-apagar-os-dados-e-encerrar)).
-- [ ] Cópias fora do servidor e avisos de presente nas caixas de e-mail apagados.
+- [ ] Expurgo rodado ([`DEPLOY.md`, seção 11](DEPLOY.md#11-apagar-os-dados-e-encerrar)) e, em seguida, a limpeza das
+      sobras internas do banco (seção 4). Os backups com os dados antigos somem sozinhos até 28/12/2027.
+- [ ] Avisos de presente nas caixas de e-mail apagados. Também as cópias do banco feitas à mão e os servidores antigos
+      de alguma restauração, se houver.
 - [ ] Saída do script e lista de exclusões guardadas. Nenhuma das duas tem nome.
 - [ ] Ainda há parcela do Pix Automático por vencer? O site continua no ar até a última, sem os dados pessoais. Quem o
       desligar antes interrompe as cobranças.
@@ -285,10 +325,11 @@ Perguntem se o contador vê aí uma prestação de serviço.
 | O código faz | Vocês fazem |
 | --- | --- |
 | Não grava CPF, cartão, endereço, telefone nem IP | Responder ao canal em 15 dias |
-| Não publica nome completo nem valores | Apagar avisos na caixa de e-mail e cópias fora do servidor |
+| Não publica nome completo nem valores | Apagar avisos na caixa de e-mail e cópias do banco feitas à mão |
 | Recusa pedido sem o aceite da versão vigente | Rodar o expurgo em 25/11/2027 |
-| Apaga um pedido pelo painel, até dos bytes do arquivo | Refazer exclusões depois de restaurar um backup |
-| Apaga backups do servidor com mais de 30 dias | Avisar a ANPD e os convidados em caso de incidente |
+| Apaga um pedido das tabelas do banco, na hora, pelo painel | Refazer exclusões depois de restaurar um backup |
+| Só sobe em produção se a conexão com o banco for criptografada | Manter o backup da Azure em 30 dias, sem redundância geográfica |
+| Não leva para os logs os dados de uma gravação recusada pelo banco | Avisar a ANPD e os convidados em caso de incidente |
 | Falha o build se `/privacidade` não listar o que grava no navegador | Desligar Open Tracking e Click Tracking no domínio do Resend e rever textos e contratos quando algo mudar |
 
 ## Fontes
@@ -310,6 +351,9 @@ Consultadas em dezembro de 2026.
   dados](https://resend.com/legal/dpa)
 - Cloudflare: contrato de tratamento de dados v6.4 e
   [ofuscação de e-mail](https://developers.cloudflare.com/waf/tools/scrape-shield/email-address-obfuscation/)
+- Azure: [backup do PostgreSQL](https://learn.microsoft.com/azure/postgresql/backup-restore/concepts-backup-restore)
+  (prazo, criptografia e redundância) e [regiões](https://learn.microsoft.com/azure/reliability/regions-list) (o par da
+  Brazil South fica no Texas)
 
 Não conferido na fonte: política de privacidade do Asaas, a tese do STF sobre o art. 19 do Marco Civil (Tema 987) e as
 cláusulas brasileiras no contrato da Microsoft.

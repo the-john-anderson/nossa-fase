@@ -1,11 +1,12 @@
-"""Pedidos no SQLite, incluindo a transação única de cada evento de pagamento."""
+"""Pedidos no PostgreSQL, incluindo a transação única de cada evento de pagamento."""
 
-import json
 import logging
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, timedelta
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, LiteralString
 from uuid import UUID, uuid7
+
+from pydantic import BaseModel, ConfigDict, TypeAdapter
 
 from app.domain.models import (
     Charge,
@@ -21,19 +22,21 @@ from app.domain.models import (
     OutboxId,
     PaymentEvent,
     PixAutoAuthStatus,
+    PixAutomaticCharge,
+    PixAutomaticPlan,
     Reservation,
     UnconfirmedOrder,
 )
 from app.domain.money import to_cents
+from app.infra.db.order_rules import forget_customer, lock_order
 from app.infra.db.outbox import insert_email
-from app.infra.db.rows import CUSTOMER_IN_USE, fetch_all, fetch_orders, timestamp
+from app.infra.db.rows import fetch_all, fetch_orders
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
-    import aiosqlite
-
     from app.infra.db.database import Database
+    from app.infra.db.rows import Connection
 
 
 logger = logging.getLogger(__name__)
@@ -49,18 +52,37 @@ _WAITING: Final = "status = 'pending' AND anonymized_at IS NULL"
 # O e-mail do boleto sai antes de qualquer pagamento, para um endereço que ninguém conferiu.
 _BOLETO_EMAILS_PER_ADDRESS: Final = 3
 _BOLETO_EMAIL_WINDOW: Final = timedelta(days=1)
+# "boleto" em ASCII. O teto é do site inteiro: sem esta trava, dois pedidos ao mesmo tempo contariam a mesma vaga.
+_BOLETO_CAP_LOCK: Final = 0x626F6C65746F
 _PIX_AUTO_CODE_LIFE: Final = timedelta(days=1)
-# O código do cliente no gateway só sobrevive à anonimização enquanto ainda houver parcela a cobrar com ele.
-_FORGET_CUSTOMERS: Final = (
-    "UPDATE orders SET pix_auto_customer_id = NULL "  # noqa: S608
-    f"WHERE pix_auto_customer_id IS NOT NULL AND anonymized_at IS NOT NULL AND NOT ({CUSTOMER_IN_USE})"
-)
 _CANCEL_SCHEDULED: Final = (
-    "UPDATE order_installments SET status = 'cancelled' WHERE order_id = :id AND status = 'scheduled'"
+    "UPDATE pix_automatic_installments SET status = 'cancelled' WHERE order_id = %(id)s AND status = 'scheduled'"
 )
+_JOIN_PLAN: Final = "JOIN pix_automatic_plans AS plan ON plan.order_id = orders.id "
+_OF_CUSTOMER: Final = f"{_JOIN_PLAN}WHERE plan.customer_id = %(value)s "
+_NEWEST: Final = "ORDER BY orders.created_at DESC LIMIT 1 FOR UPDATE OF orders"
+_PAID_WITH: Final = "SELECT order_id FROM pix_automatic_installments WHERE payment_id = %(value)s"
 
 
-class SqliteOrderRepository:
+class _UnconfirmedRow(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: UUID
+    idempotency_key: UUID
+
+
+class _InstallmentKey(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    order_id: UUID
+    number: int
+
+
+_unconfirmed: TypeAdapter[list[_UnconfirmedRow]] = TypeAdapter(list[_UnconfirmedRow])
+_installment_keys: TypeAdapter[list[_InstallmentKey]] = TypeAdapter(list[_InstallmentKey])
+
+
+class PostgresOrderRepository:
     """Quem tira o pedido da espera apaga o código Pix e o boleto, que não servem para mais nada."""
 
     def __init__(self, database: Database, *, boleto_emails_per_day: int) -> None:
@@ -68,57 +90,55 @@ class SqliteOrderRepository:
         self._boleto_emails_per_day: int = boleto_emails_per_day
 
     async def reserve(self, new_order: NewOrder) -> Reservation:
-        key = str(new_order.idempotency_key)
+        key = {"key": new_order.idempotency_key}
         async with self._database.transaction() as connection:
-            existing = await fetch_all(
-                connection, "SELECT id, fingerprint FROM orders WHERE idempotency_key = :key", {"key": key}
+            if await _insert_order(connection, new_order):
+                await _insert_token(connection, new_order.order.id, new_order.token_hash)
+                return Reservation(order=new_order.order, fingerprint=new_order.fingerprint, created=True)
+            # A chave já tem dono. Se era um envio simultâneo, o INSERT só voltou depois de ele terminar de gravar.
+            (existing,) = await fetch_all(
+                connection, "SELECT fingerprint FROM orders WHERE idempotency_key = %(key)s", key
             )
-            if existing:
-                orders = await fetch_orders(connection, "WHERE id = :id", {"id": str(existing[0]["id"])})
-                return Reservation(order=orders[0], fingerprint=str(existing[0]["fingerprint"]), created=False)
-            await _insert_order(connection, new_order)
-            await _insert_token(connection, new_order.order.id, new_order.token_hash)
-        return Reservation(order=new_order.order, fingerprint=new_order.fingerprint, created=True)
+            (order,) = await fetch_orders(connection, "WHERE idempotency_key = %(key)s", key)
+        return Reservation(order=order, fingerprint=str(existing["fingerprint"]), created=False)
 
     async def add_token(self, order_id: OrderId, token_hash: str) -> None:
         async with self._database.transaction() as connection:
             await _insert_token(connection, order_id, token_hash)
 
     async def token_hashes(self, order_id: OrderId) -> tuple[str, ...]:
-        async with self._database.read() as connection:
+        async with self._database.connection() as connection:
             rows = await fetch_all(
-                connection, "SELECT token_hash FROM order_tokens WHERE order_id = :id", {"id": str(order_id)}
+                connection, "SELECT token_hash FROM order_tokens WHERE order_id = %(id)s", {"id": order_id}
             )
         return tuple(str(row["token_hash"]) for row in rows)
 
     async def get(self, order_id: OrderId) -> Order | None:
-        async with self._database.read() as connection:
-            orders = await fetch_orders(connection, "WHERE id = :id", {"id": str(order_id)})
+        async with self._database.connection() as connection:
+            orders = await fetch_orders(connection, "WHERE id = %(id)s", {"id": order_id})
         return orders[0] if orders else None
 
     async def get_by_key(self, idempotency_key: UUID) -> Order | None:
-        async with self._database.read() as connection:
-            orders = await fetch_orders(connection, "WHERE idempotency_key = :key", {"key": str(idempotency_key)})
+        async with self._database.connection() as connection:
+            orders = await fetch_orders(connection, "WHERE idempotency_key = %(key)s", {"key": idempotency_key})
         return orders[0] if orders else None
 
     async def idempotency_key(self, order_id: OrderId) -> UUID | None:
-        async with self._database.read() as connection:
-            rows = await fetch_all(
-                connection, "SELECT idempotency_key FROM orders WHERE id = :id", {"id": str(order_id)}
-            )
+        async with self._database.connection() as connection:
+            rows = await fetch_all(connection, "SELECT idempotency_key FROM orders WHERE id = %(id)s", {"id": order_id})
         return UUID(str(rows[0]["idempotency_key"])) if rows else None
 
     async def get_status(self, order_id: OrderId) -> OrderStatus | None:
-        async with self._database.read() as connection:
-            rows = await fetch_all(connection, "SELECT status FROM orders WHERE id = :id", {"id": str(order_id)})
+        async with self._database.connection() as connection:
+            rows = await fetch_all(connection, "SELECT status FROM orders WHERE id = %(id)s", {"id": order_id})
         return OrderStatus(str(rows[0]["status"])) if rows else None
 
     async def claim_charge(self, order_id: OrderId) -> bool:
         async with self._database.transaction() as connection:
             cursor = await connection.execute(
-                "UPDATE orders SET charge_state = 'in_flight', charge_attempted_at = :now "
-                "WHERE id = :id AND charge_state = 'not_charged' AND status = 'pending'",
-                {"id": str(order_id), "now": timestamp(datetime.now(UTC))},
+                "UPDATE orders SET charge_state = 'in_flight', charge_attempted_at = %(now)s "
+                "WHERE id = %(id)s AND charge_state = 'not_charged' AND status = 'pending'",
+                {"id": order_id, "now": datetime.now(UTC)},
             )
             return cursor.rowcount == 1
 
@@ -127,57 +147,60 @@ class SqliteOrderRepository:
 
         Se o pedido foi pago ou anonimizado nesse meio-tempo, guarda só os identificadores, que servem à conciliação.
         """
-        pix_auto = charge.pix_automatic
         async with self._database.transaction() as connection:
             _ = await connection.execute(
-                "UPDATE orders SET charge_state = 'created', gateway_payment_id = :payment_id, "  # noqa: S608
-                "gateway_installment_id = :installment_id, "
-                f"pix_qr_code = CASE WHEN {_WAITING} THEN :qr_code END, "
-                f"pix_copy_paste = CASE WHEN {_WAITING} THEN :copy_paste END, "
-                f"pix_expires_at = CASE WHEN {_WAITING} THEN :expires_at END, "
-                f"boleto_line = CASE WHEN {_WAITING} THEN :boleto_line END, "
-                f"boleto_barcode = CASE WHEN {_WAITING} THEN :boleto_barcode END, "
-                f"boleto_due_date = CASE WHEN {_WAITING} THEN :boleto_due_date END, "
-                "pix_auto_auth_id = coalesce(:pix_auto_auth_id, pix_auto_auth_id), "
-                "pix_auto_conciliation_id = coalesce(:pix_auto_conciliation_id, pix_auto_conciliation_id), "
-                "pix_auto_customer_id = coalesce(:pix_auto_customer_id, pix_auto_customer_id), "
-                "pix_auto_start_date = coalesce(:pix_auto_start_date, pix_auto_start_date), "
-                "pix_auto_finish_date = coalesce(:pix_auto_finish_date, pix_auto_finish_date) "
-                "WHERE id = :id",
+                "UPDATE orders SET charge_state = 'created', gateway_payment_id = %(payment_id)s, "  # noqa: S608
+                "gateway_installment_id = %(installment_id)s, "
+                f"pix_qr_code = CASE WHEN {_WAITING} THEN %(qr_code)s END, "
+                f"pix_copy_paste = CASE WHEN {_WAITING} THEN %(copy_paste)s END, "
+                f"pix_expires_at = CASE WHEN {_WAITING} THEN %(expires_at)s::timestamptz END, "
+                f"boleto_line = CASE WHEN {_WAITING} THEN %(boleto_line)s END, "
+                f"boleto_barcode = CASE WHEN {_WAITING} THEN %(boleto_barcode)s END, "
+                f"boleto_due_date = CASE WHEN {_WAITING} THEN %(boleto_due_date)s::date END "
+                "WHERE id = %(id)s",
                 {
-                    "id": str(order_id),
+                    "id": order_id,
                     "payment_id": charge.payment_id,
                     "installment_id": charge.installment_id,
                     "qr_code": charge.pix.qr_code_base64 if charge.pix else None,
                     "copy_paste": charge.pix.copy_paste if charge.pix else None,
-                    "expires_at": timestamp(charge.pix.expires_at) if charge.pix else None,
+                    "expires_at": charge.pix.expires_at if charge.pix else None,
                     "boleto_line": charge.boleto.digitable_line if charge.boleto else None,
                     "boleto_barcode": charge.boleto.barcode if charge.boleto else None,
-                    "boleto_due_date": charge.boleto.due_date.isoformat() if charge.boleto else None,
-                    "pix_auto_auth_id": pix_auto.authorization_id if pix_auto else None,
-                    "pix_auto_conciliation_id": pix_auto.conciliation_id if pix_auto else None,
-                    "pix_auto_customer_id": pix_auto.customer_id if pix_auto else None,
-                    "pix_auto_start_date": pix_auto.start_date.isoformat() if pix_auto else None,
-                    "pix_auto_finish_date": pix_auto.finish_date.isoformat() if pix_auto else None,
+                    "boleto_due_date": charge.boleto.due_date if charge.boleto else None,
                 },
             )
-            _ = await connection.execute(_FORGET_CUSTOMERS)
-            _ = await connection.executemany(
-                "UPDATE order_cards SET payment_id = ?, installment_id = ? WHERE order_id = ? AND position = ?",
-                [(card.payment_id, card.installment_id, str(order_id), card.position) for card in charge.cards],
-            )
-            await self._enqueue_boleto(connection, order_id, at=datetime.now(UTC))
+            if charge.pix_automatic is not None:
+                await _save_authorization(connection, order_id, charge.pix_automatic)
+                await forget_customer(connection, order_id)
+            async with connection.cursor() as cursor:
+                await cursor.executemany(
+                    "UPDATE order_cards SET payment_id = %(payment_id)s, installment_id = %(installment_id)s "
+                    "WHERE order_id = %(id)s AND position = %(position)s",
+                    [
+                        {
+                            "id": order_id,
+                            "position": card.position,
+                            "payment_id": card.payment_id,
+                            "installment_id": card.installment_id,
+                        }
+                        for card in charge.cards
+                    ],
+                )
+            if charge.boleto is not None:
+                await self._enqueue_boleto(connection, order_id, at=datetime.now(UTC))
 
-    async def _enqueue_boleto(self, connection: aiosqlite.Connection, order_id: OrderId, *, at: datetime) -> None:
+    async def _enqueue_boleto(self, connection: Connection, order_id: OrderId, *, at: datetime) -> None:
         """Acima do teto o boleto fica só na página do pedido: o envio é o mesmo de que os recibos dependem."""
+        _ = await connection.execute("SELECT pg_advisory_xact_lock(%(key)s)", {"key": _BOLETO_CAP_LOCK})
         waiting = await fetch_all(
             connection,
-            "SELECT (SELECT count(*) FROM email_outbox WHERE kind = 'boleto_issued' AND created_at > :since "
-            "AND order_id <> :id) AS total, (SELECT count(*) FROM email_outbox JOIN orders AS other "
-            "ON other.id = order_id WHERE kind = 'boleto_issued' AND email_outbox.created_at > :since "
-            "AND order_id <> :id AND lower(other.payer_email) = lower(orders.payer_email)) AS same_address "
-            "FROM orders WHERE id = :id AND boleto_line IS NOT NULL",
-            {"id": str(order_id), "since": timestamp(at - _BOLETO_EMAIL_WINDOW)},
+            "SELECT (SELECT count(*) FROM email_outbox WHERE kind = 'boleto_issued' AND created_at > %(since)s "
+            "AND order_id <> %(id)s) AS total, (SELECT count(*) FROM email_outbox JOIN orders AS other "
+            "ON other.id = order_id WHERE kind = 'boleto_issued' AND email_outbox.created_at > %(since)s "
+            "AND order_id <> %(id)s AND lower(other.payer_email) = lower(orders.payer_email)) AS same_address "
+            "FROM orders WHERE id = %(id)s AND boleto_line IS NOT NULL",
+            {"id": order_id, "since": at - _BOLETO_EMAIL_WINDOW},
         )
         if not waiting:
             return
@@ -188,56 +211,60 @@ class SqliteOrderRepository:
         await insert_email(connection, OutboxId(uuid7()), order_id, EmailKind.BOLETO_ISSUED, at=at)
 
     async def reserved_orders(self, *, limit: int) -> tuple[Order, ...]:
-        async with self._database.read() as connection:
+        async with self._database.connection() as connection:
             return await fetch_orders(
                 connection,
                 "WHERE status = 'pending' AND method = 'two_cards' AND charge_state = 'created' "
-                "ORDER BY created_at LIMIT :n",
+                "ORDER BY created_at LIMIT %(n)s",
                 {"n": limit},
             )
 
     async def mark_undoing(self, order_id: OrderId) -> None:
         async with self._database.transaction() as connection:
             _ = await connection.execute(
-                "UPDATE orders SET undoing_at = coalesce(undoing_at, :now) WHERE id = :id",
-                {"id": str(order_id), "now": timestamp(datetime.now(UTC))},
+                "UPDATE orders SET undoing_at = coalesce(undoing_at, %(now)s) WHERE id = %(id)s",
+                {"id": order_id, "now": datetime.now(UTC)},
             )
 
     async def set_charge_state(self, order_id: OrderId, state: ChargeState) -> None:
         async with self._database.transaction() as connection:
             _ = await connection.execute(
-                "UPDATE orders SET charge_state = :state WHERE id = :id", {"id": str(order_id), "state": state.value}
+                "UPDATE orders SET charge_state = %(state)s WHERE id = %(id)s", {"id": order_id, "state": state.value}
             )
 
     async def mark_declined(self, order_id: OrderId, *, email: EmailKind | None = None) -> None:
         async with self._database.transaction() as connection:
             _ = await connection.execute(
                 "UPDATE orders SET charge_state = 'not_charged', "  # noqa: S608
-                f"status = CASE status WHEN 'pending' THEN 'declined' ELSE status END, {_CLEAR_CODES} WHERE id = :id",
-                {"id": str(order_id)},
+                f"status = CASE status WHEN 'pending' THEN 'declined' ELSE status END, {_CLEAR_CODES} "
+                "WHERE id = %(id)s",
+                {"id": order_id},
             )
             if email is not None:
                 await insert_email(connection, OutboxId(uuid7()), order_id, email, at=datetime.now(UTC))
 
     async def unconfirmed_orders(self, *, attempted_before: datetime, limit: int) -> tuple[UnconfirmedOrder, ...]:
-        async with self._database.read() as connection:
+        async with self._database.connection() as connection:
             rows = await fetch_all(
                 connection,
                 "SELECT id, idempotency_key FROM orders WHERE status = 'pending' AND charge_state <> 'created' "
-                "AND coalesce(charge_attempted_at, created_at) < :before ORDER BY created_at LIMIT :n",
-                {"before": timestamp(attempted_before), "n": limit},
+                "AND coalesce(charge_attempted_at, created_at) < %(before)s ORDER BY created_at LIMIT %(n)s",
+                {"before": attempted_before, "n": limit},
             )
         return tuple(
-            UnconfirmedOrder(id=OrderId(UUID(str(row["id"]))), idempotency_key=UUID(str(row["idempotency_key"])))
-            for row in rows
+            UnconfirmedOrder(id=OrderId(row.id), idempotency_key=row.idempotency_key)
+            for row in _unconfirmed.validate_python(rows)
         )
 
     async def delete_unpaid(self, *, created_before: datetime, limit: int) -> int:
         async with self._database.transaction() as connection:
             cursor = await connection.execute(
-                "DELETE FROM orders WHERE id IN (SELECT id FROM orders WHERE status IN ('declined', 'expired') "
-                "AND paid_at IS NULL AND created_at < :before ORDER BY created_at LIMIT :n)",
-                {"before": timestamp(created_before), "n": limit},
+                # A trava confere o pedido de novo: um pagamento atrasado que chegue agora tira o pedido da lista. O
+                # que já está em uso fica para a próxima ronda.
+                "WITH forgotten AS MATERIALIZED (SELECT id FROM orders WHERE status IN ('declined', 'expired') "
+                "AND paid_at IS NULL AND created_at < %(before)s ORDER BY created_at LIMIT %(n)s "
+                "FOR UPDATE SKIP LOCKED) DELETE FROM orders USING forgotten WHERE orders.id = forgotten.id",
+                {"before": created_before, "n": limit},
             )
             return cursor.rowcount
 
@@ -245,25 +272,25 @@ class SqliteOrderRepository:
         async with self._database.transaction() as connection:
             cursor = await connection.execute(
                 f"UPDATE orders SET status = 'expired', {_CLEAR_CODES} "  # noqa: S608
-                "WHERE id = :id AND status = 'pending' AND charge_state <> 'created' "
-                "AND coalesce(charge_attempted_at, created_at) < :before",
-                {"id": str(order_id), "before": timestamp(attempted_before)},
+                "WHERE id = %(id)s AND status = 'pending' AND charge_state <> 'created' "
+                "AND coalesce(charge_attempted_at, created_at) < %(before)s",
+                {"id": order_id, "before": attempted_before},
             )
             if cursor.rowcount != 1:
                 return False
             _ = await connection.execute(
-                "UPDATE orders SET pix_auto_status = 'expired' WHERE id = :id AND pix_auto_status = 'created'",
-                {"id": str(order_id)},
+                "UPDATE pix_automatic_plans SET status = 'expired' WHERE order_id = %(id)s AND status = 'created'",
+                {"id": order_id},
             )
-            _ = await connection.execute(_CANCEL_SCHEDULED, {"id": str(order_id)})
+            _ = await connection.execute(_CANCEL_SCHEDULED, {"id": order_id})
             return True
 
     async def due_pix_automatic_installments(
         self, *, due_on_or_before: date, now: datetime, limit: int
     ) -> tuple[tuple[Order, OrderInstallment], ...]:
         return await self._pending_installments(
-            "WHERE o.method = 'pix_automatic' AND o.status = 'paid' AND o.pix_auto_status = 'active' "
-            "AND o.pix_auto_auth_id IS NOT NULL AND o.pix_auto_customer_id IS NOT NULL AND i.status = 'scheduled' ",
+            "WHERE orders.status = 'paid' AND plan.status = 'active' AND plan.authorization_id IS NOT NULL "
+            "AND plan.customer_id IS NOT NULL AND installment.status = 'scheduled' ",
             due_on_or_before=due_on_or_before,
             now=now,
             limit=limit,
@@ -273,67 +300,67 @@ class SqliteOrderRepository:
         self, *, due_on_or_before: date, now: datetime, limit: int
     ) -> tuple[tuple[Order, OrderInstallment], ...]:
         return await self._pending_installments(
-            "WHERE o.status IN ('paid', 'refunded') AND i.number > 1 AND i.status = 'created' "
-            "AND i.payment_id IS NOT NULL ",
+            "WHERE orders.status IN ('paid', 'refunded') AND installment.number > 1 "
+            "AND installment.status = 'created' AND installment.payment_id IS NOT NULL ",
             due_on_or_before=due_on_or_before,
             now=now,
             limit=limit,
         )
 
     async def _pending_installments(
-        self, where: str, *, due_on_or_before: date, now: datetime, limit: int
+        self, where: LiteralString, *, due_on_or_before: date, now: datetime, limit: int
     ) -> tuple[tuple[Order, OrderInstallment], ...]:
-        async with self._database.read() as connection:
+        async with self._database.connection() as connection:
             rows = await fetch_all(
                 connection,
-                "SELECT i.order_id, i.number FROM order_installments AS i JOIN orders AS o ON o.id = i.order_id "  # noqa: S608
-                f"{where} AND i.due_date <= :cutoff AND (i.next_attempt_at IS NULL OR i.next_attempt_at <= :now) "
-                "ORDER BY i.due_date, i.order_id, i.number LIMIT :n",
-                {"cutoff": due_on_or_before.isoformat(), "now": timestamp(now), "n": limit},
+                "SELECT installment.order_id, installment.number FROM pix_automatic_installments AS installment "  # noqa: S608
+                "JOIN pix_automatic_plans AS plan ON plan.order_id = installment.order_id "
+                f"JOIN orders ON orders.id = installment.order_id {where}"
+                "AND installment.due_date <= %(cutoff)s "
+                "AND (installment.next_attempt_at IS NULL OR installment.next_attempt_at <= %(now)s) "
+                "ORDER BY installment.due_date, installment.order_id, installment.number LIMIT %(n)s",
+                {"cutoff": due_on_or_before, "now": now, "n": limit},
             )
-            if not rows:
-                return ()
-            unique_ids = list(dict.fromkeys(str(row["order_id"]) for row in rows))
+            keys = _installment_keys.validate_python(rows)
             orders = await fetch_orders(
-                connection, "WHERE id IN (SELECT value FROM json_each(:ids))", {"ids": json.dumps(unique_ids)}
+                connection, "WHERE id = ANY(%(ids)s)", {"ids": list({key.order_id for key in keys})}
             )
-        by_id = {str(order.id): order for order in orders}
-        pairs: list[tuple[Order, OrderInstallment]] = []
-        for row in rows:
-            order = by_id.get(str(row["order_id"]))
-            number = int(str(row["number"]))
-            if order is None or order.pix_automatic is None:
-                continue
-            inst = next((item for item in order.pix_automatic.installments if item.number == number), None)
-            if inst is not None:
-                pairs.append((order, inst))
-        return tuple(pairs)
+        # As duas leituras veem o mesmo instante do banco, então toda parcela achada tem o seu pedido.
+        by_key = {
+            (order.id, installment.number): (order, installment)
+            for order in orders
+            for installment in (order.pix_automatic.installments if order.pix_automatic else ())
+        }
+        return tuple(by_key[OrderId(key.order_id), key.number] for key in keys)
 
     async def mark_installment_created(self, order_id: OrderId, number: int, *, payment_id: str) -> None:
         async with self._database.transaction() as connection:
+            _ = await lock_order(connection, order_id)
             _ = await connection.execute(
-                "UPDATE order_installments "
+                "UPDATE pix_automatic_installments "
                 "SET status = CASE WHEN status = 'scheduled' THEN 'created' ELSE status END, "
-                "payment_id = coalesce(payment_id, :payment_id), attempts = 0, next_attempt_at = NULL "
-                "WHERE order_id = :id AND number = :number",
-                {"id": str(order_id), "number": number, "payment_id": payment_id},
+                "payment_id = coalesce(payment_id, %(payment_id)s), attempts = 0, next_attempt_at = NULL "
+                "WHERE order_id = %(id)s AND number = %(number)s",
+                {"id": order_id, "number": number, "payment_id": payment_id},
             )
-            _ = await connection.execute(_FORGET_CUSTOMERS)
+            await forget_customer(connection, order_id)
 
     async def postpone_installment(self, order_id: OrderId, number: int, *, next_attempt_at: datetime) -> None:
         async with self._database.transaction() as connection:
+            _ = await lock_order(connection, order_id)
             _ = await connection.execute(
-                "UPDATE order_installments SET attempts = attempts + 1, next_attempt_at = :at "
-                "WHERE order_id = :id AND number = :number AND status IN ('scheduled', 'created')",
-                {"id": str(order_id), "number": number, "at": timestamp(next_attempt_at)},
+                "UPDATE pix_automatic_installments SET attempts = attempts + 1, next_attempt_at = %(at)s "
+                "WHERE order_id = %(id)s AND number = %(number)s AND status IN ('scheduled', 'created')",
+                {"id": order_id, "number": number, "at": next_attempt_at},
             )
 
     async def alert_stuck_installment(self, order_id: OrderId, number: int, *, at: datetime) -> bool:
         async with self._database.transaction() as connection:
+            _ = await lock_order(connection, order_id)
             cursor = await connection.execute(
-                "UPDATE order_installments SET stuck_alert_at = :at "
-                "WHERE order_id = :id AND number = :number AND status = 'scheduled' AND stuck_alert_at IS NULL",
-                {"id": str(order_id), "number": number, "at": timestamp(at)},
+                "UPDATE pix_automatic_installments SET stuck_alert_at = %(at)s "
+                "WHERE order_id = %(id)s AND number = %(number)s AND status = 'scheduled' AND stuck_alert_at IS NULL",
+                {"id": order_id, "number": number, "at": at},
             )
             if cursor.rowcount != 1:
                 return False
@@ -342,124 +369,124 @@ class SqliteOrderRepository:
 
     async def refuse_installment(self, order_id: OrderId, number: int, *, at: datetime) -> bool:
         async with self._database.transaction() as connection:
+            _ = await lock_order(connection, order_id)
             cursor = await connection.execute(
-                "UPDATE order_installments SET status = 'refused' "
-                "WHERE order_id = :id AND number = :number AND status = 'scheduled'",
-                {"id": str(order_id), "number": number},
+                "UPDATE pix_automatic_installments SET status = 'refused' "
+                "WHERE order_id = %(id)s AND number = %(number)s AND status = 'scheduled'",
+                {"id": order_id, "number": number},
             )
             if cursor.rowcount != 1:
                 return False
-            _ = await connection.execute(_FORGET_CUSTOMERS)
+            await forget_customer(connection, order_id)
             await insert_email(connection, OutboxId(uuid7()), order_id, EmailKind.PIX_AUTO_ALERT, at=at)
             return True
 
     async def unsettled_authorizations(self, *, before: datetime, limit: int) -> tuple[Order, ...]:
-        async with self._database.read() as connection:
+        async with self._database.connection() as connection:
             return await fetch_orders(
                 connection,
-                "WHERE method = 'pix_automatic' AND pix_auto_status = 'created' AND pix_auto_auth_id IS NOT NULL "
-                "AND ((status = 'paid' AND paid_at < :before) OR (status = 'pending' AND pix_expires_at < :before) "
+                f"{_JOIN_PLAN}WHERE plan.status = 'created' AND plan.authorization_id IS NOT NULL "
+                "AND ((orders.status = 'paid' AND orders.paid_at < %(before)s) "
+                "OR (orders.status = 'pending' AND orders.pix_expires_at < %(before)s) "
                 # Sem o código, não se sabe o prazo dele, que nunca passa de um dia.
-                "OR (status = 'pending' AND pix_expires_at IS NULL AND created_at < :day_before)) "
+                "OR (orders.status = 'pending' AND orders.pix_expires_at IS NULL "
+                "AND orders.created_at < %(day_before)s)) "
                 # Sorteados: se o gateway não resolver alguns, eles não seguram a vez dos outros.
-                "ORDER BY random() LIMIT :n",
-                {"before": timestamp(before), "day_before": timestamp(before - _PIX_AUTO_CODE_LIFE), "n": limit},
+                "ORDER BY random() LIMIT %(n)s",
+                {"before": before, "day_before": before - _PIX_AUTO_CODE_LIFE, "n": limit},
             )
 
     async def refunded_with_live_authorization(self, *, limit: int) -> tuple[Order, ...]:
-        async with self._database.read() as connection:
+        async with self._database.connection() as connection:
             return await fetch_orders(
                 connection,
-                "WHERE method = 'pix_automatic' AND status = 'refunded' AND pix_auto_auth_id IS NOT NULL "
-                "AND pix_auto_status IN ('created', 'active') ORDER BY random() LIMIT :n",
+                f"{_JOIN_PLAN}WHERE orders.status = 'refunded' AND plan.authorization_id IS NOT NULL "
+                "AND plan.status IN ('created', 'active') ORDER BY random() LIMIT %(n)s",
                 {"n": limit},
             )
 
     async def cancel_pix_automatic_order(self, order_id: OrderId, *, reason: str, at: datetime) -> Order | None:
-        key = {"id": str(order_id)}
+        key = {"id": order_id}
         async with self._database.transaction() as connection:
-            found = await fetch_orders(connection, "WHERE id = :id", key)
+            found = await fetch_orders(connection, "WHERE id = %(id)s FOR UPDATE", key)
             if not found:
                 return None
             order = found[0]
             _ = await connection.execute(
-                "UPDATE orders SET pix_auto_status = 'cancelled', "  # noqa: S608
-                "pix_auto_cancellation_reason = coalesce(pix_auto_cancellation_reason, :reason), "
-                "status = CASE status WHEN 'pending' THEN 'expired' ELSE status END, "
-                f"{_CLEAR_CODES} WHERE id = :id",
-                {"id": str(order_id), "reason": reason},
+                "UPDATE pix_automatic_plans SET status = 'cancelled', "
+                "cancellation_reason = coalesce(cancellation_reason, %(reason)s) WHERE order_id = %(id)s",
+                {"id": order_id, "reason": reason},
+            )
+            _ = await connection.execute(
+                f"UPDATE orders SET status = CASE status WHEN 'pending' THEN 'expired' ELSE status END, {_CLEAR_CODES} "  # noqa: S608
+                "WHERE id = %(id)s",
+                key,
             )
             _ = await connection.execute(_CANCEL_SCHEDULED, key)
-            _ = await connection.execute(_FORGET_CUSTOMERS)
+            await forget_customer(connection, order_id)
             plan = order.pix_automatic
             has_unpaid = plan is not None and plan.paid_count < len(plan.installments)
             if order.status is OrderStatus.PAID and order.payer_email is not None and has_unpaid:
                 await insert_email(connection, OutboxId(uuid7()), order_id, EmailKind.PIX_AUTO_STOPPED, at=at)
-            updated = await fetch_orders(connection, "WHERE id = :id", key)
-        return updated[0] if updated else None
+            (updated,) = await fetch_orders(connection, "WHERE id = %(id)s", key)
+        return updated
 
     @asynccontextmanager
-    async def payment_event_transaction(self) -> AsyncGenerator[SqlitePaymentEventTransaction]:
+    async def payment_event_transaction(self) -> AsyncGenerator[PostgresPaymentEventTransaction]:
         async with self._database.transaction() as connection:
-            yield SqlitePaymentEventTransaction(connection)
-            _ = await connection.execute(_FORGET_CUSTOMERS)
+            transaction = PostgresPaymentEventTransaction(connection)
+            yield transaction
+            await transaction.finish()
 
 
-class SqlitePaymentEventTransaction:
-    def __init__(self, connection: aiosqlite.Connection) -> None:
-        self._connection: aiosqlite.Connection = connection
+class PostgresPaymentEventTransaction:
+    def __init__(self, connection: Connection) -> None:
+        self._connection: Connection = connection
+        self._order_id: OrderId | None = None
+
+    async def finish(self) -> None:
+        if self._order_id is not None:
+            await forget_customer(self._connection, self._order_id)
 
     async def record_event(self, event: PaymentEvent, *, received_at: datetime) -> bool:
         cursor = await self._connection.execute(
             "INSERT INTO webhook_events (event_id, type, payment_id, received_at) "
-            "VALUES (:id, :type, :payment_id, :at) ON CONFLICT (event_id) DO NOTHING",
-            {
-                "id": event.event_id,
-                "type": event.type,
-                "payment_id": event.payment_id,
-                "at": timestamp(received_at),
-            },
+            "VALUES (%(id)s, %(type)s, %(payment_id)s, %(at)s) ON CONFLICT (event_id) DO NOTHING",
+            {"id": event.event_id, "type": event.type, "payment_id": event.payment_id, "at": received_at},
         )
         return cursor.rowcount == 1
 
     async def find_order(self, event: PaymentEvent) -> Order | None:
-        lookups = (
-            ("WHERE id = :value", str(event.order_id) if event.order_id else None),
-            ("WHERE pix_auto_auth_id = :value LIMIT 1", event.authorization_id),
-            ("WHERE pix_auto_conciliation_id = :value LIMIT 1", event.conciliation_id),
+        """O pedido volta travado: dois avisos dele entram em fila, e o segundo já vê o que o primeiro mudou."""
+        lookups: tuple[tuple[LiteralString, UUID | str | None], ...] = (
+            ("WHERE id = %(value)s FOR UPDATE", event.order_id),
             (
-                "WHERE id IN (SELECT order_id FROM order_installments WHERE payment_id = :value) LIMIT 1",
-                event.payment_id,
+                f"{_JOIN_PLAN}WHERE plan.authorization_id = %(value)s LIMIT 1 FOR UPDATE OF orders",
+                event.authorization_id,
             ),
-            ("WHERE gateway_payment_id = :value LIMIT 1", event.payment_id),
-            ("WHERE gateway_installment_id = :value LIMIT 1", event.installment_id),
-            (
-                (
-                    "WHERE pix_auto_customer_id = :value AND method = 'pix_automatic' AND status = 'pending' "
-                    "ORDER BY created_at DESC LIMIT 1"
-                ),
-                event.customer_id,
-            ),
-            (
-                "WHERE pix_auto_customer_id = :value AND method = 'pix_automatic' ORDER BY created_at DESC LIMIT 1",
-                event.customer_id,
-            ),
+            (f"{_JOIN_PLAN}WHERE plan.conciliation_id = %(value)s LIMIT 1 FOR UPDATE OF orders", event.conciliation_id),
+            (f"WHERE id IN ({_PAID_WITH}) LIMIT 1 FOR UPDATE", event.payment_id),
+            ("WHERE gateway_payment_id = %(value)s LIMIT 1 FOR UPDATE", event.payment_id),
+            ("WHERE gateway_installment_id = %(value)s LIMIT 1 FOR UPDATE", event.installment_id),
+            (f"{_OF_CUSTOMER}AND orders.status = 'pending' {_NEWEST}", event.customer_id),
+            (f"{_OF_CUSTOMER}{_NEWEST}", event.customer_id),
         )
         for condition, value in lookups:
             if value is not None and (orders := await fetch_orders(self._connection, condition, {"value": value})):
+                self._order_id = orders[0].id
                 return orders[0]
         return None
 
     async def mark_card_returned(self, order_id: OrderId, position: int, *, at: datetime) -> bool:
         _ = await self._connection.execute(
-            "UPDATE order_cards SET returned_at = coalesce(returned_at, :at) "
-            "WHERE order_id = :id AND position = :position",
-            {"id": str(order_id), "position": position, "at": timestamp(at)},
+            "UPDATE order_cards SET returned_at = coalesce(returned_at, %(at)s) "
+            "WHERE order_id = %(id)s AND position = %(position)s",
+            {"id": order_id, "position": position, "at": at},
         )
         missing = await fetch_all(
             self._connection,
-            "SELECT position FROM order_cards WHERE order_id = :id AND returned_at IS NULL",
-            {"id": str(order_id)},
+            "SELECT position FROM order_cards WHERE order_id = %(id)s AND returned_at IS NULL",
+            {"id": order_id},
         )
         return not missing
 
@@ -467,21 +494,25 @@ class SqlitePaymentEventTransaction:
         self, order_id: OrderId, status: PixAutoAuthStatus, *, reason: str | None = None
     ) -> None:
         _ = await self._connection.execute(
-            "UPDATE orders SET pix_auto_status = :status, "
-            "pix_auto_cancellation_reason = coalesce(:reason, pix_auto_cancellation_reason) WHERE id = :id",
-            {"id": str(order_id), "status": status.value, "reason": reason},
+            "UPDATE pix_automatic_plans SET status = %(status)s, "
+            "cancellation_reason = coalesce(%(reason)s, cancellation_reason) WHERE order_id = %(id)s",
+            {"id": order_id, "status": status.value, "reason": reason},
         )
 
     async def link_authorization(
         self, order_id: OrderId, *, authorization_id: str, conciliation_id: str | None, customer_id: str | None
     ) -> None:
         _ = await self._connection.execute(
-            "UPDATE orders SET charge_state = 'created', gateway_payment_id = :auth_id, pix_auto_auth_id = :auth_id, "
-            "pix_auto_conciliation_id = coalesce(:conciliation_id, pix_auto_conciliation_id), "
-            "pix_auto_customer_id = coalesce(:customer_id, pix_auto_customer_id) WHERE id = :id",
+            "UPDATE orders SET charge_state = 'created', gateway_payment_id = %(authorization_id)s WHERE id = %(id)s",
+            {"id": order_id, "authorization_id": authorization_id},
+        )
+        _ = await self._connection.execute(
+            "UPDATE pix_automatic_plans SET authorization_id = %(authorization_id)s, "
+            "conciliation_id = coalesce(%(conciliation_id)s, conciliation_id), "
+            "customer_id = coalesce(%(customer_id)s, customer_id) WHERE order_id = %(id)s",
             {
-                "id": str(order_id),
-                "auth_id": authorization_id,
+                "id": order_id,
+                "authorization_id": authorization_id,
                 "conciliation_id": conciliation_id,
                 "customer_id": customer_id,
             },
@@ -491,11 +522,10 @@ class SqlitePaymentEventTransaction:
         self, order_id: OrderId, number: int, *, payment_id: str | None, at: datetime
     ) -> None:
         _ = await self._connection.execute(
-            "UPDATE order_installments SET status = 'paid', "
-            "payment_id = coalesce(payment_id, :payment_id), "
-            "paid_at = coalesce(paid_at, :at) "
-            "WHERE order_id = :id AND number = :number",
-            {"id": str(order_id), "number": number, "payment_id": payment_id, "at": timestamp(at)},
+            "UPDATE pix_automatic_installments SET status = 'paid', "
+            "payment_id = coalesce(payment_id, %(payment_id)s), paid_at = coalesce(paid_at, %(at)s) "
+            "WHERE order_id = %(id)s AND number = %(number)s",
+            {"id": order_id, "number": number, "payment_id": payment_id, "at": at},
         )
 
     async def mark_installment_status(
@@ -508,11 +538,12 @@ class SqlitePaymentEventTransaction:
         instruction_id: str | None = None,
     ) -> None:
         _ = await self._connection.execute(
-            "UPDATE order_installments SET status = :status, payment_id = coalesce(payment_id, :payment_id), "
-            "instruction_id = coalesce(:instruction_id, instruction_id) "
-            "WHERE order_id = :id AND number = :number",
+            "UPDATE pix_automatic_installments SET status = %(status)s, "
+            "payment_id = coalesce(payment_id, %(payment_id)s), "
+            "instruction_id = coalesce(%(instruction_id)s, instruction_id) "
+            "WHERE order_id = %(id)s AND number = %(number)s",
             {
-                "id": str(order_id),
+                "id": order_id,
                 "number": number,
                 "status": status.value,
                 "payment_id": payment_id,
@@ -524,64 +555,61 @@ class SqlitePaymentEventTransaction:
         self, order_id: OrderId, number: int, *, payment_id: str | None, at: datetime
     ) -> bool:
         _ = await self._connection.execute(
-            "UPDATE order_installments SET status = 'refunded', returned_at = coalesce(returned_at, :at), "
-            "payment_id = coalesce(payment_id, :payment_id) WHERE order_id = :id AND number = :number",
-            {"id": str(order_id), "number": number, "payment_id": payment_id, "at": timestamp(at)},
+            "UPDATE pix_automatic_installments SET status = 'refunded', returned_at = coalesce(returned_at, %(at)s), "
+            "payment_id = coalesce(payment_id, %(payment_id)s) WHERE order_id = %(id)s AND number = %(number)s",
+            {"id": order_id, "number": number, "payment_id": payment_id, "at": at},
         )
         still_paid = await fetch_all(
             self._connection,
-            "SELECT number FROM order_installments WHERE order_id = :id AND status = 'paid'",
-            {"id": str(order_id)},
+            "SELECT number FROM pix_automatic_installments WHERE order_id = %(id)s AND status = 'paid'",
+            {"id": order_id},
         )
         return not still_paid
 
     async def cancel_scheduled_installments(self, order_id: OrderId) -> None:
-        _ = await self._connection.execute(_CANCEL_SCHEDULED, {"id": str(order_id)})
+        _ = await self._connection.execute(_CANCEL_SCHEDULED, {"id": order_id})
 
     async def reschedule_installments(self, order_id: OrderId) -> None:
         _ = await self._connection.execute(
-            "UPDATE order_installments SET status = 'scheduled', attempts = 0, next_attempt_at = NULL, "
+            "UPDATE pix_automatic_installments SET status = 'scheduled', attempts = 0, next_attempt_at = NULL, "
             "stuck_alert_at = NULL "
-            "WHERE order_id = :id AND number > 1 AND status = 'cancelled' AND payment_id IS NULL",
-            {"id": str(order_id)},
+            "WHERE order_id = %(id)s AND number > 1 AND status = 'cancelled' AND payment_id IS NULL",
+            {"id": order_id},
         )
 
     async def set_status(self, order_id: OrderId, status: OrderStatus, *, paid_at: datetime | None) -> None:
         _ = await self._connection.execute(
-            f"UPDATE orders SET status = :status, paid_at = coalesce(:paid_at, paid_at), {_CLEAR_CODES} "  # noqa: S608
-            "WHERE id = :id",
-            {"id": str(order_id), "status": status.value, "paid_at": timestamp(paid_at) if paid_at else None},
+            f"UPDATE orders SET status = %(status)s, paid_at = coalesce(%(paid_at)s, paid_at), {_CLEAR_CODES} "  # noqa: S608
+            "WHERE id = %(id)s",
+            {"id": order_id, "status": status.value, "paid_at": paid_at},
         )
 
     async def publish_mural_entry(self, entry_id: MuralEntryId, order_id: OrderId, *, at: datetime) -> None:
         _ = await self._connection.execute(
-            "INSERT INTO mural_entries (id, order_id, published_at) VALUES (:id, :order_id, :at) "
+            "INSERT INTO mural_entries (id, order_id, published_at) VALUES (%(id)s, %(order_id)s, %(at)s) "
             "ON CONFLICT (order_id) DO NOTHING",
-            {"id": str(entry_id), "order_id": str(order_id), "at": timestamp(at)},
+            {"id": entry_id, "order_id": order_id, "at": at},
         )
 
     async def remove_mural_entry(self, order_id: OrderId) -> None:
-        _ = await self._connection.execute("DELETE FROM mural_entries WHERE order_id = :id", {"id": str(order_id)})
+        _ = await self._connection.execute("DELETE FROM mural_entries WHERE order_id = %(id)s", {"id": order_id})
 
     async def enqueue_email(self, email_id: OutboxId, order_id: OrderId, kind: EmailKind, *, at: datetime) -> None:
         await insert_email(self._connection, email_id, order_id, kind, at=at)
 
 
-async def _insert_order(connection: aiosqlite.Connection, new_order: NewOrder) -> None:
+async def _insert_order(connection: Connection, new_order: NewOrder) -> bool:
+    """Grava o pedido, ou devolve `False` se a chave de idempotência já tem um."""
     order = new_order.order
-    plan = order.pix_automatic
-    _ = await connection.execute(
+    cursor = await connection.execute(
         "INSERT INTO orders (id, status, charge_state, nickname, message, immortal_tier, gifts_cents, immortal_cents, "
         "method, installments, payer_name, payer_email, idempotency_key, fingerprint, created_at, privacy_version, "
-        "privacy_accepted_at, pix_auto_auth_id, pix_auto_status, pix_auto_conciliation_id, pix_auto_customer_id, "
-        "pix_auto_cancellation_reason, pix_auto_start_date, pix_auto_finish_date, pix_auto_first_cents, "
-        "pix_auto_installment_cents) VALUES (:id, :status, :charge_state, :nickname, :message, :immortal_tier, "
-        ":gifts_cents, :immortal_cents, :method, :installments, :payer_name, :payer_email, :idempotency_key, "
-        ":fingerprint, :created_at, :privacy_version, :privacy_accepted_at, :pix_auto_auth_id, :pix_auto_status, "
-        ":pix_auto_conciliation_id, :pix_auto_customer_id, :pix_auto_cancellation_reason, :pix_auto_start_date, "
-        ":pix_auto_finish_date, :pix_auto_first_cents, :pix_auto_installment_cents)",
+        "privacy_accepted_at) VALUES (%(id)s, %(status)s, %(charge_state)s, %(nickname)s, %(message)s, "
+        "%(immortal_tier)s, %(gifts_cents)s, %(immortal_cents)s, %(method)s, %(installments)s, %(payer_name)s, "
+        "%(payer_email)s, %(idempotency_key)s, %(fingerprint)s, %(created_at)s, %(privacy_version)s, "
+        "%(privacy_accepted_at)s) ON CONFLICT (idempotency_key) DO NOTHING",
         {
-            "id": str(order.id),
+            "id": order.id,
             "status": order.status.value,
             "charge_state": order.charge_state.value,
             "nickname": order.nickname,
@@ -593,57 +621,95 @@ async def _insert_order(connection: aiosqlite.Connection, new_order: NewOrder) -
             "installments": order.installments,
             "payer_name": order.payer_name,
             "payer_email": order.payer_email,
-            "idempotency_key": str(new_order.idempotency_key),
+            "idempotency_key": new_order.idempotency_key,
             "fingerprint": new_order.fingerprint,
-            "created_at": timestamp(order.created_at),
+            "created_at": order.created_at,
             "privacy_version": order.privacy_version,
-            "privacy_accepted_at": timestamp(order.privacy_accepted_at) if order.privacy_accepted_at else None,
-            "pix_auto_auth_id": plan.authorization_id if plan else None,
-            "pix_auto_status": plan.status.value if plan else None,
-            "pix_auto_conciliation_id": plan.conciliation_id if plan else None,
-            "pix_auto_customer_id": plan.customer_id if plan else None,
-            "pix_auto_cancellation_reason": plan.cancellation_reason if plan else None,
-            "pix_auto_start_date": plan.start_date.isoformat() if plan else None,
-            "pix_auto_finish_date": plan.finish_date.isoformat() if plan else None,
-            "pix_auto_first_cents": to_cents(plan.first_amount) if plan else None,
-            "pix_auto_installment_cents": to_cents(plan.installment_amount) if plan else None,
+            "privacy_accepted_at": order.privacy_accepted_at,
         },
     )
-    _ = await connection.executemany(
-        "INSERT INTO order_lines (order_id, position, item_id, item_name, amount_cents, price_cents) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        [
-            (str(order.id), position, line.item_id, line.name, to_cents(line.amount), to_cents(line.price))
-            for position, line in enumerate(order.lines)
-        ],
-    )
-    _ = await connection.executemany(
-        "INSERT INTO order_cards (order_id, position, amount_cents, installments) VALUES (?, ?, ?, ?)",
-        [(str(order.id), card.position, to_cents(card.amount), card.installments) for card in order.cards],
-    )
-    if plan is not None:
-        _ = await connection.executemany(
-            "INSERT INTO order_installments (order_id, number, amount_cents, due_date, status) VALUES (?, ?, ?, ?, ?)",
+    if cursor.rowcount != 1:
+        return False
+    async with connection.cursor() as children:
+        await children.executemany(
+            "INSERT INTO order_lines (order_id, position, item_id, item_name, amount_cents, price_cents) "
+            "VALUES (%s, %s, %s, %s, %s, %s)",
             [
-                (str(order.id), inst.number, to_cents(inst.amount), inst.due_date.isoformat(), inst.status.value)
+                (order.id, position, line.item_id, line.name, to_cents(line.amount), to_cents(line.price))
+                for position, line in enumerate(order.lines)
+            ],
+        )
+        await children.executemany(
+            "INSERT INTO order_cards (order_id, position, amount_cents, installments) VALUES (%s, %s, %s, %s)",
+            [(order.id, card.position, to_cents(card.amount), card.installments) for card in order.cards],
+        )
+    if order.pix_automatic is not None:
+        await _insert_plan(connection, order.id, order.pix_automatic)
+    return True
+
+
+async def _insert_plan(connection: Connection, order_id: OrderId, plan: PixAutomaticPlan) -> None:
+    _ = await connection.execute(
+        "INSERT INTO pix_automatic_plans (order_id, first_cents, installment_cents, start_date, finish_date, status, "
+        "authorization_id, conciliation_id, customer_id, cancellation_reason) VALUES (%(order_id)s, %(first_cents)s, "
+        "%(installment_cents)s, %(start_date)s, %(finish_date)s, %(status)s, %(authorization_id)s, "
+        "%(conciliation_id)s, %(customer_id)s, %(cancellation_reason)s)",
+        {
+            "order_id": order_id,
+            "first_cents": to_cents(plan.first_amount),
+            "installment_cents": to_cents(plan.installment_amount),
+            "start_date": plan.start_date,
+            "finish_date": plan.finish_date,
+            "status": plan.status.value,
+            "authorization_id": plan.authorization_id,
+            "conciliation_id": plan.conciliation_id,
+            "customer_id": plan.customer_id,
+            "cancellation_reason": plan.cancellation_reason,
+        },
+    )
+    async with connection.cursor() as cursor:
+        await cursor.executemany(
+            "INSERT INTO pix_automatic_installments (order_id, number, amount_cents, due_date, status) "
+            "VALUES (%s, %s, %s, %s, %s)",
+            [
+                (order_id, inst.number, to_cents(inst.amount), inst.due_date, inst.status.value)
                 for inst in plan.installments
             ],
         )
 
 
-async def _insert_token(connection: aiosqlite.Connection, order_id: OrderId, token_hash: str) -> None:
+async def _save_authorization(connection: Connection, order_id: OrderId, charge: PixAutomaticCharge) -> None:
+    _ = await connection.execute(
+        "UPDATE pix_automatic_plans SET authorization_id = %(authorization_id)s, "
+        "conciliation_id = coalesce(%(conciliation_id)s, conciliation_id), "
+        "customer_id = coalesce(%(customer_id)s, customer_id), "
+        "start_date = %(start_date)s, finish_date = %(finish_date)s WHERE order_id = %(id)s",
+        {
+            "id": order_id,
+            "authorization_id": charge.authorization_id,
+            "conciliation_id": charge.conciliation_id,
+            "customer_id": charge.customer_id,
+            "start_date": charge.start_date,
+            "finish_date": charge.finish_date,
+        },
+    )
+
+
+async def _insert_token(connection: Connection, order_id: OrderId, token_hash: str) -> None:
     """Um pedido anonimizado não volta a ter credencial de acompanhamento.
 
     Cada repetição do envio cria uma, e toda consulta ao pedido lê todas: só as mais novas ficam.
     """
+    # Com a trava, uma anonimização em andamento termina antes, e o INSERT já vê o resultado dela.
+    _ = await lock_order(connection, order_id)
     _ = await connection.execute(
         "INSERT INTO order_tokens (token_hash, order_id, created_at) "
-        "SELECT :hash, id, :at FROM orders WHERE id = :order_id AND anonymized_at IS NULL",
-        {"hash": token_hash, "order_id": str(order_id), "at": timestamp(datetime.now(UTC))},
+        "SELECT %(hash)s, id, %(at)s FROM orders WHERE id = %(order_id)s AND anonymized_at IS NULL",
+        {"hash": token_hash, "order_id": order_id, "at": datetime.now(UTC)},
     )
     _ = await connection.execute(
-        "DELETE FROM order_tokens WHERE order_id = :order_id AND token_hash <> :hash AND token_hash NOT IN ("
-        "SELECT token_hash FROM order_tokens WHERE order_id = :order_id AND token_hash <> :hash "
-        "ORDER BY created_at DESC LIMIT :others)",
-        {"hash": token_hash, "order_id": str(order_id), "others": _MAX_TOKENS - 1},
+        "DELETE FROM order_tokens WHERE order_id = %(order_id)s AND token_hash <> %(hash)s AND token_hash NOT IN ("
+        "SELECT token_hash FROM order_tokens WHERE order_id = %(order_id)s AND token_hash <> %(hash)s "
+        "ORDER BY created_at DESC LIMIT %(others)s)",
+        {"hash": token_hash, "order_id": order_id, "others": _MAX_TOKENS - 1},
     )

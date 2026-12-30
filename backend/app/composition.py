@@ -27,12 +27,12 @@ from app.application.refund_worker import RefundWorker
 from app.application.refunds import RefundService
 from app.domain.models import MAX_INSTALLMENTS_OTHER_BRANDS, OrderId, PaymentCapabilities, PaymentMethod
 from app.infra.catalog import load_catalog
-from app.infra.db.admin import SqliteAdminRepository
+from app.infra.db.admin import PostgresAdminRepository
 from app.infra.db.database import Database
-from app.infra.db.mural import SqliteMuralRepository
-from app.infra.db.orders import SqliteOrderRepository
-from app.infra.db.outbox import SqliteEmailOutbox
-from app.infra.db.refunds import SqliteRefundRepository
+from app.infra.db.mural import PostgresMuralRepository
+from app.infra.db.orders import PostgresOrderRepository
+from app.infra.db.outbox import PostgresEmailOutbox
+from app.infra.db.refunds import PostgresRefundRepository
 from app.infra.email.composer import ThemedEmailComposer
 from app.infra.email.services import MockEmailService, ResendEmailService
 from app.infra.notifier import InProcessNotifier
@@ -59,10 +59,10 @@ _STOP_SIGNALS: Final = (signal.SIGTERM, signal.SIGINT)
 
 
 def build_services(settings: Settings) -> Services:
-    database = Database(settings.database_path)
+    database = Database(settings.database_url, min_size=settings.db_pool_min_size, max_size=settings.db_pool_max_size)
     client = httpx.AsyncClient()
     catalog = load_catalog(settings.catalog_path)
-    orders = SqliteOrderRepository(database, boleto_emails_per_day=settings.boleto_emails_per_day)
+    orders = PostgresOrderRepository(database, boleto_emails_per_day=settings.boleto_emails_per_day)
     notifier = InProcessNotifier()
     gateway = _build_gateway(settings, client)
     limits = OrderLimits(
@@ -91,7 +91,7 @@ def build_services(settings: Settings) -> Services:
     # Uma só para a fila de e-mails e a anonimização: é ela que impede um e-mail com dados já apagados.
     order_locks: KeyedLock[OrderId] = KeyedLock()
     email_worker = EmailOutboxWorker(
-        outbox=SqliteEmailOutbox(database),
+        outbox=PostgresEmailOutbox(database),
         orders=orders,
         composer=ThemedEmailComposer(
             couple_emails=settings.couple_emails,
@@ -102,7 +102,7 @@ def build_services(settings: Settings) -> Services:
         service=_build_email_service(settings, client),
         order_locks=order_locks,
     )
-    refunds = SqliteRefundRepository(database)
+    refunds = PostgresRefundRepository(database)
     refund_worker = RefundWorker(orders=orders, refunds=refunds, gateway=gateway, email_worker=email_worker)
     sweeper = OrderSweeper(checkout=checkout, notifier=notifier)
     code_recovery = CodeRecovery(checkout)
@@ -166,9 +166,9 @@ def build_services(settings: Settings) -> Services:
         payment_events=payment_events,
         code_recovery=code_recovery,
         refunds=RefundService(orders=orders, refunds=refunds, email_worker=email_worker, refund_worker=refund_worker),
-        mural=MuralService(SqliteMuralRepository(database)),
+        mural=MuralService(PostgresMuralRepository(database)),
         admin=AdminService(
-            SqliteAdminRepository(database),
+            PostgresAdminRepository(database),
             order_locks=order_locks,
             orders=orders,
             gateway=gateway,

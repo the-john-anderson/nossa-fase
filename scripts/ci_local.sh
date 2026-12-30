@@ -5,7 +5,8 @@
 #   ./scripts/ci_local.sh backend-testes  só as checagens citadas (os nomes estão em ALL, abaixo)
 #
 # Precisa de Docker, uv, Node e Google Chrome. O site de teste sobe num projeto Compose próprio (nossafase-ci), com
-# porta, imagens e banco só dele, removidos no fim: o site que já estiver no ar não é tocado.
+# porta, imagens e banco só dele, e a suíte do backend usa um PostgreSQL à parte. Tudo é removido no fim: o site e o
+# banco que já estiverem no ar não são tocados.
 #
 # Variáveis opcionais:
 #   CI_LOCAL_JOBS  checagens ao mesmo tempo (padrão: 4)
@@ -20,10 +21,12 @@ PORT="${CI_LOCAL_PORT:-8099}"
 BASE_REF="${BASE_REF:-main}"
 BASE_URL="http://127.0.0.1:${PORT}"
 PROJECT=nossafase-ci
+POSTGRES="$PROJECT-postgres-testes"
 
 # O Compose não lê o .env do projeto: os testes não podem depender dos dados de produção.
 export COMPOSE_ENV_FILES=/dev/null
-export NOSSAFASE_IMAGE_TAG=ci NOSSAFASE_PORT="$PORT" SITE_URL="$BASE_URL"
+# Porta 0 = qualquer uma livre: o banco do site de teste não disputa a 5432 com o de desenvolvimento.
+export NOSSAFASE_IMAGE_TAG=ci NOSSAFASE_PORT="$PORT" NOSSAFASE_DB_PORT=0 SITE_URL="$BASE_URL"
 export HUSKY=0 NG_CLI_ANALYTICS=false
 
 # As que usam o site no ar ficam por último e em sequência, para não disputar CPU com as outras.
@@ -37,12 +40,16 @@ mkdir "$WORK/repo" "$WORK/trivy"
 compose() { docker compose --project-directory "$ROOT" -f "$ROOT/docker-compose.yml" -p "$PROJECT" "$@"; }
 
 STARTED_COMPOSE=""
+STARTED_POSTGRES=""
 cleanup() {
+  if [ -n "$STARTED_POSTGRES" ]; then
+    docker rm --force --volumes "$POSTGRES" >/dev/null 2>&1 || printf 'Aviso: sobrou o contêiner %s.\n' "$POSTGRES" >&2
+  fi
   if [ -n "$STARTED_COMPOSE" ]; then
     compose down --volumes --rmi all >/dev/null 2>&1 || printf 'Aviso: sobrou algo do projeto %s.\n' "$PROJECT" >&2
   fi
   # O Trivy grava o cache como root dentro do contêiner.
-  docker run --rm --network none -v "$WORK/trivy:/cache" --entrypoint sh "$(pinned ci-backend ALPINE_IMAGE)" \
+  docker run --rm --network none -v "$WORK/trivy:/cache" --entrypoint sh "$(pinned security TRIVY_IMAGE)" \
     -c 'rm -rf /cache/*' >/dev/null 2>&1 || printf 'Aviso: sobrou cache do Trivy em %s.\n' "$WORK" >&2
   rm -rf "$WORK"
 }
@@ -56,6 +63,28 @@ pinned() {
     return 1
   }
   printf '%s' "$value"
+}
+
+# O banco da suíte do backend e dos scripts, igual ao do CI: em memória e em uma porta livre.
+start_postgres() {
+  local image tries=0
+  image="$(sed -n 's/^ *image: \(.*postgres:.*\)$/\1/p' "$ROOT/.github/workflows/ci-backend.yml" | head -n 1)"
+  docker run --detach --name "$POSTGRES" --publish 127.0.0.1::5432 --tmpfs /var/lib/postgresql \
+    --env POSTGRES_USER=nossafase --env POSTGRES_PASSWORD=nossafase \
+    --env POSTGRES_INITDB_ARGS="--encoding=UTF8 --locale-provider=builtin --builtin-locale=C.UTF-8 \
+--set=max_connections=300 --set=fsync=off --set=synchronous_commit=off --set=full_page_writes=off" \
+    "$image" >/dev/null
+  STARTED_POSTGRES=1
+  until docker exec "$POSTGRES" pg_isready --host=127.0.0.1 --username=nossafase --quiet; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 150 ] || {
+      printf 'O PostgreSQL dos testes não respondeu em 30 s.\n' >&2
+      return 1
+    }
+    sleep 0.2
+  done
+  NOSSAFASE_TEST_DATABASE_URL="postgresql://nossafase:nossafase@$(docker port "$POSTGRES" 5432/tcp)/postgres"
+  export NOSSAFASE_TEST_DATABASE_URL
 }
 
 # O "npm ci" do CI, sem apagar o node_modules que um "ng serve" aberto esteja usando.
@@ -101,10 +130,7 @@ check_scripts() {
   uv run --no-sync pytest
   uv run --no-sync python generate_og_image.py --check
   docker run --rm --network none -v "$ROOT:/mnt:ro" "$(pinned ci-backend SHELLCHECK_IMAGE)" -x \
-    scripts/sqlite_backup.sh scripts/ci_local.sh scripts/tests/sqlite_backup_test.sh \
-    scripts/tests/nginx_hardening_test.sh
-  docker run --rm -v "$ROOT/scripts:/scripts:ro" "$(pinned ci-backend ALPINE_IMAGE)" \
-    sh -c 'apk add --no-cache sqlite && /scripts/tests/sqlite_backup_test.sh'
+    scripts/ci_local.sh scripts/tests/nginx_hardening_test.sh
 }
 
 check_frontend-qualidade() {
@@ -183,7 +209,7 @@ check_imagens() {
   local image trivy
   trivy="$(pinned security TRIVY_IMAGE)"
   compose build
-  for image in nossafase-backend nossafase-frontend nossafase-backup; do
+  for image in nossafase-backend nossafase-frontend; do
     docker run --rm -v /var/run/docker.sock:/var/run/docker.sock:ro -v "$WORK/trivy:/root/.cache/trivy" \
       "$trivy" image --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
       "${image}:${NOSSAFASE_IMAGE_TAG}"
@@ -242,6 +268,14 @@ if [[ " ${selected[*]} " =~ \ (imagens|e2e)\  ]]; then
     exit 1
   fi
   STARTED_COMPOSE=1
+fi
+
+if [[ " ${selected[*]} " =~ \ (backend-testes|scripts)\  ]]; then
+  if docker container inspect "$POSTGRES" >/dev/null 2>&1; then
+    printf 'O contêiner %s já existe: há outra rodada em andamento?\n' "$POSTGRES" >&2
+    exit 1
+  fi
+  start_postgres
 fi
 
 for name in "${selected[@]}"; do

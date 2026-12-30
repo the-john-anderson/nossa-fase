@@ -15,6 +15,44 @@ x-hardening: &hardening
       max-file: "5"
 
 services:
+  # Só para desenvolver e testar. Em produção o banco é o da Azure, e docker-compose.prod.yml tira este serviço.
+  postgres:
+    <<: *hardening
+    image: public.ecr.aws/docker/library/postgres:19.0-alpine3.25@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
+    user: postgres
+    # A suíte do backend usa este mesmo servidor, com várias conexões por processo de teste.
+    # log_error_verbosity=terse evita gravar DETAIL com a linha inteira (nome e e-mail) nos logs do PostgreSQL.
+    command: [postgres, -c, max_connections=300, -c, log_error_verbosity=terse]
+    environment:
+      POSTGRES_USER: nossafase
+      # Senha só do banco local, que só atende nesta máquina.
+      POSTGRES_PASSWORD: nossafase
+      POSTGRES_DB: nossafase
+      # A ordem dos textos não depende da libc: trocar a imagem nunca estraga um índice.
+      POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale-provider=builtin --builtin-locale=C.UTF-8
+    ports:
+      - "127.0.0.1:${NOSSAFASE_DB_PORT:-5432}:5432"
+    volumes:
+      - postgres:/var/lib/postgresql
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+      - /run/postgresql:size=1m,mode=1777
+    # "edge" é o que deixa a porta chegar a esta máquina; a rede interna não publica nenhuma.
+    networks: [internal, edge]
+    shm_size: 128m
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 512
+    stop_grace_period: 30s
+    healthcheck:
+      # Pelo TCP: na primeira subida o servidor temporário, que cria o banco, só atende pelo socket.
+      test: ["CMD", "pg_isready", "--host=127.0.0.1", "--username=nossafase", "--dbname=nossafase", "--quiet"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      start_interval: 1s
+      retries: 5
+
   backend:
     <<: *hardening
     build:
@@ -23,7 +61,7 @@ services:
     image: nossafase-backend:${NOSSAFASE_IMAGE_TAG:-local}
     environment:
       NOSSAFASE_ENVIRONMENT: development
-      NOSSAFASE_DATABASE_PATH: /data/nossafase.db
+      NOSSAFASE_DATABASE_URL: postgresql://nossafase:nossafase@postgres:5432/nossafase
       NOSSAFASE_PAYMENT_PROVIDER: mock
       NOSSAFASE_EMAIL_PROVIDER: mock
       NOSSAFASE_ADMIN_AUTH_MODE: dev
@@ -33,8 +71,9 @@ services:
       NOSSAFASE_RATE_LIMIT_ORDERS: "1000"
       NOSSAFASE_RATE_LIMIT_REFUNDS: "1000"
       NOSSAFASE_RATE_LIMIT_REQUESTS: "10000"
-    volumes:
-      - data:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
     tmpfs:
       - /tmp:size=16m,mode=1777
     networks: [internal]
@@ -67,46 +106,10 @@ services:
     cpus: 0.5
     pids_limit: 64
 
-  backup:
-    <<: *hardening
-    build:
-      context: ./backend
-      target: backup
-      additional_contexts:
-        scripts: ./scripts
-    image: nossafase-backup:${NOSSAFASE_IMAGE_TAG:-local}
-    depends_on:
-      backend:
-        condition: service_healthy
-    environment:
-      DATABASE_PATH: /data/nossafase.db
-      BACKUP_DIR: /backups
-      BACKUP_INTERVAL_SECONDS: "86400"
-      BACKUP_RETENTION_DAYS: "30"
-    volumes:
-      # Com escrita: o SQLite em WAL precisa criar o -shm ao lado do banco mesmo para ler.
-      - data:/data
-      - backups:/backups
-    tmpfs:
-      - /tmp:size=16m,mode=1777
-    network_mode: none
-    mem_limit: 128m
-    cpus: 0.5
-    pids_limit: 32
-    healthcheck:
-      # Saudável = existe um backup com menos de 26 horas.
-      test: ["CMD-SHELL", "find /backups -name 'nossafase-*.db.gz' -mmin -1560 | grep -q ."]
-      interval: 60s
-      timeout: 5s
-      start_period: 60s
-      start_interval: 2s
-      retries: 3
-
 networks:
   internal:
     internal: true
   edge:
 
 volumes:
-  data:
-  backups:
+  postgres:

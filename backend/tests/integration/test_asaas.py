@@ -522,7 +522,18 @@ def test_webhook_reference_points_to_the_order() -> None:
 
 
 @pytest.mark.parametrize(
-    "body", [b"", b"[]", b'{"event":"PAYMENT_CONFIRMED"}', _webhook("PAYMENT_CONFIRMED", "NaN"), _webhook("", "1")]
+    "body",
+    [
+        b"",
+        b"[]",
+        b'{"event":"PAYMENT_CONFIRMED"}',
+        _webhook("PAYMENT_CONFIRMED", "NaN"),
+        _webhook("", "1"),
+        # O PostgreSQL não guarda o caractere nulo: aceito aqui, ele viraria um erro interno na gravação.
+        _webhook("PAYMENT_CONFIRMED").replace(b"evt_1", rb"evt_\u0000"),
+        _webhook("PAYMENT_CONFIRMED").replace(b"pay_1", rb"pay_\u0000"),
+        _webhook(r"PAYMENT_\u0000"),
+    ],
 )
 def test_unreadable_webhooks_are_refused(body: bytes) -> None:
     with pytest.raises(InvalidInputError):

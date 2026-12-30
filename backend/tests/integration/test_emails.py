@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from html import unescape
 from html.parser import HTMLParser
-from typing import TYPE_CHECKING, override
+from typing import override
 from uuid import uuid7
 
 import httpx
@@ -40,9 +40,6 @@ from tests.adversarial.production import running_production
 from tests.adversarial.support import order_id_of
 from tests.factories import OrderFactory
 from tests.fake_http import FakeHttp, Reply, body_of, reply
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 pytestmark = pytest.mark.anyio
 
@@ -181,13 +178,13 @@ def test_the_receipt_escapes_everything_the_guest_wrote() -> None:
         assert raw not in receipt.html
 
 
-async def test_the_configured_contact_reaches_the_guest(tmp_path: Path) -> None:
+async def test_the_configured_contact_reaches_the_guest(database_url: SecretStr) -> None:
     contact = {
         "site_url": "https://casamento.example.com/",
         "contact_email": "privacidade@casamento.example.com",
         "contact_phone": "21912345678",
     }
-    async with running_production(tmp_path, **contact) as shop:
+    async with running_production(database_url, **contact) as shop:
         _ = await shop.webhook("PAYMENT_CONFIRMED", order_id_of(await shop.order()))
         bodies = [body_of(await shop.next_email()) for _ in PAYMENT_EMAILS]
     (receipt,) = [body for body in bodies if body["to"] == ["maria@example.com"]]

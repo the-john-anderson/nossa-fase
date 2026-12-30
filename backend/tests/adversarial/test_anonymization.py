@@ -1,9 +1,7 @@
-"""Anonimização em corrida com pagamentos, e-mails e leituras, e o que sobra nos bytes do banco."""
+"""Anonimização em corrida com pagamentos, devoluções, e-mails e leituras, e o que sobra em cada tabela."""
 
 import asyncio
 import logging
-import sqlite3
-from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Final, override
 
@@ -12,19 +10,27 @@ import time_machine
 
 from app.domain.errors import EmailDeliveryError
 from app.domain.models import PAYMENT_EMAILS, EmailKind, EmailMessage, OrderStatus, OutboxEmail, PaymentEventKind
-from app.infra.db.database import Database
-from app.infra.db.mural import SqliteMuralRepository
-from app.infra.db.outbox import SqliteEmailOutbox
+from app.infra.db.mural import PostgresMuralRepository
+from app.infra.db.outbox import PostgresEmailOutbox
 from tests.adversarial.support import MailRecorder, ScriptedGateway, as_object, mail_worker, place
 from tests.conftest import ADMIN_ASSERTION, World, build_world
-from tests.factories import PayerFactory, PaymentEventFactory, PlaceOrderFactory
+from tests.factories import (
+    VALID_CPF,
+    Json,
+    PaymentEventFactory,
+    card_payment,
+    order_with,
+    pix_automatic_payment,
+    two_cards_payment,
+)
+from tests.postgres import dump, query
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     import httpx
+    from pydantic import SecretStr
 
     from app.domain.models import Catalog, Order, OrderId, PaymentCapabilities
+    from app.infra.db.database import Database
 
 pytestmark = pytest.mark.anyio
 
@@ -35,12 +41,15 @@ NAME: Final = "Zenobia Quintaneiro"
 EMAIL: Final = "canario@pagador-secreto.example"
 NICKNAME: Final = "Apelido Canario"
 MESSAGE: Final = "Recado que so este convidado escreveu"
-PERSONAL: Final = (NAME, EMAIL, NICKNAME, MESSAGE)
+COMMENT: Final = "Motivo que so este convidado contou"
+PERSONAL: Final = (NAME, EMAIL, NICKNAME, MESSAGE, COMMENT)
+
+PIX: Final[Json] = {"method": "pix"}
 
 
-async def _place(world: World) -> Order:
-    payer = PayerFactory.build(full_name=NAME, email=EMAIL)
-    return await place(world, PlaceOrderFactory.build(payer=payer, nickname=NICKNAME, message=MESSAGE))
+async def _place(world: World, payment: Json = PIX) -> Order:
+    payer = {"full_name": NAME, "cpf": VALID_CPF, "email": EMAIL}
+    return await place(world, order_with(payment, payer=payer, nickname=NICKNAME, message=MESSAGE))
 
 
 async def _deliver(world: World, order: Order, kind: PaymentEventKind) -> OrderStatus | None:
@@ -59,17 +68,17 @@ async def _erase(client: httpx.AsyncClient, order_id: OrderId) -> dict[str, obje
     return as_object(answer)
 
 
-def _leftovers(folder: Path) -> list[tuple[str, str]]:
-    """Que dado pessoal ainda está nos bytes de cada arquivo do banco, mesmo onde nenhuma consulta chega."""
-    return [
-        (path.name, needle)
-        for path in sorted(folder.glob("nossafase.db*"))
-        for needle in PERSONAL
-        if needle.encode() in path.read_bytes()
-    ]
+async def _ask_refund(client: httpx.AsyncClient, order_id: OrderId) -> httpx.Response:
+    ask = {"order_id": str(order_id), "email": EMAIL, "reason": "other", "comment": COMMENT}
+    return await client.post("/api/refund-requests", json=ask)
 
 
-class _PausedAfterReading(SqliteEmailOutbox):
+def _leftovers(url: SecretStr) -> list[tuple[str, str]]:
+    """Que dado pessoal ainda está em cada tabela, mesmo em uma coluna que nenhuma consulta do site lê."""
+    return [(table, needle) for table, content in dump(url).items() for needle in PERSONAL if needle in content]
+
+
+class _PausedAfterReading(PostgresEmailOutbox):
     """Segura o worker logo depois de ler a fila, antes de ele pegar a trava do pedido."""
 
     def __init__(self, database: Database) -> None:
@@ -128,7 +137,9 @@ async def test_the_erasure_waits_for_the_email_that_is_already_leaving(
 
 
 @pytest.mark.parametrize("kind", [PaymentEventKind.PAID, PaymentEventKind.REFUNDED])
-async def test_a_payment_event_racing_the_erasure_brings_nothing_back(world: World, kind: PaymentEventKind) -> None:
+async def test_a_payment_event_racing_the_erasure_brings_nothing_back(
+    world: World, database_url: SecretStr, kind: PaymentEventKind
+) -> None:
     for index in range(BURST):
         order = await _place(world)
         assert await _deliver(world, order, PaymentEventKind.EXPIRED) is OrderStatus.EXPIRED
@@ -142,12 +153,27 @@ async def test_a_payment_event_racing_the_erasure_brings_nothing_back(world: Wor
         assert stored.anonymized_at is not None
         assert (stored.payer_name, stored.payer_email, stored.nickname, stored.message) == (None,) * 4
         assert await world.orders.token_hashes(order.id) == ()
-    assert await SqliteMuralRepository(world.database).admin_entries(before=None, limit=50) == ()
+    assert _leftovers(database_url) == []
+    assert await PostgresMuralRepository(world.database).admin_entries(before=None, limit=50) == ()
     mail = MailRecorder()
     _ = await mail_worker(world, mail).process_due()
     for message in mail.sent:
         assert message.kind is EmailKind.COUPLE_ALERT
         assert not [needle for needle in PERSONAL if needle in f"{message.subject}\n{message.text}\n{message.html}"]
+
+
+async def test_a_refund_request_racing_the_erasure_leaves_no_comment(
+    client: httpx.AsyncClient, world: World, database_url: SecretStr
+) -> None:
+    """Gravado logo depois da anonimização, o comentário ficaria para sempre: repeti-la não limpa o pedido de novo."""
+    for index in range(BURST):
+        order = await _paid(world)
+        if index % 2:
+            answer, _ = await asyncio.gather(_ask_refund(client, order.id), world.admin.anonymize(order.id))
+        else:
+            _, answer = await asyncio.gather(world.admin.anonymize(order.id), _ask_refund(client, order.id))
+        assert answer.status_code in {200, 404}, answer.text
+    assert _leftovers(database_url) == []
 
 
 async def test_a_burst_of_erasures_is_a_single_one(
@@ -161,10 +187,11 @@ async def test_a_burst_of_erasures_is_a_single_one(
 
 
 async def test_the_site_keeps_working_during_the_erasure(
-    client: httpx.AsyncClient, world: World, tmp_path: Path
+    client: httpx.AsyncClient, world: World, database_url: SecretStr
 ) -> None:
-    """A limpeza do arquivo espera as leituras do próprio site em vez de falhar por causa delas."""
+    """Visitas, compras e anonimizações correm juntas, e nenhuma falha por causa das outras."""
     orders = [await _paid(world) for _ in range(4)]
+    assert _leftovers(database_url)
 
     async def visit() -> None:
         for _ in range(30):
@@ -176,7 +203,7 @@ async def test_the_site_keeps_working_during_the_erasure(
             assert await _deliver(world, bought, PaymentEventKind.PAID) is OrderStatus.PAID
 
     _ = await asyncio.gather(visit(), buy(), visit(), *(_erase(client, order.id) for order in orders))
-    assert _leftovers(tmp_path) == []
+    assert _leftovers(database_url) == []
     assert (await client.get("/api/mural")).text.count("Tia do Pavê") == 4
 
 
@@ -200,30 +227,35 @@ async def test_a_gateway_answer_after_the_erasure_restores_nothing(
     assert await world.orders.token_hashes(order.id) == ()
 
 
-async def test_copies_left_behind_by_the_past_also_disappear(
-    tmp_path: Path, catalog: Catalog, capabilities: PaymentCapabilities
+@pytest.mark.parametrize(
+    "payment", [PIX, {"method": "boleto"}, card_payment(), two_cards_payment(), pix_automatic_payment()]
+)
+async def test_the_personal_data_lives_only_where_the_erasure_reaches(
+    client: httpx.AsyncClient, world: World, database_url: SecretStr, payment: Json
 ) -> None:
-    """Uma tabela refeita com o `secure_delete` desligado deixa a cópia antiga em páginas que ninguém mais lê."""
-    path = tmp_path / "nossafase.db"
-    database = Database(path)
-    await database.open()
-    order = await _paid(build_world(database, catalog, ScriptedGateway(capabilities)))
-    await database.close()
-    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
-        for statement in (
-            "PRAGMA secure_delete = OFF",
-            "CREATE TABLE old_orders AS SELECT * FROM orders",
-            "DROP TABLE old_orders",
-        ):
-            _ = connection.execute(statement)
-    assert path.read_bytes().count(EMAIL.encode()) == 2
+    """Uma cópia em qualquer outra tabela, como a dos avisos do Asaas, ficaria para trás sem ninguém ver."""
+    order = await _place(world, payment)
+    await world.card_capture.process_due()
+    await world.payment_events.simulate_confirmation(order.id)
+    assert (await _ask_refund(client, order.id)).status_code == 200
+    assert await mail_worker(world, MailRecorder()).process_due() > 0
+    assert _leftovers(database_url) == [
+        *(("orders", needle) for needle in (NAME, EMAIL, NICKNAME, MESSAGE)),
+        ("refund_requests", COMMENT),
+    ]
+    _ = await _erase(client, order.id)
+    assert _leftovers(database_url) == []
 
-    await database.open()
-    try:
-        world = build_world(database, catalog, ScriptedGateway(capabilities))
-        erased = await world.admin.anonymize(order.id)
-        assert erased.payer_email is None
-        assert _leftovers(tmp_path) == []
-    finally:
-        await database.close()
-    assert _leftovers(tmp_path) == []
+
+async def test_the_planner_statistics_never_hold_personal_data(
+    client: httpx.AsyncClient, world: World, database_url: SecretStr
+) -> None:
+    """O ANALYZE do autovacuum copia amostras de cada coluna para um catálogo que a anonimização não alcança."""
+    for _ in range(3):
+        order = await _place(world, pix_automatic_payment())
+        await world.payment_events.simulate_confirmation(order.id)
+        assert (await _ask_refund(client, order.id)).status_code == 200
+    _ = query(database_url, "ANALYZE")
+    samples = str(query(database_url, "SELECT to_jsonb(s) AS sample FROM pg_stats AS s WHERE schemaname = 'public'"))
+    assert "pix_automatic" in samples
+    assert [needle for needle in PERSONAL if needle in samples] == []
