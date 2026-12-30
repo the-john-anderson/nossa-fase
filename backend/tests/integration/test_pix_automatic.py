@@ -42,7 +42,7 @@ from app.domain.schedule import (
 )
 from app.infra.config import Settings, SplitRule
 from tests.adversarial.support import ScriptedGateway, as_object, assert_problem, order_id_of, place, submit
-from tests.conftest import ADMIN_ASSERTION, World, build_world
+from tests.conftest import ADMIN_COOKIE, World, build_world
 from tests.factories import PaymentEventFactory, order_with, pix_automatic_payment
 
 if TYPE_CHECKING:
@@ -53,7 +53,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.anyio
 
-ADMIN: Final = {"Cf-Access-Jwt-Assertion": ADMIN_ASSERTION}
+ADMIN: Final = ADMIN_COOKIE
 NICKNAME: Final = "Tia do Pavê"
 
 

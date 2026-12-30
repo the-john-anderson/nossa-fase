@@ -155,6 +155,21 @@ class Site:
             "privacy_accepted_at": CREATED_AT,
         }
         self.insert("orders", **(order | changes))
+        merged = order | changes
+        if isinstance(email := merged["payer_email"], str) and isinstance(name := merged["payer_name"], str):
+            self.insert(
+                "buyers",
+                id=uuid5(order_id, "comprador"),
+                email_normalized=email.lower(),
+                full_name=name,
+                phone="21999998888",
+                has_paid_order=status == "paid",
+                orders_count=1,
+                last_order_status=status,
+                last_order_at=CREATED_AT,
+                created_at=CREATED_AT,
+                updated_at=CREATED_AT,
+            )
         line: dict[str, object] = {"item_id": "sofa", "item_name": "Sofá", "amount_cents": 32000, "price_cents": 320000}
         self.insert("order_lines", order_id=order_id, position=0, **line)
         self.insert("order_tokens", order_id=order_id, token_hash=f"{mark}token", created_at=CREATED_AT)
@@ -321,15 +336,15 @@ def pay(connection: psycopg.Connection, order_id: UUID) -> None:
 
 def button_statements() -> list[bytes]:
     """Os comandos do botão, lidos do código do backend: os dois projetos não têm pacotes em comum."""
-    sources = [(BACKEND_DB / name).read_text(encoding="utf-8") for name in ("admin.py", "order_rules.py")]
+    sources = [(BACKEND_DB / name).read_text(encoding="utf-8") for name in ("admin.py", "order_rules.py", "buyers.py")]
     nodes = [node for source in sources for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Constant)]
     texts = [node.value for node in nodes if isinstance(node.value, str)]
-    # O pedido primeiro: o código do cliente só sai dos que já estão anonimizados.
+    # O pedido primeiro: o código do cliente e o comprador só saem dos que já estão anonimizados.
     return [
         text.encode()
         for start in ("UPDATE orders ", "UPDATE pix_automatic_plans ", "UPDATE refund_requests ", "DELETE ")
         for text in texts
-        if text.startswith(start)
+        if text.startswith(start) and text != "DELETE FROM buyers WHERE id = %(id)s"
     ]
 
 
@@ -363,6 +378,7 @@ def test_dry_run_only_counts(site: Site, capsys: pytest.CaptureFixture[str]) -> 
         "  recados no mural: 4",
         "  credenciais de acompanhamento: 4",
         "  registros de e-mail: 4",
+        "  compradores: 3",
         "  pedidos anonimizados antes: 1",
         "  pedidos à espera de pagamento, mantidos: 1",
         "O expurgo geral só é liberado a partir de 25/11/2027.",
@@ -377,7 +393,7 @@ def test_the_database_itself_refuses_to_write_in_a_dry_run(
     monkeypatch.setattr(
         lgpd_purge,
         "COUNT_RELATED",
-        "UPDATE orders SET nickname = NULL RETURNING 0 AS mural_entries, 0 AS order_tokens, 0 AS emails",
+        "UPDATE orders SET nickname = NULL RETURNING 0 AS mural_entries, 0 AS order_tokens, 0 AS emails, 0 AS buyers",
     )
     before = site.dump()
     assert run("--dry-run") == EXIT_ERROR
@@ -397,7 +413,7 @@ def test_general_purge_leaves_only_pending_orders(site: Site, capsys: pytest.Cap
 
     assert run("--include-pending") == EXIT_OK
     assert site.personal_data_left() == set()
-    assert site.rows(COUNT_RELATED) == [(0, 0, 0)]
+    assert site.rows("SELECT count(*) FROM buyers") == [(0,)]
     # O pedido de devolução fica sem o texto: apagar a linha faria um estorno em andamento ser esquecido.
     refunds = site.rows("SELECT state, reason, comment FROM refund_requests")
     assert refunds == [("awaiting_couple", None, None)] * 5
@@ -440,8 +456,9 @@ def test_the_rule_is_the_same_as_the_button(site: Site) -> None:
             place.plant_pix_automatic("paid", "active", ("paid", "scheduled", "scheduled"))
         for order_id in (PAID, CARD, DECLINED, TWO_CARDS, BOLETO, PIX_AUTOMATIC):
             assert run("--order", str(order_id)) == EXIT_OK
+            (email,) = other.rows("SELECT payer_email FROM orders WHERE id = %(id)s", {"id": order_id})[0]
             for statement in button_statements():
-                _ = other.connection.execute(statement, {"id": order_id, "at": DEADLINE})
+                _ = other.connection.execute(statement, {"id": order_id, "at": DEADLINE, "email": email})
         assert site.personal_data_left() == {PENDING, ERASED}
         assert site.dump() == other.dump()
 

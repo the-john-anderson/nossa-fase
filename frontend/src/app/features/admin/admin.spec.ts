@@ -77,6 +77,19 @@ const erasedOrderJson = {
   message: null,
   anonymized_at: '2027-06-01T15:00:00Z',
 };
+const coupleMeJson = { email: 'john@example.com', role: 'couple' };
+const plannerMeJson = { email: 'cerimonialista@example.com', role: 'planner' };
+const buyerJson = {
+  id: ORDER_ID,
+  email: 'maria@example.com',
+  full_name: 'Maria Convidada',
+  phone: '21999998888',
+  has_paid_order: true,
+  orders_count: 2,
+  last_order_status: 'paid',
+  last_order_at: '2027-01-01T12:00:00Z',
+  linked_family_id: null,
+};
 const entryJson = { ...muralEntryJson, hidden: false, order_id: ORDER_ID };
 
 describe('Admin', () => {
@@ -95,6 +108,10 @@ describe('Admin', () => {
     await settle();
   }
 
+  async function enterAsCouple(): Promise<void> {
+    await flush('/api/admin/auth/me', coupleMeJson);
+  }
+
   async function click(text: string): Promise<void> {
     const found = Array.from(root.querySelectorAll('button')).find((element) =>
       element.textContent.includes(text),
@@ -106,7 +123,18 @@ describe('Admin', () => {
     await fixture.whenStable();
   }
 
+  async function type(selector: string, value: string): Promise<void> {
+    const input = root.querySelector<HTMLInputElement>(selector);
+    if (!input) {
+      throw new Error(`Não achei "${selector}"`);
+    }
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await fixture.whenStable();
+  }
+
   async function openView(label: string, url: string, body: object): Promise<void> {
+    await enterAsCouple();
     await flush('/api/admin/summary', summaryJson);
     await click(label);
     await flush(url, body);
@@ -137,6 +165,7 @@ describe('Admin', () => {
   });
 
   it('mostra os totais e os presentes do maior para o menor', async () => {
+    await enterAsCouple();
     await flush('/api/admin/summary', summaryJson);
     expect(root.textContent).toContain('R$\u00a01.370,00');
     expect(root.querySelector('[data-testid=received-total]')).toBeNull();
@@ -145,9 +174,14 @@ describe('Admin', () => {
     expect(rows[0]).toContain('R$\u00a01.280,00');
     expect(rows[1]).toContain('Kit Emergência');
     expect(root.querySelector<HTMLElement>('.bar')?.style.width).toBe('100%');
+    expect(root.querySelector('[data-testid=admin-session-bar]')?.textContent).toContain(
+      'john@example.com',
+    );
+    expect(root.querySelector('[data-testid=admin-logout]')?.textContent).toContain('Sair');
   });
 
   it('mostra "Recebido até agora" quando há parcelas futuras do Pix Automático', async () => {
+    await enterAsCouple();
     await flush('/api/admin/summary', { ...summaryJson, received_total: '1123.34' });
     const received = root.querySelector('[data-testid=received-total]')?.textContent ?? '';
     expect(received).toContain('Recebido até agora');
@@ -155,24 +189,65 @@ describe('Admin', () => {
     expect(received).toContain('Pix Automático');
   });
 
-  it('sem sessão, explica o Cloudflare Access e recarrega por navegação completa', async () => {
+  it('sem sessão, pede e-mail e código de 6 dígitos e deixa sair depois', async () => {
+    await flush('/api/admin/auth/me', problemJson('unauthorized', 401), 401);
+    expect(root.querySelector('[data-testid=admin-login]')).not.toBeNull();
+    http.expectNone('/api/admin/summary');
+
+    await type('[data-testid=admin-email]', 'john@example.com');
+    await click('Enviar código');
+    const asked = http.expectOne({ method: 'POST', url: '/api/admin/auth/request-code' });
+    expect(asked.request.body).toEqual({ email: 'john@example.com' });
+    asked.flush({ received: true }, { status: 202, statusText: 'Accepted' });
+    await settle();
+
+    expect(root.querySelector('[data-testid=admin-login-status]')?.textContent).toContain(
+      'código de 6 dígitos',
+    );
+    const codeField = root.querySelector<HTMLInputElement>('[data-testid=admin-code]');
+    expect(codeField?.getAttribute('autocomplete')).toBe('one-time-code');
+    expect(codeField?.getAttribute('inputmode')).toBe('numeric');
+
+    await type('[data-testid=admin-code]', '123456');
+    await click('Entrar');
+    const verified = http.expectOne({ method: 'POST', url: '/api/admin/auth/verify-code' });
+    expect(verified.request.body).toEqual({ email: 'john@example.com', code: '123456' });
+    verified.flush(coupleMeJson);
+    await settle();
+    await flush('/api/admin/summary', summaryJson);
+    expect(root.textContent).toContain('R$\u00a01.370,00');
+
+    await click('Sair');
+    http
+      .expectOne({ method: 'POST', url: '/api/admin/auth/logout' })
+      .flush(null, { status: 204, statusText: 'No Content' });
+    await settle();
+    expect(root.querySelector('[data-testid=admin-login]')).not.toBeNull();
+  });
+
+  it('cerimonialista entra sem carregar dados financeiros nem abas dos noivos', async () => {
+    await flush('/api/admin/auth/me', plannerMeJson);
+    http.expectNone('/api/admin/summary');
+    expect(root.querySelector('h1')?.textContent).toContain('Painel da cerimonialista');
+    expect(root.querySelector('[data-testid=planner-home]')).not.toBeNull();
+    expect(root.querySelector('[data-testid=admin-session-bar]')?.textContent).toContain(
+      'Cerimonialista',
+    );
+    expect(root.querySelector('[data-testid=admin-logout]')).not.toBeNull();
+  });
+
+  it('sessão expirada no resumo oferece recarregar para entrar de novo', async () => {
+    await enterAsCouple();
     await flush('/api/admin/summary', problemJson('unauthorized', 401), 401);
     const alert = root.querySelector('[role="alert"]');
-    expect(alert?.textContent).toContain('Cloudflare Access');
+    expect(alert?.textContent).toContain('código de 6 dígitos');
     expect(alert?.textContent).toContain('Detalhe de unauthorized.');
     const link = alert?.querySelector('a');
     expect(link?.getAttribute('href')).toBe('/admin');
-    // Quem intercepta cliques para o roteador é o routerLink: aqui o navegador precisa navegar.
-    const event = new MouseEvent('click', { bubbles: true, cancelable: true });
-    root.addEventListener('click', (bubbled) => {
-      expect(bubbled.defaultPrevented).toBe(false);
-      bubbled.preventDefault();
-    });
-    link?.dispatchEvent(event);
-    expect.assertions(4);
   });
 
   it('em outra falha, tenta de novo sem sair da página', async () => {
+    await enterAsCouple();
     await flush('/api/admin/summary', problemJson('internal', 500), 500);
     expect(root.textContent).toContain('req-1');
     await click('Tentar de novo');
@@ -616,6 +691,7 @@ describe('Admin', () => {
     const card = (): string => root.querySelector('[data-refund]')?.textContent ?? '';
 
     async function openRefunds(...open: object[]): Promise<void> {
+      await enterAsCouple();
       await flush('/api/admin/summary', { ...summaryJson, open_refunds: 1 });
       expect(root.querySelector('nav')?.textContent).toMatch(/Devoluções\s*\(1 esperando vocês\)/);
       await click('Devoluções');
@@ -712,6 +788,7 @@ describe('Admin', () => {
     });
 
     it('erro ao carregar deixa tentar de novo', async () => {
+      await enterAsCouple();
       await flush('/api/admin/summary', summaryJson);
       await click('Devoluções');
       await flush(URL, problemJson('internal', 500), 500);
@@ -721,6 +798,63 @@ describe('Admin', () => {
         finished: [{ ...waiting, status: 'refunded', refund: { ...refund, state: 'done' } }],
       });
       expect(card()).toContain('Valor devolvido.');
+    });
+  });
+
+  describe('compradores', () => {
+    const URL = '/api/admin/buyers?limit=25';
+
+    it('lista, filtra, busca, edita e exclui compradores', async () => {
+      await openView('Compradores', URL, { buyers: [buyerJson], next_before: null });
+      expect(root.textContent).toContain('Maria Convidada');
+      expect(root.textContent).toContain('(21) 99999-8888');
+      expect(root.querySelector('a[href="https://wa.me/5521999998888"]')).not.toBeNull();
+
+      await click('Não concluiu');
+      await flush('/api/admin/buyers?limit=25&status=unpaid', {
+        buyers: [
+          { ...buyerJson, id: MURAL_ID, has_paid_order: false, last_order_status: 'pending' },
+        ],
+        next_before: null,
+      });
+      expect(root.textContent).toContain('Não concluiu');
+
+      await type('[data-testid=buyers-search]', 'maria');
+      root.querySelector<HTMLButtonElement>('[data-testid=buyers-search-submit]')?.click();
+      await fixture.whenStable();
+      await flush('/api/admin/buyers?limit=25&q=maria&status=unpaid', {
+        buyers: [buyerJson],
+        next_before: null,
+      });
+
+      root.querySelector<HTMLButtonElement>('[data-testid=edit-buyer]')?.click();
+      await fixture.whenStable();
+      await type('[data-testid=edit-buyer-name]', 'Maria Clara');
+      await type('[data-testid=edit-buyer-phone]', '11988887777');
+      root
+        .querySelector<HTMLFormElement>('#edit-buyer-form')
+        ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await fixture.whenStable();
+      const patch = http.expectOne({ method: 'PATCH', url: `/api/admin/buyers/${ORDER_ID}` });
+      expect(patch.request.body).toEqual({ full_name: 'Maria Clara', phone: '11988887777' });
+      patch.flush({ ...buyerJson, full_name: 'Maria Clara', phone: '11988887777' });
+      await settle();
+      expect(root.textContent).toContain('Maria Clara');
+      expect(root.textContent).toContain('(11) 98888-7777');
+
+      root.querySelector<HTMLButtonElement>('[data-testid=delete-buyer]')?.click();
+      await fixture.whenStable();
+      root.querySelector<HTMLButtonElement>('[data-testid=confirm-delete-buyer]')?.click();
+      await fixture.whenStable();
+      http
+        .expectOne({ method: 'DELETE', url: `/api/admin/buyers/${ORDER_ID}` })
+        .flush(null, { status: 204, statusText: 'No Content' });
+      await settle();
+      await flush('/api/admin/buyers?limit=25&q=maria&status=unpaid', {
+        buyers: [],
+        next_before: null,
+      });
+      expect(root.textContent).toContain('Nenhum comprador encontrado');
     });
   });
 });

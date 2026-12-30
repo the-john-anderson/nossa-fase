@@ -6,8 +6,9 @@ from uuid import uuid4, uuid7
 import pytest
 from pydantic import TypeAdapter
 
+from app.api.routers.admin import ADMIN_SESSION_COOKIE
 from tests.adversarial.support import as_object, assert_problem, order_id_of, order_token_of, submit
-from tests.conftest import ADMIN_ASSERTION, WEBHOOK_TOKEN
+from tests.conftest import ADMIN_SESSION, PLANNER_COOKIE, PLANNER_EMAIL, WEBHOOK_TOKEN
 from tests.factories import PaymentEventFactory
 
 if TYPE_CHECKING:
@@ -85,15 +86,26 @@ async def test_a_replay_with_other_data_gives_no_access(client: httpx.AsyncClien
     assert str(order_id_of(created)) not in conflict.text
 
 
+_PUBLIC_ADMIN_AUTH = {
+    ("POST", "/api/admin/auth/request-code"),
+    ("POST", "/api/admin/auth/verify-code"),
+    ("POST", "/api/admin/auth/logout"),
+}
+
+
+def _fill_path(path: str, value: str) -> str:
+    return path.replace("{entry_id}", value).replace("{order_id}", value).replace("{buyer_id}", value)
+
+
 @pytest.mark.parametrize(
     "headers",
     [
         {},
-        {"Cf-Access-Jwt-Assertion": ""},
-        {"Cf-Access-Jwt-Assertion": "lixo"},
-        {"Cf-Access-Jwt-Assertion": f"{ADMIN_ASSERTION}x"},
-        {"Authorization": f"Bearer {ADMIN_ASSERTION}"},
-        {"Cookie": f"CF_Authorization={ADMIN_ASSERTION}"},
+        {"Cookie": f"{ADMIN_SESSION_COOKIE}="},
+        {"Cookie": f"{ADMIN_SESSION_COOKIE}=lixo"},
+        {"Cookie": f"{ADMIN_SESSION_COOKIE}={ADMIN_SESSION}x"},
+        {"Authorization": f"Bearer {ADMIN_SESSION}"},
+        {"Cf-Access-Jwt-Assertion": ADMIN_SESSION},
         {"Cf-Access-Authenticated-User-Email": "noivos@example.com"},
         {"X-Forwarded-User": "noivos@example.com"},
     ],
@@ -107,17 +119,37 @@ async def test_every_admin_route_checks_identity_first(
         for path, operations in paths.items()
         if path.startswith("/api/admin")
         for method in operations
-    }
-    assert len(documented) >= 5
+    } - _PUBLIC_ADMIN_AUTH
+    assert len(documented) >= 8
     for method, path in sorted(documented):
         # Parâmetros inválidos também dão 401: a validação não pode responder antes da identidade.
         valid_id = str(uuid4())
         for target in (
-            path.replace("{entry_id}", valid_id).replace("{order_id}", valid_id),
-            path.replace("{entry_id}", "x").replace("{order_id}", "x") + "?limit=-1&before=x",
+            _fill_path(path, valid_id),
+            _fill_path(path, "x") + "?limit=-1&before=x",
         ):
             response = await client.request(method, target, headers=headers, content=b"{")
             _ = assert_problem(response, 401, "unauthorized")
+
+
+async def test_planner_is_forbidden_from_couple_only_routes(client: httpx.AsyncClient, world: World) -> None:
+    me = await client.get("/api/admin/auth/me", headers=PLANNER_COOKIE)
+    assert me.status_code == 200
+    assert me.json() == {"email": PLANNER_EMAIL, "role": "planner"}
+
+    paths = _paths.validate_python(world.app.openapi()["paths"])
+    couple_only = {
+        (method.upper(), path)
+        for path, operations in paths.items()
+        if path.startswith("/api/admin") and not path.startswith("/api/admin/auth/")
+        for method in operations
+    }
+    assert len(couple_only) >= 7
+    valid_id = str(uuid4())
+    for method, path in sorted(couple_only):
+        for target in (_fill_path(path, valid_id), _fill_path(path, "x") + "?limit=-1&before=x"):
+            response = await client.request(method, target, headers=PLANNER_COOKIE, content=b"{")
+            _ = assert_problem(response, 403, "forbidden")
 
 
 @pytest.mark.parametrize(

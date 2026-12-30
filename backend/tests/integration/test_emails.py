@@ -1,6 +1,6 @@
 import logging
 import re
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from html import unescape
 from html.parser import HTMLParser
@@ -511,6 +511,7 @@ def _every_email() -> list[EmailMessage]:
     )
     order = _boleto_order(message="linha 1\nlinha 2", refund=_refund(), status=OrderStatus.DECLINED)
     emails = [composer.compose(_queued(kind), order) for kind in EmailKind]
+    emails.append(composer.compose_login_code(uuid7(), "john@example.com", "654321", valid_for=timedelta(minutes=10)))
     return [email for email in emails if email is not None]
 
 
@@ -765,3 +766,19 @@ async def test_mock_logs_only_kind_and_id(caplog: pytest.LogCaptureFixture) -> N
     assert str(message.id) in logged
     assert "maria@example.com" not in logged
     assert "Maria" not in logged
+
+
+async def test_login_code_email_and_mock_console_log(caplog: pytest.LogCaptureFixture) -> None:
+    code_email = COMPOSER.compose_login_code(uuid7(), "john@example.com", "482910", valid_for=timedelta(minutes=10))
+    assert code_email.kind is EmailKind.ADMIN_LOGIN_CODE
+    assert code_email.to == ("john@example.com",)
+    assert "482910" in code_email.text
+    assert "482910" in code_email.html
+    assert "10 minutos" in code_email.text
+    _assert_well_formed(code_email.html)
+    with caplog.at_level(logging.INFO):
+        await MockEmailService().send(code_email)
+    (record,) = caplog.records
+    logged = str(vars(record))
+    assert "482910" in logged
+    assert "john@example.com" not in logged

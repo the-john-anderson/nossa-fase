@@ -94,10 +94,36 @@ const entry = {
   order_id: ORDER_ID,
 };
 
+const buyer = {
+  id: ORDER_ID,
+  email: 'maria@example.com',
+  full_name: 'Maria Convidada',
+  phone: '21999998888',
+  has_paid_order: true,
+  orders_count: 2,
+  last_order_status: 'paid',
+  last_order_at: '2027-01-01T12:00:00Z',
+  linked_family_id: null,
+};
+
 async function mockAdmin(page: Page, patchStatus = 200): Promise<void> {
   await page.route('**/api/admin/**', async (route) => {
     const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith('/auth/me')) {
+      await route.fulfill({ json: { email: 'john@example.com', role: 'couple' } });
+      return;
+    }
+    if (path.endsWith('/auth/logout')) {
+      await route.fulfill({ status: 204, body: '' });
+      return;
+    }
     if (request.method() === 'PATCH') {
+      if (path.includes('/buyers/')) {
+        const body = request.postDataJSON() as { full_name: string; phone: string };
+        await route.fulfill({ json: { ...buyer, ...body } });
+        return;
+      }
       const { hidden } = request.postDataJSON() as { hidden: boolean };
       await (patchStatus === 200
         ? route.fulfill({ json: { ...entry, hidden } })
@@ -113,7 +139,6 @@ async function mockAdmin(page: Page, patchStatus = 200): Promise<void> {
           }));
       return;
     }
-    const path = new URL(request.url()).pathname;
     await route.fulfill({
       json: path.endsWith('/summary')
         ? summary
@@ -121,7 +146,9 @@ async function mockAdmin(page: Page, patchStatus = 200): Promise<void> {
           ? { orders: [order], next_before: null }
           : path.endsWith('/refunds')
             ? { open: [refundOrder], finished: [] }
-            : { entries: [entry], next_before: null },
+            : path.endsWith('/buyers')
+              ? { buyers: [buyer], next_before: null }
+              : { entries: [entry], next_before: null },
     });
   });
 }
@@ -270,7 +297,7 @@ test('o diálogo de apagar dados diz o que some e o que fica, e é acessível', 
   await page.getByRole('button', { name: /^Detalhes/ }).click();
   await page.getByRole('button', { name: /^Apagar dados pessoais/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Apagar os dados pessoais?' });
-  await expect(dialog).toContainText('Nome completo e e-mail');
+  await expect(dialog).toContainText('Nome completo, e-mail');
   await expect(dialog).toContainText('Presentes, valores, forma de pagamento e datas');
   await expectHealthy(page);
   await dialog.getByRole('button', { name: 'Cancelar' }).click();
@@ -304,30 +331,79 @@ test('desfaz a ocultação quando o servidor recusa', async ({ page }) => {
   await expect(page.getByRole('button', { name: /^Ocultar o recado/ })).toBeVisible();
 });
 
-test('sem sessão, o botão recarrega a página inteira para passar pelo login', async ({ page }) => {
-  await page.route('**/api/admin/**', (route) =>
-    route.fulfill({
-      status: 401,
-      contentType: 'application/problem+json',
-      json: {
-        type: 'urn:nossafase:error:unauthorized',
-        title: 'Não autorizado',
+test('sem sessão, abre o login por código de 6 dígitos, entra e permite sair', async ({ page }) => {
+  let loggedIn = false;
+  await page.route('**/api/admin/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/auth/request-code')) {
+      await route.fulfill({ status: 202, json: { received: true } });
+      return;
+    }
+    if (path.endsWith('/auth/verify-code')) {
+      loggedIn = true;
+      await route.fulfill({ json: { email: 'john@example.com', role: 'couple' } });
+      return;
+    }
+    if (path.endsWith('/auth/logout')) {
+      loggedIn = false;
+      await route.fulfill({ status: 204, body: '' });
+      return;
+    }
+    if (!loggedIn) {
+      await route.fulfill({
         status: 401,
-        detail: 'Entre com a sua conta para continuar.',
-      },
-    }),
-  );
+        contentType: 'application/problem+json',
+        json: {
+          type: 'urn:nossafase:error:unauthorized',
+          title: 'Não autorizado',
+          status: 401,
+          detail: 'Entre com a sua conta para continuar.',
+        },
+      });
+      return;
+    }
+    await route.fulfill({
+      json: path.endsWith('/auth/me') ? { email: 'john@example.com', role: 'couple' } : summary,
+    });
+  });
+
   await page.goto('/admin');
-  await expect(page.locator('main').getByRole('alert')).toContainText('Cloudflare Access');
+  await expect(page.getByTestId('admin-login')).toBeVisible();
   await expectHealthy(page);
-  const navigation = page.waitForRequest(
-    (request) => request.isNavigationRequest() && new URL(request.url()).pathname === '/admin',
-  );
-  await page.getByRole('link', { name: 'Recarregar e entrar' }).click();
-  await navigation;
+
+  await page.getByTestId('admin-email').fill('john@example.com');
+  await page.getByTestId('admin-request-code').click();
+  await expect(page.getByTestId('admin-code')).toBeFocused();
+  await expectHealthy(page);
+
+  await page.getByTestId('admin-code').fill('123456');
+  await page.getByTestId('admin-verify-code').click();
+  await expect(page.getByText('R$ 4.820,50')).toBeVisible();
+  await expect(page.getByTestId('admin-logout')).toBeVisible();
+
+  await page.getByTestId('admin-logout').click();
+  await expect(page.getByTestId('admin-login')).toBeVisible();
 });
 
-/** Sem simulação: o site de teste abre o painel sem o Cloudflare Access. */
+test('compradores: lista, edita contato e é acessível', async ({ page }) => {
+  await mockAdmin(page);
+  await page.goto('/admin');
+  await page.getByRole('button', { name: 'Compradores' }).click();
+  await expect(page.getByRole('rowheader').getByText('Maria Convidada')).toBeVisible();
+  await expect(page.getByText('(21) 99999-8888')).toBeVisible();
+  await expectHealthy(page);
+
+  await page.getByTestId('edit-buyer').click();
+  const dialog = page.getByRole('dialog', { name: 'Editar comprador' });
+  await expect(dialog).toBeVisible();
+  await expectHealthy(page);
+  await dialog.getByTestId('edit-buyer-name').fill('Maria Clara');
+  await dialog.getByTestId('save-buyer').click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('rowheader').getByText('Maria Clara')).toBeVisible();
+});
+
+/** Sem simulação: o site de teste roda com `admin_auth_mode=dev`. */
 test.describe('painel de verdade, com pedido feito no site', () => {
   /** Faz um pedido com recado dourado e devolve o id. */
   async function placeOrder(page: Page, nickname: string, message: string): Promise<string> {

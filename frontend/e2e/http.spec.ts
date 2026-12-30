@@ -25,7 +25,12 @@ const ORDER = {
   nickname: null,
   privacy_version: PRIVACY_VERSION,
   lines: [{ item_id: 'ima-de-geladeira', amount: '30.00' }],
-  payer: { full_name: 'Maria de Teste', cpf: '52998224725', email: 'maria@example.com' },
+  payer: {
+    full_name: 'Maria de Teste',
+    cpf: '52998224725',
+    email: 'maria@example.com',
+    phone: '11999998888',
+  },
   payment: { method: 'pix' },
 };
 

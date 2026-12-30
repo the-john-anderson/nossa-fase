@@ -80,19 +80,19 @@ página de fatura hospedada dele).
 
 Header obrigatório `Idempotency-Key: <uuid>`. Mesma chave + mesmo corpo devolve o mesmo pedido, sem nova cobrança.
 Mesma chave + corpo diferente: 409. O servidor guarda uma assinatura do corpo para comparar, e nela não entram CPF,
-endereço e telefone da fatura, `privacy_version`, `expected_total`, nem de cada cartão mais que os quatro últimos
-dígitos: mudar um desses campos ainda conta como o mesmo pedido. O pedido fica com a versão dos termos aceita no primeiro
-envio.
+telefone do pagador, endereço da fatura, `privacy_version`, `expected_total`, nem de cada cartão mais que os quatro
+últimos dígitos: mudar um desses campos ainda conta como o mesmo pedido. O pedido fica com a versão dos termos aceita no
+primeiro envio.
 
 ```jsonc
 {
   "immortal_tier": "common",                    // none | common | gold | legendary
   "message": "Felicidades!",                    // 1–280, sem links; null quando o nível é none
   "nickname": "Tia do Pavê",                    // até 40; null ou em branco: o mural mostra "Anônimo"
-  "privacy_version": "2026-12-30",              // versão dos Termos e da Política que o convidado aceitou
+  "privacy_version": "2026-12-31",              // versão dos Termos e da Política que o convidado aceitou
   "expected_total": "321.00",                   // opcional: o total que a tela mostrou, com o recado
   "lines": [{ "item_id": "sofa-soneca", "amount": "320.00" }],  // 1–20, item_id único, amount >= 0.01
-  "payer": { "full_name": "...", "cpf": "00000000000", "email": "..." },  // fiscal, nunca público
+  "payer": { "full_name": "...", "cpf": "00000000000", "email": "...", "phone": "11999999999" },  // nunca público
   "payment": { "method": "pix" }                // um dos cinco formatos abaixo
 }
 ```
@@ -103,7 +103,7 @@ envio.
 { "method": "boleto" }
 { "method": "credit_card", "installments": 3,
   "card": { "holder_name": "...", "number": "...", "expiry_month": "05", "expiry_year": "2030", "cvv": "..." },
-  "billing": { "postal_code": "00000000", "address_number": "123", "phone": "11999999999" } }
+  "billing": { "postal_code": "00000000", "address_number": "123" } }
 { "method": "two_cards",
   "cards": [                                    // sempre dois; card igual ao do credit_card
     { "amount": "200.00", "installments": 1, "card": { ... } },
@@ -111,6 +111,11 @@ envio.
   ],
   "billing": { ... } }                          // uma só, para os dois cartões
 ```
+
+**Telefone do pagador e base de compradores.** `payer.phone` (10 ou 11 dígitos BR) é obrigatório em todas as formas de
+pagamento. No cartão, é reaproveitado no `creditCardHolderInfo` enviado ao Asaas. Em toda tentativa de pedido aceita, o
+servidor grava ou atualiza o comprador em `buyers` (chave `lower(email)`), somando `orders_count` (exceto repetição da
+mesma `Idempotency-Key`) e acompanhando o status do pedido mais recente.
 
 **Dois cartões.** Os dois `amount` somam o total do pedido, com o recado, e cada um é de pelo menos `min_charge`. Os
 números precisam ser diferentes. `installments` é opcional (padrão 1), e os limites de parcelas valem por cartão, sobre o
@@ -416,7 +421,24 @@ tem efeito. Nos dois casos vale o extrato do Asaas.
 
 ## Admin (`/api/admin/*`)
 
-Exige `Cf-Access-Jwt-Assertion` válido (RS256, `iss`, `aud`, `exp`). Sem token ou inválido: 401.
+Autenticação por código numérico de 6 dígitos enviado por e-mail (allowlist fechada via `NOSSAFASE_COUPLE_EMAILS` e
+`NOSSAFASE_PLANNER_EMAILS`; sem tela de cadastro). A sessão fica no cookie `nossafase_admin_session` (`HttpOnly`,
+`Secure` em produção, `SameSite=Lax`, `Path=/`, TTL de 24 horas). Sem sessão válida: `401 unauthorized`. Papel sem
+permissão na rota: `403 forbidden`.
+
+### Autenticação (`/api/admin/auth/*`)
+
+- `POST /api/admin/auth/request-code` `{ "email": "..." }` → `202 Accepted` `{ "received": true }`. Seta cookie
+  `nossafase_admin_login` (`HttpOnly`, `Secure` em produção, `SameSite=Strict`, `Path=/api/admin/auth`, TTL de 10 min)
+  com o ID do desafio. Resposta sempre genérica para não enumerar e-mails; se estiver na allowlist, envia o código por
+  e-mail (guarda apenas HMAC-SHA256, máximo de 5 tentativas). Rate limit próprio (`NOSSAFASE_RATE_LIMIT_LOGIN`)
+- `POST /api/admin/auth/verify-code` `{ "email": "...", "code": "123456" }` → `200` `{ "email", "role": "couple" | "planner" }`.
+  Exige o cookie `nossafase_admin_login` do mesmo navegador. Cria sessão em `admin_sessions`, limpa o cookie do desafio
+  e seta `nossafase_admin_session`. Erro/expirado/excesso de tentativas: `401 unauthorized`
+- `POST /api/admin/auth/logout` → `204 No Content`. Revoga a sessão atual no banco e apaga `nossafase_admin_session`
+- `GET /api/admin/auth/me` → `200` `{ "email", "role": "couple" | "planner" }` (exige sessão válida; qualquer papel)
+
+### Rotas exclusivas dos noivos (`role = couple`; `planner` recebe `403 forbidden`)
 
 - `GET /api/admin/summary` → `{ "paid_total", "received_total", "gifts_total", "immortal_total", "paid_orders",
   "pending_orders", "refunded_orders", "open_refunds", "items": [{ "item_id", "name", "total", "contributions" }] }`.
@@ -448,9 +470,19 @@ Exige `Cf-Access-Jwt-Assertion` válido (RS256, `iss`, `aud`, `exp`). Sem token 
   estorno em andamento ou já feito, `409 refund-unavailable`
 - `GET /api/admin/mural?before=&limit=` → `{ "entries": [MuralEntry + { "hidden": bool, "order_id" }], "next_before" }`
 - `PATCH /api/admin/mural/{id}` `{ "hidden": true }` → a entrada atualizada
+- `GET /api/admin/buyers?before=&limit=&q=&status=` → `{ "buyers": [Buyer], "next_before": string | null }`, com
+  `Buyer` = `{ "id", "email", "full_name", "phone", "has_paid_order", "orders_count", "last_order_status",
+  "last_order_at", "linked_family_id" }`. Ordenado por `(last_order_at DESC, id DESC)`; `before` usa cursor
+  `<microssegundos>_<uuid>`. `q` busca sem acento por nome/e-mail ou pelos dígitos do telefone; `status` filtra por
+  `paid` ou `unpaid`
+- `PATCH /api/admin/buyers/{buyer_id}` `{ "full_name": "...", "phone": "11999999999" }` → o `Buyer` atualizado (`404`
+  se não existir)
+- `DELETE /api/admin/buyers/{buyer_id}` → `204 No Content` (`404` se não existir). Exclui o registro em `buyers` sem
+  alterar pedidos históricos
 - `DELETE /api/admin/orders/{id}/personal-data` → o `AdminOrder` já anonimizado. Atende o pedido do titular (LGPD,
   art. 18): apaga, sem volta, nome, e-mail, apelido, recado, código Pix, boleto, código do cliente no Asaas, a
-  assinatura do corpo, a credencial de acompanhamento e os e-mails do pedido, e tira o recado do mural. Ficam os valores
+  assinatura do corpo, a credencial de acompanhamento e os e-mails do pedido, tira o recado do mural e remove o registro
+  correspondente em `buyers` quando não restar outro pedido identificado daquele e-mail. Ficam os valores
   (inclusive o de cada cartão e o cronograma do Pix Automático), os itens, as datas, o registro do aceite e os
   identificadores da cobrança no gateway, para a conciliação, e a situação da devolução, sem o motivo nem o comentário.
   Id desconhecido responde `404`; pedido `pending`, `409 order-pending`: espere ele ser pago ou vencer.

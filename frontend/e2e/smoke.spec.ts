@@ -276,6 +276,9 @@ for (const path of ['/privacidade', '/termos', '/rota-que-nao-existe', '/admin']
     await page.route('**/api/admin/mural*', (route) =>
       route.fulfill({ json: { entries: [], next_before: null } }),
     );
+    await page.route('**/api/admin/buyers*', (route) =>
+      route.fulfill({ json: { buyers: [], next_before: null } }),
+    );
     await page.goto(path);
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     await page.waitForLoadState('networkidle');
@@ -284,6 +287,7 @@ for (const path of ['/privacidade', '/termos', '/rota-que-nao-existe', '/admin']
       for (const [tab, heading] of [
         ['Contribuições', 'Contribuições'],
         ['Mural', 'Moderação'],
+        ['Compradores', 'Compradores'],
       ] as const) {
         await page.getByRole('button', { name: tab }).click();
         await expect(page.getByRole('heading', { level: 2, name: heading })).toBeVisible();

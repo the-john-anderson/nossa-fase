@@ -117,7 +117,7 @@ export class AdminOrders {
     return `${percentFormat.format(Number(value))}%`;
   }
 
-  /** Sessão vencida: só uma navegação completa passa de novo pelo login do Cloudflare Access. */
+  /** Sessão vencida: recarregar `/admin` abre a tela de login por código novamente. */
   protected needsLogin({ kind }: ApiError): boolean {
     return ['unauthorized', 'forbidden', 'network'].includes(kind);
   }

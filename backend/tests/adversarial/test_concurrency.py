@@ -327,7 +327,10 @@ async def test_the_daily_cap_of_boleto_emails_holds_under_a_burst(
     database: Database, catalog: Catalog, capabilities: PaymentCapabilities
 ) -> None:
     world = build_world(database, catalog, ScriptedGateway(capabilities), boleto_emails_per_day=3)
-    payers = [{"full_name": "Maria", "cpf": "52998224725", "email": f"maria{index}@example.com"} for index in range(12)]
+    payers = [
+        {"full_name": "Maria", "cpf": "52998224725", "email": f"maria{index}@example.com", "phone": "21999999999"}
+        for index in range(12)
+    ]
     _ = await asyncio.gather(*(place(world, order_with({"method": "boleto"}, payer=payer)) for payer in payers))
     assert await _count(world, "orders") == len(payers)
     assert await _count(world, "email_outbox") == 3
@@ -373,7 +376,7 @@ async def test_two_copies_of_the_site_starting_together_migrate_once(postgres: P
         databases = [Database(url) for _ in range(4)]
         _ = await asyncio.gather(*(database.open() for database in databases))
         assert [await database.is_ready() for database in databases] == [True] * 4
-        assert query(url, "SELECT version FROM schema_migrations") == [{"version": 1}]
+        assert query(url, "SELECT version FROM schema_migrations ORDER BY version") == [{"version": 1}, {"version": 2}]
         for database in databases:
             await database.close()
 

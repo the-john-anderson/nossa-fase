@@ -1,0 +1,98 @@
+<section class="login-card" aria-labelledby="admin-login-title" data-testid="admin-login">
+  <div class="login-head">
+    <pm-icon name="lock" />
+    <div>
+      <h2 id="admin-login-title">Entrar no painel</h2>
+      <p class="soft">Acesso restrito aos noivos e ao cerimonial autorizado.</p>
+    </div>
+  </div>
+
+  @if (status(); as message) {
+    <p class="notice" role="status" data-testid="admin-login-status">{{ message }}</p>
+  }
+
+  @if (error(); as message) {
+    <p class="alert" role="alert" data-testid="admin-login-error">{{ message }}</p>
+  }
+
+  @if (step() === 'email') {
+    <form method="post" novalidate (submit)="askCode($event)">
+      <div class="field">
+        <label for="admin-email">E-mail autorizado</label>
+        <p id="admin-email-hint" class="hint">
+          Enviamos um código temporário de 6 dígitos que vale por 10 minutos.
+        </p>
+        <input
+          #emailInput
+          id="admin-email"
+          name="email"
+          type="email"
+          autocomplete="email"
+          autocorrect="off"
+          autocapitalize="none"
+          spellcheck="false"
+          enterkeyhint="next"
+          aria-describedby="admin-email-hint"
+          [attr.aria-invalid]="error() !== null"
+          [value]="email()"
+          (input)="onEmailInput($event)"
+          data-testid="admin-email"
+          required
+        />
+      </div>
+      <button pmButton type="submit" data-testid="admin-request-code" [loading]="busy()">
+        Enviar código
+      </button>
+    </form>
+  } @else {
+    <form method="post" novalidate (submit)="verify($event)">
+      <p class="target">
+        Código enviado para <strong>{{ email() }}</strong>
+      </p>
+      <div class="field">
+        <label for="admin-code">Código de 6 dígitos</label>
+        <p id="admin-code-hint" class="hint">
+          Digite ou cole os 6 números recebidos no e-mail. Ele funciona apenas neste navegador.
+        </p>
+        <input
+          #codeInput
+          id="admin-code"
+          name="code"
+          type="text"
+          class="code-input"
+          inputmode="numeric"
+          autocomplete="one-time-code"
+          autocorrect="off"
+          autocapitalize="none"
+          spellcheck="false"
+          enterkeyhint="done"
+          pattern="\d{6}"
+          maxlength="6"
+          aria-describedby="admin-code-hint"
+          [attr.aria-invalid]="error() !== null"
+          [value]="code()"
+          (input)="onCodeInput($event)"
+          data-testid="admin-code"
+          required
+        />
+      </div>
+      <div class="actions">
+        <button pmButton type="submit" data-testid="admin-verify-code" [loading]="busy()">
+          Entrar
+        </button>
+        <button
+          pmButton
+          type="button"
+          variant="outlined"
+          [loading]="resending()"
+          (click)="resend()"
+        >
+          Pedir outro código
+        </button>
+        <button pmButton type="button" variant="outlined" (click)="backToEmail()">
+          Trocar e-mail
+        </button>
+      </div>
+    </form>
+  }
+</section>

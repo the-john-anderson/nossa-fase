@@ -1,42 +1,43 @@
-"""Tokens falsos contra cada rota do admin, com o autenticador e a configuração de produção."""
+"""Ataques ao login por código de 6 dígitos e às sessões em cookie, com a configuração de produção."""
 
+import asyncio
+import re
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Final
 from uuid import uuid4
 
-import httpx
 import pytest
+import time_machine
 
-from tests.access_tokens import (
-    BAD_CLAIMS,
-    EMAIL,
-    KEY,
-    OTHER_KEY,
-    access_token,
-    certs,
-    forged_tokens,
-    public_jwk,
-)
-from tests.adversarial.production import Production, running_production
+from app.api.routers.admin import ADMIN_LOGIN_COOKIE, ADMIN_SESSION_COOKIE
+from app.application.admin_login import CODE_TTL, MAX_ATTEMPTS, SESSION_TTL
+from tests.adversarial.production import COUPLE_EMAIL, PLANNER_EMAIL, Production, running_production
 from tests.adversarial.support import as_object, assert_problem
-from tests.fake_http import reply
+from tests.fake_http import body_of
+from tests.postgres import dump
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
+    import httpx
     from pydantic import SecretStr
 
 pytestmark = pytest.mark.anyio
 
-HEADER: Final = "Cf-Access-Jwt-Assertion"
+_OTP_CODE: Final = re.compile(r"\b(\d{6})\b")
+_VOLATILE: Final = ("request_id", "trace_id", "instance")
 ROUTES: Final = (
+    ("GET", "/api/admin/auth/me"),
     ("GET", "/api/admin/summary"),
     ("GET", "/api/admin/orders"),
     ("GET", "/api/admin/mural"),
+    ("GET", "/api/admin/buyers"),
     ("PATCH", f"/api/admin/mural/{uuid4()}"),
+    ("PATCH", f"/api/admin/buyers/{uuid4()}"),
+    ("DELETE", f"/api/admin/buyers/{uuid4()}"),
     ("DELETE", f"/api/admin/orders/{uuid4()}/personal-data"),
     ("DELETE", f"/api/admin/orders/{uuid4()}/pix-automatic"),
 )
-_VOLATILE: Final = ("request_id", "trace_id", "instance")
 
 
 @pytest.fixture
@@ -45,70 +46,179 @@ async def shop(database_url: SecretStr) -> AsyncGenerator[Production]:
         yield running
 
 
-async def _call(shop: Production, method: str, path: str, *tokens: str) -> httpx.Response:
+def _shape(problem: dict[str, object]) -> str:
+    return str({field: value for field, value in problem.items() if field not in _VOLATILE})
+
+
+async def _call(shop: Production, method: str, path: str, cookie: str | None = None) -> httpx.Response:
     content = b'{"hidden":true}' if method == "PATCH" else None
-    headers = [(HEADER.encode(), token.encode("latin-1")) for token in tokens]
-    headers.append((b"Content-Type", b"application/json"))
+    headers = {"Content-Type": "application/json"}
+    if cookie is not None:
+        headers["Cookie"] = cookie
     return await shop.client.request(method, path, content=content, headers=headers)
 
 
-async def test_every_forgery_fails_the_same_way_on_every_route(shop: Production) -> None:
-    bad_claims = [access_token(claims=changes) for changes in BAD_CLAIMS.values()]
-    attacks: list[tuple[str, ...]] = [(), *((token,) for token in (*forged_tokens().values(), *bad_claims))]
+async def _request_code(shop: Production, email: str) -> tuple[str, str]:
+    asked = await shop.client.post("/api/admin/auth/request-code", json={"email": email})
+    assert asked.status_code == 202, asked.text
+    challenge = shop.client.cookies.get(ADMIN_LOGIN_COOKIE)
+    assert challenge is not None
+    sent = await shop.next_email()
+    match = _OTP_CODE.search(str(body_of(sent)["text"]))
+    assert match is not None
+    return challenge, match.group(1)
+
+
+async def test_every_forged_session_fails_the_same_way_on_every_route(shop: Production) -> None:
+    attacks = (
+        None,
+        f"{ADMIN_SESSION_COOKIE}=",
+        f"{ADMIN_SESSION_COOKIE}=lixo",
+        f"{ADMIN_SESSION_COOKIE}={'a' * 64}",
+        f"outro=1; {ADMIN_SESSION_COOKIE}=falso",
+    )
     shapes: set[str] = set()
     for method, path in ROUTES:
-        for tokens in attacks:
-            problem = assert_problem(await _call(shop, method, path, *tokens), 401, "unauthorized")
-            shapes.add(str({field: value for field, value in problem.items() if field not in _VOLATILE}))
-    # Uma resposta diferente contaria ao atacante o que faltou acertar.
+        for cookie in attacks:
+            problem = assert_problem(await _call(shop, method, path, cookie), 401, "unauthorized")
+            shapes.add(_shape(problem))
     assert len(shapes) == 1
-    # Tokens falsos não viram tráfego contra o Cloudflare.
-    assert len(shop.network.sent("certs")) == 1
 
 
-async def test_a_real_token_opens_every_route(shop: Production) -> None:
-    codes = [(await _call(shop, method, path, access_token())).status_code for method, path in ROUTES]
-    assert codes == [200, 200, 200, 404, 404, 404]
+async def test_unknown_email_gets_the_same_202_and_never_sends_mail(shop: Production) -> None:
+    stranger = await shop.client.post("/api/admin/auth/request-code", json={"email": "penetra@example.com"})
+    known = await shop.client.post("/api/admin/auth/request-code", json={"email": COUPLE_EMAIL})
+    assert (stranger.status_code, known.status_code) == (202, 202)
+    assert stranger.json() == known.json() == {"received": True}
+    # Só o e-mail da lista sai pelo Resend.
+    sent = await shop.next_email()
+    assert body_of(sent)["to"] == [COUPLE_EMAIL]
+    await asyncio.sleep(0.05)
+    assert shop.network.emails.empty()
 
 
-async def test_two_headers_are_never_better_than_the_first(shop: Production) -> None:
-    good, bad = access_token(), access_token(OTHER_KEY)
-    assert (await _call(shop, "GET", "/api/admin/summary", bad, good)).status_code == 401
-    assert (await _call(shop, "GET", "/api/admin/summary", f"{bad}, {good}")).status_code == 401
-    assert (await _call(shop, "GET", "/api/admin/summary", f"Bearer {good}")).status_code == 401
+async def test_code_works_only_in_the_same_browser_and_only_once(shop: Production, database_url: SecretStr) -> None:
+    challenge, code = await _request_code(shop, COUPLE_EMAIL)
+    # Sem o cookie do pedido, ou com outro cookie, mesmo o código certo falha.
+    shop.client.cookies.clear()
+    for bad_cookie in (None, f"{ADMIN_LOGIN_COOKIE}=nao-e-uuid", f"{ADMIN_LOGIN_COOKIE}={uuid4()}"):
+        headers = {} if bad_cookie is None else {"Cookie": bad_cookie}
+        failed = await shop.client.post(
+            "/api/admin/auth/verify-code", json={"email": COUPLE_EMAIL, "code": code}, headers=headers
+        )
+        _ = assert_problem(failed, 401, "unauthorized")
+
+    # E-mail errado com o cookie e o código certos também falha.
+    wrong_email = await shop.client.post(
+        "/api/admin/auth/verify-code",
+        json={"email": PLANNER_EMAIL, "code": code},
+        headers={"Cookie": f"{ADMIN_LOGIN_COOKIE}={challenge}"},
+    )
+    _ = assert_problem(wrong_email, 401, "unauthorized")
+
+    # Código e cookie certos abrem a sessão (com flags de produção) e o código nunca vale de novo.
+    ok = await shop.client.post(
+        "/api/admin/auth/verify-code",
+        json={"email": COUPLE_EMAIL.upper(), "code": code},
+        headers={"Cookie": f"{ADMIN_LOGIN_COOKIE}={challenge}"},
+    )
+    assert ok.status_code == 200, ok.text
+    assert ok.json() == {"email": COUPLE_EMAIL, "role": "couple"}
+    set_cookies = [header.lower() for header in ok.headers.get_list("set-cookie")]
+    session_header = next(header for header in set_cookies if header.startswith(f"{ADMIN_SESSION_COOKIE}="))
+    assert {"httponly", "secure", "samesite=lax", "path=/"} <= {part.strip() for part in session_header.split(";")}
+    # O hash no banco nunca aceita ser usado como cookie.
+    token = shop.client.cookies.get(ADMIN_SESSION_COOKIE)
+    assert token is not None
+    assert token not in str(dump(database_url))
+    assert code not in dump(database_url)["admin_otp_codes"]
+
+    reused = await shop.client.post(
+        "/api/admin/auth/verify-code",
+        json={"email": COUPLE_EMAIL, "code": code},
+        headers={"Cookie": f"{ADMIN_LOGIN_COOKIE}={challenge}"},
+    )
+    _ = assert_problem(reused, 401, "unauthorized")
 
 
-@pytest.mark.parametrize(
-    "outage",
-    [
-        httpx.ConnectError("sem rede"),
-        httpx.ReadTimeout("demorou"),
-        reply(500),
-        reply(404),
-        reply(200, []),
-        reply(200, {"keys": []}),
-        reply(200, {"keys": "k1"}),
-        reply(302),
-        httpx.Response(200, text="<html>manutenção</html>"),
-        httpx.Response(200, content=b'{"keys":' + b"[" * 100_000),
-        certs(public_jwk(OTHER_KEY, "k1")),
-    ],
-)
-async def test_without_the_right_keys_the_door_stays_shut(
-    shop: Production, outage: httpx.Response | httpx.RequestError
-) -> None:
-    shop.network.answers["certs"] = outage
-    for method, path in ROUTES:
-        _ = assert_problem(await _call(shop, method, path, access_token()), 401, "unauthorized")
-    assert (await shop.client.get("/api/catalog")).status_code == 200
+async def test_five_wrong_guesses_burn_the_code_even_under_concurrency(shop: Production) -> None:
+    challenge, code = await _request_code(shop, COUPLE_EMAIL)
+    wrong = "000000" if code != "000000" else "999999"
+    headers = {"Cookie": f"{ADMIN_LOGIN_COOKIE}={challenge}"}
+    answers = await asyncio.gather(
+        *(
+            shop.client.post(
+                "/api/admin/auth/verify-code", json={"email": COUPLE_EMAIL, "code": wrong}, headers=headers
+            )
+            for _ in range(MAX_ATTEMPTS)
+        )
+    )
+    assert [answer.status_code for answer in answers] == [401] * MAX_ATTEMPTS
+    # Depois de 5 tentativas, nem o código certo entra mais.
+    burned = await shop.client.post(
+        "/api/admin/auth/verify-code", json={"email": COUPLE_EMAIL, "code": code}, headers=headers
+    )
+    _ = assert_problem(burned, 401, "unauthorized")
 
 
-async def test_the_allow_list_is_checked_after_the_signature(database_url: SecretStr) -> None:
-    async with running_production(database_url, admin_emails=EMAIL) as shop:
-        guest = access_token(claims={"email": "penetra@example.com"})
-        forged = access_token(OTHER_KEY)
-        for method, path in ROUTES:
-            _ = assert_problem(await _call(shop, method, path, guest), 403, "forbidden")
-            _ = assert_problem(await _call(shop, method, path, forged), 401, "unauthorized")
-        allowed = await _call(shop, "GET", "/api/admin/summary", access_token(KEY, claims={"email": EMAIL.upper()}))
-        assert as_object(allowed)["paid_orders"] == 0
+async def test_expired_code_and_expired_or_revoked_session_are_refused(shop: Production) -> None:
+    start = datetime(2027, 5, 1, 12, 0, tzinfo=UTC)
+    with time_machine.travel(start, tick=False):
+        challenge, code = await _request_code(shop, COUPLE_EMAIL)
+    with time_machine.travel(start + CODE_TTL + timedelta(seconds=1), tick=False):
+        late = await shop.client.post(
+            "/api/admin/auth/verify-code",
+            json={"email": COUPLE_EMAIL, "code": code},
+            headers={"Cookie": f"{ADMIN_LOGIN_COOKIE}={challenge}"},
+        )
+        _ = assert_problem(late, 401, "unauthorized")
+
+    with time_machine.travel(start, tick=False):
+        _, token = await shop.login_admin(COUPLE_EMAIL)
+        assert (await shop.client.get("/api/admin/summary")).status_code == 200
+    with time_machine.travel(start + SESSION_TTL + timedelta(seconds=1), tick=False):
+        _ = assert_problem(await shop.client.get("/api/admin/summary"), 401, "unauthorized")
+
+    # Sessão revogada no logout deixa de valer na hora, mesmo reenviando o cookie antigo.
+    with time_machine.travel(start, tick=False):
+        _, token = await shop.login_admin(COUPLE_EMAIL)
+        assert (await shop.client.post("/api/admin/auth/logout")).status_code == 204
+        _ = assert_problem(
+            await shop.client.get("/api/admin/summary", headers={"Cookie": f"{ADMIN_SESSION_COOKIE}={token}"}),
+            401,
+            "unauthorized",
+        )
+
+
+async def test_planner_login_sees_me_but_is_forbidden_from_financial_routes(shop: Production) -> None:
+    _ = await shop.login_admin(PLANNER_EMAIL)
+    me = await shop.client.get("/api/admin/auth/me")
+    assert me.status_code == 200
+    assert as_object(me) == {"email": PLANNER_EMAIL, "role": "planner"}
+    for method, path in ROUTES[1:]:
+        content = b'{"hidden":true}' if method == "PATCH" else None
+        headers = {"Content-Type": "application/json"} if content else {}
+        _ = assert_problem(await shop.client.request(method, path, content=content, headers=headers), 403, "forbidden")
+
+
+async def test_removed_email_loses_existing_session_after_restart(database_url: SecretStr) -> None:
+    async with running_production(database_url) as first:
+        _, token = await first.login_admin(PLANNER_EMAIL)
+        assert (await first.client.get("/api/admin/auth/me")).status_code == 200
+
+    async with running_production(database_url, planner_emails="") as restarted:
+        refused = await restarted.client.get(
+            "/api/admin/auth/me", headers={"Cookie": f"{ADMIN_SESSION_COOKIE}={token}"}
+        )
+        _ = assert_problem(refused, 401, "unauthorized")
+
+
+async def test_login_routes_have_a_strict_rate_limit(database_url: SecretStr) -> None:
+    async with running_production(database_url, rate_limit_login=2) as limited:
+        codes = [
+            (await limited.client.post("/api/admin/auth/request-code", json={"email": COUPLE_EMAIL})).status_code
+            for _ in range(3)
+        ]
+        assert codes == [202, 202, 429]
+        # O limite de login não trava quem está comprando.
+        assert (await limited.client.get("/api/catalog")).status_code == 200

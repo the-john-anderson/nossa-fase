@@ -15,6 +15,8 @@ if TYPE_CHECKING:
 
     from app.api.order_events import OrderStreams
     from app.application.admin import AdminService
+    from app.application.admin_login import AdminLoginService
+    from app.application.buyers import BuyerService
     from app.application.checkout import CheckoutService, OrderLimits
     from app.application.code_recovery import CodeRecovery
     from app.application.mural import MuralService
@@ -24,7 +26,6 @@ if TYPE_CHECKING:
     from app.infra.security.rate_limit import ClientLimiter
 
 type ClientIpResolver = Callable[[str | None, Headers], str]
-type AdminAuthenticate = Callable[[str | None], Awaitable[str]]
 type WebhookParser = Callable[[bytes], PaymentEvent]
 
 
@@ -39,11 +40,12 @@ class ApiOptions:
 
 @dataclass(frozen=True, slots=True)
 class RateLimits:
-    """Por cliente: um limite geral e dois estritos, para pedidos (freia teste de cartão roubado) e devoluções."""
+    """Por cliente: um limite geral e três estritos, para pedidos, devoluções e login do painel."""
 
     requests: ClientLimiter
     orders: ClientLimiter
     refunds: ClientLimiter
+    login: ClientLimiter
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,7 +62,8 @@ class Services:
     refunds: RefundService
     mural: MuralService
     admin: AdminService
-    authenticate_admin: AdminAuthenticate
+    admin_login: AdminLoginService
+    buyers: BuyerService
     parse_webhook: WebhookParser
     resolve_client_ip: ClientIpResolver
     rate_limits: RateLimits

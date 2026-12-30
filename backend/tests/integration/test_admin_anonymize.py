@@ -23,7 +23,7 @@ from tests.adversarial.support import (
     order_token_of,
     place,
 )
-from tests.conftest import ADMIN_ASSERTION, World, build_world, post_order
+from tests.conftest import ADMIN_COOKIE, World, build_world, post_order
 from tests.factories import PaymentEventFactory, PlaceOrderFactory
 from tests.postgres import dump, query
 
@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.anyio
 
-ADMIN: Final = {"Cf-Access-Jwt-Assertion": ADMIN_ASSERTION}
+ADMIN: Final = ADMIN_COOKIE
 COMMENT: Final = "Digitei um zero a mais"
 PERSONAL: Final = ("Maria", "maria@example.com", "Tia do Pavê", "Felicidades!", COMMENT)
 
@@ -218,7 +218,7 @@ def _crash_on(url: SecretStr, table: str) -> None:
 
 # Onde a anonimização ainda grava depois de limpar a linha do pedido, na ordem em que ela passa.
 @pytest.mark.parametrize(
-    "table", ["pix_automatic_plans", "mural_entries", "order_tokens", "email_outbox", "refund_requests"]
+    "table", ["pix_automatic_plans", "mural_entries", "order_tokens", "email_outbox", "refund_requests", "buyers"]
 )
 async def test_a_crash_in_the_middle_erases_nothing_and_repeating_completes(
     client: httpx.AsyncClient, world: World, database_url: SecretStr, caplog: pytest.LogCaptureFixture, table: str

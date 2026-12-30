@@ -14,7 +14,7 @@ function request(cpf: string): OrderRequest {
     privacy_version: '2026-12-24',
     expected_total: cents(32_000),
     lines: [{ item_id: 'sofa-soneca', amount: cents(32_000) }],
-    payer: { full_name: 'Fulana de Tal', cpf, email: 'fulana@example.com' },
+    payer: { full_name: 'Fulana de Tal', cpf, email: 'fulana@example.com', phone: '11999998888' },
     payment: { method: 'pix' },
   };
 }
@@ -85,7 +85,7 @@ describe('PaymentAttemptStore', () => {
             { amount: cents(first), installments, card },
             { amount: cents(32_000 - first), installments: 1, card: { ...card, number } },
           ],
-          billing: { postal_code: '01310100', address_number: '100', phone: '11999998888' },
+          billing: { postal_code: '01310100', address_number: '100' },
         },
       };
     };

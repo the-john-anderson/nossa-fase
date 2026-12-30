@@ -15,11 +15,11 @@ leitura. No servidor, na pasta do projeto, com o site no ar:
 O banco é o da variável NOSSAFASE_DATABASE_URL, que o container já tem. Não há opção para ele: a senha apareceria na
 lista de processos.
 
-Saem: nome, e-mail, apelido, recado, código Pix, boleto, código do cliente no Asaas, assinatura do envio, entrada no
-mural, credencial de acompanhamento, fila de e-mails e motivo e comentário da devolução. Ficam: presentes, valores, o
-valor de cada cartão, as parcelas do Pix Automático, datas, aceite, situação da devolução e códigos da cobrança e da
-autorização no Asaas. É a mesma regra do botão "Apagar dados pessoais" do painel, e vale também para pedidos que nunca
-foram pagos: sem dado pessoal, a linha que sobra só leva a alguém dentro da conta do Asaas.
+Saem: nome, e-mail, telefone (base de compradores), apelido, recado, código Pix, boleto, código do cliente no Asaas,
+assinatura do envio, entrada no mural, credencial de acompanhamento, fila de e-mails e motivo e comentário da devolução.
+Ficam: presentes, valores, o valor de cada cartão, as parcelas do Pix Automático, datas, aceite, situação da devolução e
+códigos da cobrança e da autorização no Asaas. É a mesma regra do botão "Apagar dados pessoais" do painel, e vale também
+para pedidos que nunca foram pagos: sem dado pessoal, a linha que sobra só leva a alguém dentro da conta do Asaas.
 
 Uma exceção: o código do cliente fica enquanto um Pix Automático pago e ativo ainda tiver parcela por criar, porque sem
 ele não dá para cobrá-la. O site o apaga sozinho depois da última, e rodar este script de novo também.
@@ -98,7 +98,7 @@ SELECT set_config('lock_timeout', %(lock)s, true), set_config('statement_timeout
 """
 # Sem filtrar por situação: o filtro valeria para antes da espera pela trava, e um pedido pago nesse tempo escaparia.
 SELECT_ORDERS: Final = """
-SELECT id, status, anonymized_at IS NOT NULL AS is_erased
+SELECT id, status, anonymized_at IS NOT NULL AS is_erased, payer_email
 FROM orders
 WHERE %(order_id)s::uuid IS NULL OR id = %(order_id)s
 ORDER BY id
@@ -107,7 +107,13 @@ COUNT_RELATED: Final = """
 SELECT
     (SELECT count(*) FROM mural_entries WHERE order_id = ANY(%(ids)s)) AS mural_entries,
     (SELECT count(*) FROM order_tokens WHERE order_id = ANY(%(ids)s)) AS order_tokens,
-    (SELECT count(*) FROM email_outbox WHERE order_id = ANY(%(ids)s)) AS emails
+    (SELECT count(*) FROM email_outbox WHERE order_id = ANY(%(ids)s)) AS emails,
+    (SELECT count(*) FROM buyers
+     WHERE (%(order_id)s::uuid IS NULL OR email_normalized = ANY(%(emails)s))
+       AND NOT EXISTS (
+           SELECT 1 FROM orders
+           WHERE lower(payer_email) = buyers.email_normalized AND NOT (id = ANY(%(ids)s))
+       )) AS buyers
 """
 ERASE: Final = (
     "DELETE FROM mural_entries WHERE order_id = ANY(%(ids)s)",
@@ -121,6 +127,12 @@ ERASE: Final = (
         pix_qr_code = NULL, pix_copy_paste = NULL, pix_expires_at = NULL,
         boleto_line = NULL, boleto_barcode = NULL, boleto_due_date = NULL, anonymized_at = %(now)s
     WHERE anonymized_at IS NULL AND id = ANY(%(ids)s)
+    """,
+    # O comprador some quando não resta outro pedido identificado do mesmo e-mail; no expurgo geral, também os órfãos.
+    """
+    DELETE FROM buyers
+    WHERE (%(order_id)s::uuid IS NULL OR email_normalized = ANY(%(emails)s))
+      AND NOT EXISTS (SELECT 1 FROM orders WHERE lower(payer_email) = buyers.email_normalized)
     """,
     # Também nos anonimizados antes: o código só fica enquanto houver parcela a criar com ele.
     """
@@ -164,6 +176,7 @@ class Order:
     id: UUID
     status: str
     is_erased: bool
+    payer_email: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,6 +186,7 @@ class Related:
     mural_entries: int
     order_tokens: int
     emails: int
+    buyers: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,6 +206,7 @@ class Report:
             f"  recados no mural: {self.related.mural_entries}",
             f"  credenciais de acompanhamento: {self.related.order_tokens}",
             f"  registros de e-mail: {self.related.emails}",
+            f"  compradores: {self.related.buyers}",
             f"  pedidos anonimizados antes: {self.already_erased}",
             f"  pedidos à espera de pagamento, mantidos: {self.pending_left}",
         ]
@@ -314,7 +329,8 @@ def erase(connection: psycopg.Connection, args: Arguments, moment: datetime) -> 
     _ = connection.execute(SET_LIMITS, limits)
     found = find_orders(connection, args)
     reached = select_reached(args, found)
-    parameters = {"ids": [order.id for order in reached], "now": moment}
+    emails = sorted({order.payer_email.lower() for order in reached if order.payer_email is not None})
+    parameters = {"ids": [order.id for order in reached], "order_id": args.order, "emails": emails, "now": moment}
     (related,) = fetch(connection, Related, COUNT_RELATED, parameters)
     for statement in ERASE:
         _ = connection.execute(f"EXPLAIN {statement}" if args.dry_run else statement, parameters)

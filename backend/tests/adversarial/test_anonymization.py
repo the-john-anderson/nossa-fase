@@ -13,7 +13,7 @@ from app.domain.models import PAYMENT_EMAILS, EmailKind, EmailMessage, OrderStat
 from app.infra.db.mural import PostgresMuralRepository
 from app.infra.db.outbox import PostgresEmailOutbox
 from tests.adversarial.support import MailRecorder, ScriptedGateway, as_object, mail_worker, place
-from tests.conftest import ADMIN_ASSERTION, World, build_world
+from tests.conftest import ADMIN_COOKIE, World, build_world
 from tests.factories import (
     VALID_CPF,
     Json,
@@ -34,21 +34,22 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.anyio
 
-ADMIN: Final = {"Cf-Access-Jwt-Assertion": ADMIN_ASSERTION}
+ADMIN: Final = ADMIN_COOKIE
 BURST: Final = 16
 
 NAME: Final = "Zenobia Quintaneiro"
 EMAIL: Final = "canario@pagador-secreto.example"
+PHONE: Final = "21977665544"
 NICKNAME: Final = "Apelido Canario"
 MESSAGE: Final = "Recado que so este convidado escreveu"
 COMMENT: Final = "Motivo que so este convidado contou"
-PERSONAL: Final = (NAME, EMAIL, NICKNAME, MESSAGE, COMMENT)
+PERSONAL: Final = (NAME, EMAIL, PHONE, NICKNAME, MESSAGE, COMMENT)
 
 PIX: Final[Json] = {"method": "pix"}
 
 
 async def _place(world: World, payment: Json = PIX) -> Order:
-    payer = {"full_name": NAME, "cpf": VALID_CPF, "email": EMAIL}
+    payer = {"full_name": NAME, "cpf": VALID_CPF, "email": EMAIL, "phone": PHONE}
     return await place(world, order_with(payment, payer=payer, nickname=NICKNAME, message=MESSAGE))
 
 
@@ -239,10 +240,11 @@ async def test_the_personal_data_lives_only_where_the_erasure_reaches(
     await world.payment_events.simulate_confirmation(order.id)
     assert (await _ask_refund(client, order.id)).status_code == 200
     assert await mail_worker(world, MailRecorder()).process_due() > 0
-    assert _leftovers(database_url) == [
+    assert set(_leftovers(database_url)) == {
+        *(("buyers", needle) for needle in (NAME, EMAIL, PHONE)),
         *(("orders", needle) for needle in (NAME, EMAIL, NICKNAME, MESSAGE)),
         ("refund_requests", COMMENT),
-    ]
+    }
     _ = await _erase(client, order.id)
     assert _leftovers(database_url) == []
 

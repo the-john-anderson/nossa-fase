@@ -13,7 +13,6 @@ from psycopg.sql import SQL, Identifier
 
 from app.infra.db.errors import storage_error
 from app.infra.logging import configure_logging
-from tests.access_tokens import access_token
 from tests.adversarial.production import (
     ASAAS_KEY,
     IDEMPOTENCY_SECRET,
@@ -55,19 +54,19 @@ CLIENT_IP: Final = "198.51.100.77"
 ELO_4_CARD: Final = "4011780000000006"
 
 NUMBERS: Final = (CPF, "864.135.792-00", CARD, "4539 5787 6362 1486")
-BILLING_AND_IP: Final = (PHONE, POSTAL_CODE, ADDRESS_NUMBER, CLIENT_IP)
-PERSONAL: Final = (EMAIL, "Zenobia", "ZENOBIA", "Quintaneiro", *BILLING_AND_IP)
+BILLING_AND_IP: Final = (POSTAL_CODE, ADDRESS_NUMBER, CLIENT_IP)
+PERSONAL: Final = (EMAIL, "Zenobia", "ZENOBIA", "Quintaneiro", PHONE, *BILLING_AND_IP)
 # A senha do banco dos testes é igual ao usuário dele, então se procuram os dois formatos do endereço que a carrega.
 DATABASE_ADDRESS: Final = ("postgresql://", "password=")
 # Sozinho, e não como pedaço de um id ou de um horário: três ou quatro dígitos aparecem em qualquer hexadecimal.
 LONE_CVV: Final = re.compile(rf"(?<![0-9A-Za-z.-]){CVV}(?![0-9A-Za-z-])")
 
-PAYER: Final = {"full_name": NAME, "cpf": CPF, "email": EMAIL}
+PAYER: Final = {"full_name": NAME, "cpf": CPF, "email": EMAIL, "phone": PHONE}
 PAYMENT: Final = {
     "method": "credit_card",
     "installments": 1,
     "card": {"holder_name": HOLDER, "number": CARD, "expiry_month": "05", "expiry_year": "2090", "cvv": CVV},
-    "billing": {"postal_code": POSTAL_CODE, "address_number": ADDRESS_NUMBER, "phone": PHONE},
+    "billing": {"postal_code": POSTAL_CODE, "address_number": ADDRESS_NUMBER},
 }
 
 
@@ -209,30 +208,35 @@ async def _release_canaries(database_url: SecretStr, capsys: pytest.CaptureFixtu
             headers={"asaas-access-token": WEBHOOK_TOKEN},
         )
         public.append(unread)
-        admin = [
-            await shop.client.get(f"/api/admin/{page}", headers={"Cf-Access-Jwt-Assertion": access_token()})
-            for page in ("orders", "summary", "mural")
-        ]
+        otp_code, session_token = await shop.login_admin()
+        admin = [await shop.client.get(f"/api/admin/{page}") for page in ("orders", "summary", "mural")]
+        admin_buyers = await shop.client.get("/api/admin/buyers")
         assert '"nickname":"Tia do Pavê"' in public[3].text
 
     logs = capsys.readouterr().out
     assert "asaas_request_failed" in logs
     assert "unhandled_error" in logs
     assert "webhook_unreadable" in logs
-    secrets = (ASAAS_KEY, RESEND_KEY, WEBHOOK_TOKEN, IDEMPOTENCY_SECRET, *DATABASE_ADDRESS, token)
-    _assert_clean(logs, *NUMBERS, *PERSONAL, *secrets, access_token().rpartition(".")[0])
+    secrets = (ASAAS_KEY, RESEND_KEY, WEBHOOK_TOKEN, IDEMPOTENCY_SECRET, *DATABASE_ADDRESS, token, session_token)
+    _assert_clean(logs, *NUMBERS, *PERSONAL, *secrets, otp_code)
 
     for response in public:
         visible = response.text.replace(str(response.request.url.path), "")
-        _assert_clean(visible, *NUMBERS, *PERSONAL, *secrets[:-1])
+        _assert_clean(visible, *NUMBERS, *PERSONAL, *secrets[:-2])
     for response in admin:
         assert response.status_code == 200
-        _assert_clean(response.text, *NUMBERS, *BILLING_AND_IP, HOLDER, *secrets)
+        _assert_clean(response.text, *NUMBERS, *BILLING_AND_IP, PHONE, HOLDER, *secrets)
+    assert admin_buyers.status_code == 200
+    assert PHONE in admin_buyers.text
+    _assert_clean(admin_buyers.text, *NUMBERS, *BILLING_AND_IP, HOLDER, *secrets)
     for request in emails:
-        _assert_clean(request.content.decode(), *NUMBERS, *BILLING_AND_IP, HOLDER, *secrets)
+        _assert_clean(request.content.decode(), *NUMBERS, *BILLING_AND_IP, PHONE, HOLDER, *secrets)
 
-    assert EMAIL in dump(database_url)["orders"]
-    _assert_never_stored(database_url, *NUMBERS, *BILLING_AND_IP, HOLDER, *secrets, "ccv", "cvv")
+    tables = dump(database_url)
+    assert EMAIL in tables["orders"]
+    assert PHONE in tables["buyers"]
+    assert [table for table, content in tables.items() if PHONE in content] == ["buyers"]
+    _assert_never_stored(database_url, *NUMBERS, *BILLING_AND_IP, HOLDER, *secrets, otp_code, "ccv", "cvv")
     _assert_no_cell_has_the_cvv(database_url)
 
 
@@ -278,8 +282,9 @@ async def test_blank_nickname_never_leaks_civil_name_to_mural(database_url: Secr
             assert created.status_code == 201
             assert (await shop.webhook("PAYMENT_CONFIRMED", order_id_of(created))).status_code == 200
             _ = await shop.next_email(), await shop.next_email()
+        _ = await shop.login_admin()
         public_mural = await shop.client.get("/api/mural")
-        admin_mural = await shop.client.get("/api/admin/mural", headers={"Cf-Access-Jwt-Assertion": access_token()})
+        admin_mural = await shop.client.get("/api/admin/mural")
         for response in (public_mural, admin_mural):
             assert response.status_code == 200
             assert response.text.count('"nickname":"Anônimo"') == 3
@@ -292,7 +297,7 @@ async def test_anonymization_erases_the_personal_data_from_every_table(
     """Os dados pessoais precisam sumir de todas as colunas de todas as tabelas, não só das que o site lê."""
     qr_image = "QRIMAGE_CANARIO_SECRETO_XYZ"
     qr_payload = "PIXCOPYPASTE_CANARIO_SECRETO_XYZ"
-    needles = (NAME, "Zenobia", "Quintaneiro", EMAIL, NICKNAME, MESSAGE, qr_image, qr_payload, CPF, CARD)
+    needles = (NAME, "Zenobia", "Quintaneiro", EMAIL, PHONE, NICKNAME, MESSAGE, qr_image, qr_payload, CPF, CARD)
 
     with _verbose_logs():
         async with running_production(database_url) as shop:
@@ -305,16 +310,15 @@ async def test_anonymization_erases_the_personal_data_from_every_table(
             attributes = [part.strip().lower() for part in cookies[0].split(";")]
             assert {"httponly", "samesite=strict", "secure", f"path=/api/orders/{order_id}"} <= set(attributes)
             # Antes do pagamento, que já apaga o código Pix.
-            stored = dump(database_url)["orders"]
+            tables = dump(database_url)
             for stored_pii in (NAME, EMAIL, NICKNAME, MESSAGE, qr_image, qr_payload):
-                assert stored_pii in stored, f"esperava {stored_pii!r} no banco antes de anonimizar"
+                assert stored_pii in tables["orders"], f"esperava {stored_pii!r} no banco antes de anonimizar"
+            assert PHONE in tables["buyers"]
             assert (await shop.webhook("PAYMENT_CONFIRMED", order_id)).status_code == 200
             _ = await shop.next_email(), await shop.next_email()
 
-            erased = await shop.client.delete(
-                f"/api/admin/orders/{order_id}/personal-data",
-                headers={"Cf-Access-Jwt-Assertion": access_token()},
-            )
+            _ = await shop.login_admin()
+            erased = await shop.client.delete(f"/api/admin/orders/{order_id}/personal-data")
             assert erased.status_code == 200, erased.text
             _assert_never_stored(database_url, *needles)
         # As rotinas de fundo também terminaram, e nenhuma trouxe nada de volta.

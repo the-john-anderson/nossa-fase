@@ -17,6 +17,7 @@ export const CARDS = {
 export const PAYER = {
   name: 'Maria Civil de Teste',
   email: 'maria.civil@example.com',
+  phone: '11999998888',
 } as const;
 
 const WCAG = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
@@ -94,6 +95,7 @@ export async function fillPayer(page: Page): Promise<void> {
   await page.getByLabel('Nome completo do pagador').fill(PAYER.name);
   await page.getByLabel('CPF').pressSequentially(CPF);
   await expect(page.getByLabel('CPF')).toHaveValue('529.982.247-25');
+  await page.getByLabel('Telefone / WhatsApp com DDD').pressSequentially(PAYER.phone);
   await page.getByLabel('E-mail para o recibo').fill(PAYER.email);
   await page.getByTestId('accept-terms').check();
 }
@@ -114,7 +116,6 @@ export async function fillCardFields(block: Page | Locator, number: string): Pro
 export async function fillBilling(page: Page): Promise<void> {
   await page.getByLabel('CEP da fatura').pressSequentially('01310100');
   await page.getByLabel('Número do endereço').fill('100');
-  await page.getByLabel('Telefone com DDD').pressSequentially('11999998888');
 }
 
 /** Pedido aberto → pagamento simulado → tela de confirmação. */

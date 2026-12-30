@@ -72,6 +72,8 @@ export const REFUND_REASONS = [
   'other',
 ] as const;
 export const REFUND_STATES = ['awaiting_couple', 'in_progress', 'closed', 'done'] as const;
+export const ADMIN_ROLES = ['couple', 'planner'] as const;
+export const BUYER_STATUS_FILTERS = ['paid', 'unpaid'] as const;
 
 export type RefundReason = (typeof REFUND_REASONS)[number];
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
@@ -80,6 +82,8 @@ export type PixAutoAuthStatus = (typeof PIX_AUTO_AUTH_STATUSES)[number];
 export type InstallmentStatus = (typeof INSTALLMENT_STATUSES)[number];
 export type MessageTierId = (typeof MESSAGE_TIERS)[number];
 export type ImmortalTierId = (typeof IMMORTAL_TIERS)[number];
+export type AdminRole = (typeof ADMIN_ROLES)[number];
+export type BuyerStatusFilter = (typeof BUYER_STATUS_FILTERS)[number];
 
 /** Um ou dois cartões: a confirmação vem da operadora, e a devolução é automática. */
 export function isCardMethod(method: PaymentMethod): boolean {
@@ -283,6 +287,28 @@ export const adminMuralDecoder = object({
   next_before: nullable(uuid),
 });
 
+export const adminMeDecoder = object({
+  email: string,
+  role: oneOf(ADMIN_ROLES),
+});
+
+export const buyerDecoder = object({
+  id: uuid,
+  email: string,
+  full_name: string,
+  phone: matching(/^\d{10,11}$/, 'telefone com 10 ou 11 dígitos'),
+  has_paid_order: boolean,
+  orders_count: integer(1),
+  last_order_status: oneOf(ORDER_STATUSES),
+  last_order_at: isoDate,
+  linked_family_id: nullable(uuid),
+});
+
+export const adminBuyersDecoder = object({
+  buyers: array(buyerDecoder),
+  next_before: nullable(string),
+});
+
 export type Catalog = Decoded<typeof catalogDecoder>;
 export type Category = Decoded<typeof category>;
 export type CatalogItem = Decoded<typeof catalogItem>;
@@ -299,12 +325,20 @@ export type PixAutomaticView = Decoded<typeof pixAutomaticView>;
 export type PixAutomaticInstallment = PixAutomaticView['installments'][number];
 export type MuralPage = Decoded<typeof muralPageDecoder>;
 export type MuralEntry = MuralPage['entries'][number];
+export type AdminMe = Decoded<typeof adminMeDecoder>;
+export type Buyer = Decoded<typeof buyerDecoder>;
+export type AdminBuyersPage = Decoded<typeof adminBuyersDecoder>;
 export type AdminSummary = Decoded<typeof adminSummaryDecoder>;
 export type AdminOrdersPage = Decoded<typeof adminOrdersDecoder>;
 export type AdminOrder = Decoded<typeof adminOrderDecoder>;
 export type AdminRefunds = Decoded<typeof adminRefundsDecoder>;
 export type AdminMuralPage = Decoded<typeof adminMuralDecoder>;
 export type AdminMuralEntry = Decoded<typeof adminMuralEntryDecoder>;
+
+export interface BuyerUpdateRequest {
+  readonly full_name: string;
+  readonly phone: string;
+}
 
 export interface OrderLineRequest {
   readonly item_id: string;
@@ -316,6 +350,7 @@ export interface PayerRequest {
   readonly full_name: string;
   readonly cpf: string;
   readonly email: string;
+  readonly phone: string;
 }
 
 export interface CardRequest {
@@ -329,7 +364,6 @@ export interface CardRequest {
 export interface BillingRequest {
   readonly postal_code: string;
   readonly address_number: string;
-  readonly phone: string;
 }
 
 export interface CreditCardRequest {

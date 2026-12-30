@@ -5,13 +5,15 @@ const CONTRACT = 'Execução de contrato ou de procedimentos a seu pedido (art. 
 /** O que o site trata, com que finalidade, com que base legal (LGPD) e onde fica. */
 export const DATA_ROWS: readonly LegalRow[] = [
   {
-    title: 'Nome completo e e-mail de quem paga',
+    title: 'Nome completo, e-mail e telefone (WhatsApp) de quem paga',
     cells: [
       [
-        'Identificar quem deu o presente, emitir a cobrança, enviar o boleto, o recibo, o aviso de pagamento desfeito e o aviso de interrupção do Pix Automático, avisar os noivos e tratar de estorno.',
-        `${CONTRACT} e obrigação legal ou regulatória ligada ao pagamento (art. 7º, II).`,
+        'Identificar quem deu o presente, emitir a cobrança, prevenir fraude no cartão, enviar o boleto, o recibo, o aviso de pagamento desfeito e o aviso de interrupção do Pix Automático, avisar os noivos, tratar de estorno e permitir o contato e envio de convites pelos noivos.',
+        `${CONTRACT}, obrigação legal ou regulatória ligada ao pagamento (art. 7º, II) e legítimo interesse dos noivos na organização da festa e envio de convites (art. 7º, IX).`,
       ],
-      ['Banco de dados do site, Asaas e Resend. Nunca no mural.'],
+      [
+        'Banco de dados do site (pedidos e cadastro de compradores), Asaas e Resend. Nunca no mural público.',
+      ],
     ],
   },
   {
@@ -26,7 +28,7 @@ export const DATA_ROWS: readonly LegalRow[] = [
   },
   {
     title: 'Dados do cartão',
-    note: 'Número, nome impresso, validade, código de segurança, CEP, número do endereço e telefone',
+    note: 'Número, nome impresso, validade, código de segurança, CEP e número do endereço',
     cells: [
       [
         'Autorizar o pagamento com cartão e prevenir fraude.',
@@ -123,6 +125,7 @@ export const SERVICE_ROWS: readonly LegalRow[] = [
         'Se a autorização acabar antes da última parcela ou uma parcela falhar, avisa os noivos, com o seu nome e o valor já pago.',
         'Envia o aviso aos noivos, com o seu nome, apelido, presentes, valores e recado.',
         'Se você pedir uma devolução, envia a você e aos noivos os avisos sobre ela. O dos noivos leva o motivo e o comentário.',
+        'Envia também códigos temporários de entrada no painel para os noivos e para a cerimonialista.',
         'Não recebe CPF nem dados do cartão.',
       ],
       [
@@ -135,7 +138,7 @@ export const SERVICE_ROWS: readonly LegalRow[] = [
     note: 'Entrega e proteção do site',
     cells: [
       [
-        'Entrega as páginas, barra ataques e controla a entrada no painel dos noivos.',
+        'Entrega as páginas e barra ataques.',
         'Conhece o seu endereço IP. Tudo o que você envia ao site passa por ela, inclusive no pagamento.',
       ],
       [

@@ -36,7 +36,12 @@ import { checkoutForm, type CheckoutModel, EMPTY_CARD } from './checkout-form';
 import { Mochila } from './mochila';
 import { ORDER_PAGE_FAILED, toFailure } from './payment-failure';
 
-const PAYER = { 'full-name': 'Maria Teste', cpf: '52998224725', email: 'maria@example.com' };
+const PAYER = {
+  'full-name': 'Maria Teste',
+  cpf: '52998224725',
+  email: 'maria@example.com',
+  phone: '11999998888',
+};
 const CARD = {
   'card-number': '4000000000000002',
   'card-holder': 'MARIA TESTE',
@@ -44,7 +49,6 @@ const CARD = {
   'card-cvv': '123',
   'postal-code': '01310100',
   'address-number': '100',
-  phone: '11999998888',
 };
 const FIRST_CARD = {
   'card-number': '4111111111111111',
@@ -58,7 +62,7 @@ const SECOND_CARD = {
   'card-expiry': '1241',
   'card-cvv': '1234',
 };
-const BILLING = { 'postal-code': '01310100', 'address-number': '100', phone: '11999998888' };
+const BILLING = { 'postal-code': '01310100', 'address-number': '100' };
 const allMethodsJson = {
   ...catalogJson,
   payment: { ...catalogJson.payment, methods: [...PAYMENT_METHODS] },
@@ -234,7 +238,12 @@ describe('checkout da Mochila', () => {
       privacy_version: PRIVACY_VERSION,
       expected_total: '320.00',
       lines: [{ item_id: 'sofa-soneca', amount: '320.00' }],
-      payer: { full_name: 'Maria Teste', cpf: '52998224725', email: 'maria@example.com' },
+      payer: {
+        full_name: 'Maria Teste',
+        cpf: '52998224725',
+        email: 'maria@example.com',
+        phone: '11999998888',
+      },
       payment: { method: 'pix' },
     });
     request.flush(orderJson, { status: 201, statusText: 'Created' });
@@ -448,8 +457,8 @@ describe('checkout da Mochila', () => {
     await open();
     await pay();
     expect(document.activeElement).toBe(problems());
-    // Nome, CPF, e-mail e aceite: sem recado, o recado não entra.
-    expect(problems().querySelectorAll('li')).toHaveLength(4);
+    // Nome, CPF, telefone/WhatsApp, e-mail e aceite: sem recado, o recado não entra.
+    expect(problems().querySelectorAll('li')).toHaveLength(5);
     expect(jokesIn(problems().textContent)).toEqual([]);
     expect(control('cpf').getAttribute('aria-invalid')).toBe('true');
     problems().querySelector<HTMLButtonElement>('li button')?.click();
@@ -974,7 +983,7 @@ describe('checkout da Mochila', () => {
         expiry_year: '2040',
         cvv: '123',
       },
-      billing: { postal_code: '01310100', address_number: '100', phone: '11999998888' },
+      billing: { postal_code: '01310100', address_number: '100' },
     });
     first.flush(problemJson('payment-declined', 402), { status: 402, statusText: 'Erro' });
     await settle();
@@ -1165,7 +1174,7 @@ describe('checkout da Mochila', () => {
             },
           },
         ],
-        billing: { postal_code: '01310100', address_number: '100', phone: '11999998888' },
+        billing: { postal_code: '01310100', address_number: '100' },
       });
       request.flush({
         ...orderJson,
@@ -1356,7 +1365,7 @@ describe('checkout da Mochila', () => {
       ['payment.cards.1.card', SECOND, 'card-expiry'],
       ['payment.cards.1.card.cvv', SECOND, 'card-cvv'],
       ['payment.cards', SECOND, 'card-number'],
-      ['payment.billing.phone', '', 'phone'],
+      ['payer.phone', '', 'phone'],
     ])('erro do servidor em %s vai para o campo certo', async (field, scope, testId) => {
       await openSplit();
       await fillAll();
@@ -1593,6 +1602,7 @@ describe('checkout da Mochila', () => {
       full_name: 'x'.repeat(120),
       cpf: '11111111111',
       email: 'invalido',
+      phone: '111',
       accept_terms: false,
       method: 'two_cards',
       pix_auto_installments: 2,
@@ -1605,7 +1615,7 @@ describe('checkout da Mochila', () => {
         cvv: '12',
       },
       second: EMPTY_CARD,
-      billing: { postal_code: '123', address_number: 'x'.repeat(20), phone: '111' },
+      billing: { postal_code: '123', address_number: 'x'.repeat(20) },
     });
     const form = TestBed.runInInjectionContext(() =>
       checkoutForm(model, {

@@ -36,7 +36,7 @@ from app.infra.logging import configure_logging, redact_event
 from app.infra.payments.asaas import AsaasPaymentGateway
 from app.infra.security.rate_limit import SlidingWindowCardBrake
 from tests.adversarial.support import ScriptedGateway, as_object, assert_problem, order_id_of, place, submit
-from tests.conftest import ADMIN_ASSERTION, World, build_world
+from tests.conftest import ADMIN_COOKIE, World, build_world
 from tests.factories import (
     AMBIGUOUS_CARD,
     CAPTURE_REFUSED_CARD,
@@ -64,7 +64,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.anyio
 
-ADMIN: Final = {"Cf-Access-Jwt-Assertion": ADMIN_ASSERTION}
+ADMIN: Final = ADMIN_COOKIE
 AMEX: Final = "378282246310005"
 NICKNAME: Final = "Tia do Pavê"
 

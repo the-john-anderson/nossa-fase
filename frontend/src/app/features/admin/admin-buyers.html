@@ -1,0 +1,241 @@
+<section aria-labelledby="compradores-titulo">
+  <div class="heading">
+    <h2 id="compradores-titulo">Compradores</h2>
+    @if (buyers.loaded()) {
+      <button
+        pmButton
+        type="button"
+        variant="outlined"
+        [loading]="buyers.refreshing()"
+        (click)="buyers.refresh()"
+      >
+        <pm-icon name="refresh" /> Atualizar
+      </button>
+    }
+  </div>
+  <p class="soft mt-1">
+    Contatos coletados em toda tentativa de compra. Use para agradecer e organizar convites.
+  </p>
+  <p class="sr-only" role="status">{{ announcement() }}</p>
+
+  <search class="toolbar">
+    <form class="search-form" (submit)="applySearch($event)">
+      <label class="sr-only" for="buyers-search"
+        >Buscar comprador por nome, e-mail ou telefone</label
+      >
+      <input
+        id="buyers-search"
+        type="search"
+        name="q"
+        placeholder="Buscar por nome, e-mail ou telefone..."
+        autocorrect="off"
+        autocapitalize="none"
+        spellcheck="false"
+        [value]="searchInput()"
+        (input)="onSearchInput($event)"
+        data-testid="buyers-search"
+      />
+      <button pmButton type="submit" variant="tonal" data-testid="buyers-search-submit">
+        Buscar
+      </button>
+      @if (hasActiveFilters()) {
+        <button pmButton type="button" variant="outlined" (click)="clearSearch()">Limpar</button>
+      }
+    </form>
+    <div class="filters" role="group" aria-label="Filtrar por situação de pagamento">
+      @for (option of filters; track option.label) {
+        <button
+          pmChip
+          type="button"
+          [selected]="statusFilter() === option.id"
+          (click)="setStatusFilter(option.id)"
+        >
+          {{ option.label }}
+        </button>
+      }
+    </div>
+  </search>
+
+  @if (actionError(); as error) {
+    <app-admin-problem class="mt-4 block" [error]="error" (retry)="buyers.refresh()" />
+  }
+
+  @if (buyers.items().length > 0) {
+    <div class="table-wrap" tabindex="0" role="region" aria-labelledby="compradores-titulo">
+      <table role="table" aria-labelledby="compradores-titulo">
+        <thead role="rowgroup">
+          <tr role="row">
+            <th role="columnheader" scope="col">Comprador</th>
+            <th role="columnheader" scope="col">Telefone / WhatsApp</th>
+            <th role="columnheader" scope="col">Situação</th>
+            <th role="columnheader" scope="col">Último pedido</th>
+            <th role="columnheader" scope="col"><span class="sr-only">Ações</span></th>
+          </tr>
+        </thead>
+        <tbody role="rowgroup">
+          @for (buyer of buyers.items(); track buyer.id) {
+            <tr role="row" [attr.data-buyer]="buyer.id">
+              <th role="rowheader" scope="row">
+                <span class="name" dir="auto">{{ buyer.full_name }}</span>
+                <span class="soft" dir="auto">{{ buyer.email }}</span>
+              </th>
+              <td role="cell" data-label="WhatsApp">
+                <a
+                  class="wa-link"
+                  [href]="whatsappHref(buyer.phone)"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {{ formatPhone(buyer.phone) }}
+                </a>
+              </td>
+              <td role="cell" data-label="Situação">
+                <span class="badge" [attr.data-paid]="buyer.has_paid_order">
+                  {{ buyer.has_paid_order ? 'Pago' : 'Não concluiu' }}
+                </span>
+                <span class="soft">
+                  {{ buyer.orders_count }}
+                  {{ buyer.orders_count === 1 ? 'pedido' : 'pedidos' }} · último:
+                  {{ orderStatusLabels[buyer.last_order_status] }}
+                </span>
+              </td>
+              <td role="cell" data-label="Último pedido">
+                {{ buyer.last_order_at | fullDate: 'short' }}
+              </td>
+              <td role="cell" class="row-actions">
+                <button
+                  pmButton
+                  type="button"
+                  variant="outlined"
+                  data-testid="edit-buyer"
+                  (click)="openEdit(buyer)"
+                >
+                  Editar
+                  <span class="sr-only"> {{ buyer.full_name }}</span>
+                </button>
+                <button
+                  pmButton
+                  type="button"
+                  variant="outlined"
+                  data-testid="delete-buyer"
+                  (click)="askDelete(buyer)"
+                >
+                  <pm-icon name="trash" /> Excluir
+                  <span class="sr-only"> {{ buyer.full_name }}</span>
+                </button>
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  } @else if (buyers.loaded()) {
+    <p class="mt-4">
+      @if (hasActiveFilters()) {
+        Nenhum comprador encontrado com estes filtros.
+      } @else {
+        Nenhum comprador registrado ainda.
+      }
+    </p>
+  } @else if (!buyers.error()) {
+    <p class="mt-4" role="status">Carregando compradores...</p>
+  }
+
+  @if (buyers.error(); as error) {
+    <app-admin-problem class="mt-6 block" [error]="error" (retry)="buyers.retry()" />
+  } @else if (buyers.hasMore()) {
+    <p class="mt-6 text-center">
+      <button
+        pmButton
+        type="button"
+        variant="tonal"
+        [loading]="buyers.loadingMore()"
+        (click)="buyers.loadMore()"
+      >
+        Carregar mais compradores
+      </button>
+    </p>
+  }
+</section>
+
+<pm-dialog heading="Editar comprador" data-testid="edit-buyer-dialog" [(open)]="editOpen">
+  @if (editing(); as buyer) {
+    <form id="edit-buyer-form" class="edit-form" novalidate (submit)="saveEdit($event)">
+      <p class="soft">{{ buyer.email }}</p>
+      @if (editError(); as message) {
+        <p class="dialog-error" role="alert">{{ message }}</p>
+      }
+      <div class="field">
+        <label for="edit-buyer-name">Nome completo</label>
+        <input
+          id="edit-buyer-name"
+          name="full_name"
+          type="text"
+          maxlength="100"
+          [value]="editName()"
+          (input)="onEditNameInput($event)"
+          data-testid="edit-buyer-name"
+          required
+        />
+      </div>
+      <div class="field">
+        <label for="edit-buyer-phone">Telefone / WhatsApp com DDD</label>
+        <input
+          id="edit-buyer-phone"
+          name="phone"
+          type="tel"
+          inputmode="tel"
+          [value]="editPhone()"
+          (input)="onEditPhoneInput($event)"
+          data-testid="edit-buyer-phone"
+          required
+        />
+      </div>
+    </form>
+  }
+  <button pmDialogActions pmButton type="button" variant="outlined" (click)="editOpen.set(false)">
+    Cancelar
+  </button>
+  <button
+    pmDialogActions
+    pmButton
+    type="submit"
+    form="edit-buyer-form"
+    data-testid="save-buyer"
+    [loading]="saving()"
+  >
+    Salvar
+  </button>
+</pm-dialog>
+
+<pm-dialog
+  heading="Excluir cadastro do comprador?"
+  data-testid="delete-buyer-dialog"
+  [(open)]="deleteOpen"
+>
+  @if (deleting(); as buyer) {
+    <div class="warning">
+      <p>
+        <strong dir="auto">{{ buyer.full_name }}</strong> ({{ buyer.email }}) será removido da aba
+        Compradores.
+      </p>
+      <p class="soft">
+        Os pedidos existentes na aba Contribuições não são alterados por esta ação.
+      </p>
+    </div>
+  }
+  <button pmDialogActions pmButton type="button" variant="outlined" (click)="deleteOpen.set(false)">
+    Cancelar
+  </button>
+  <button
+    pmDialogActions
+    pmButton
+    type="button"
+    variant="danger"
+    data-testid="confirm-delete-buyer"
+    [loading]="deleteBusy()"
+    (click)="confirmDelete()"
+  >
+    Excluir cadastro
+  </button>
+</pm-dialog>

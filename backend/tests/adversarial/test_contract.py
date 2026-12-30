@@ -31,6 +31,8 @@ WITHOUT_INPUT: Final = (
     "GET /api/health",
     "GET /api/ready",
     "GET /api/catalog",
+    "GET /api/admin/auth/me",
+    "POST /api/admin/auth/logout",
     "GET /api/admin/summary",
     "GET /api/admin/refunds",
 )
@@ -38,10 +40,15 @@ WITH_INPUT: Final = (
     "GET /api/mural",
     "GET /api/orders/{order_id}",
     "GET /api/orders/{order_id}/events",
+    "POST /api/admin/auth/request-code",
+    "POST /api/admin/auth/verify-code",
     "GET /api/admin/orders",
     "DELETE /api/admin/orders/{order_id}/personal-data",
     "DELETE /api/admin/orders/{order_id}/pix-automatic",
     "GET /api/admin/mural",
+    "GET /api/admin/buyers",
+    "PATCH /api/admin/buyers/{buyer_id}",
+    "DELETE /api/admin/buyers/{buyer_id}",
     "POST /api/refund-requests",
     "PATCH /api/admin/refunds/{order_id}",
     "PATCH /api/admin/mural/{entry_id}",
@@ -101,6 +108,7 @@ def _app(database_url: SecretStr) -> FastAPI:
         asaas_webhook_token=SecretStr(WEBHOOK_TOKEN),
         rate_limit_orders=10**6,
         rate_limit_refunds=10**6,
+        rate_limit_login=10**6,
         rate_limit_requests=10**6,
         sse_max_seconds=0.05,
     )
@@ -134,8 +142,14 @@ def test_every_operation_is_attacked(operations: dict[str, Operation]) -> None:
 
 @pytest.mark.parametrize("label", [*WITHOUT_INPUT, *WITH_INPUT])
 def test_valid_requests(operations: dict[str, Operation], label: str) -> None:
-    # Um CPF ou item sorteado segue o esquema e ainda assim é recusado; os pedidos aceitos têm teste próprio.
-    refusals = {422} if label == PLACE_ORDER else {404}
+    # Um CPF, telefone ou código sorteado segue o esquema e ainda assim é recusado; os aceitos têm teste próprio.
+    refusals_by_label = {
+        PLACE_ORDER: {422},
+        "POST /api/admin/auth/verify-code": {401, 422},
+        "POST /api/admin/auth/request-code": {422},
+        "PATCH /api/admin/buyers/{buyer_id}": {404, 422},
+    }
+    refusals = refusals_by_label.get(label, {404})
 
     @given(case=operations[label].as_strategy(generation_mode=GenerationMode.POSITIVE))
     def attack(case: Case) -> None:

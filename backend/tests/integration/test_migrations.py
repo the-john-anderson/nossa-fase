@@ -20,7 +20,11 @@ from pydantic import BaseModel, Field, SecretStr
 from app.domain.errors import StorageError
 from app.domain.models import (
     PAYMENT_EMAILS,
+    AdminRole,
     Boleto,
+    BuyerCursor,
+    BuyerId,
+    BuyerStatusFilter,
     Charge,
     ChargeState,
     EmailKind,
@@ -34,6 +38,8 @@ from app.domain.models import (
     RefundState,
 )
 from app.infra.db.admin import PostgresAdminRepository
+from app.infra.db.admin_login import PostgresAdminLoginRepository
+from app.infra.db.buyers import PostgresBuyerRepository
 from app.infra.db.database import Database
 from app.infra.db.migrator import MIGRATIONS_DIR, migrate
 from app.infra.db.mural import PostgresMuralRepository
@@ -343,6 +349,33 @@ def _family(order_id: UUID) -> dict[str, Values]:
             "created_at": _AT,
         },
         "refund_requests": {"order_id": order_id, "state": "awaiting_couple", "requested_at": _AT},
+        "admin_otp_codes": {
+            "id": uuid7(),
+            "created_at": _AT,
+            "expires_at": _AT + timedelta(minutes=10),
+            "email_normalized": "john@example.com",
+            "code_hash": uuid7().hex,
+        },
+        "admin_sessions": {
+            "id": uuid7(),
+            "created_at": _AT,
+            "expires_at": _AT + timedelta(hours=24),
+            "token_hash": uuid7().hex,
+            "email_normalized": "john@example.com",
+            "role": "couple",
+        },
+        "buyers": {
+            "id": uuid7(),
+            "last_order_at": _AT,
+            "created_at": _AT,
+            "updated_at": _AT,
+            "orders_count": 1,
+            "has_paid_order": True,
+            "email_normalized": f"maria-{order_id}@example.com",
+            "full_name": "Maria da Silva",
+            "phone": "21999999999",
+            "last_order_status": "paid",
+        },
     }
 
 
@@ -432,6 +465,23 @@ _REFUSED: Final[dict[str, tuple[tuple[str, Values], ...]]] = {
         ("refund_requests_queue_check", {"state": "requested"}),
         ("refund_requests_queue_check", {"next_attempt_at": _AT}),
     ),
+    "admin_otp_codes": (
+        ("admin_otp_codes_attempts_check", {"attempts": -1}),
+        ("admin_otp_codes_email_normalized_check", {"email_normalized": "John@example.com"}),
+    ),
+    "admin_sessions": (
+        ("admin_sessions_email_normalized_check", {"email_normalized": "John@example.com"}),
+        ("admin_sessions_role_check", {"role": "admin"}),
+    ),
+    "buyers": (
+        ("buyers_orders_count_check", {"orders_count": 0}),
+        ("buyers_email_normalized_check", {"email_normalized": "Maria@example.com"}),
+        ("buyers_full_name_check", {"full_name": ""}),
+        ("buyers_full_name_check", {"full_name": "a" * 101}),
+        ("buyers_phone_check", {"phone": "123"}),
+        ("buyers_phone_check", {"phone": "2199999999a"}),
+        ("buyers_last_order_status_check", {"last_order_status": "approved"}),
+    ),
 }
 
 # O que muda na segunda gravação da mesma linha. O que continua igual é o que não pode se repetir.
@@ -450,6 +500,11 @@ _REPEATED: Final[tuple[tuple[str, str, Values], ...]] = (
     ("email_outbox", "email_outbox_pkey", {"kind": "couple_alert"}),
     ("email_outbox", "email_outbox_order_id_kind_key", {"id": _OTHER}),
     ("refund_requests", "refund_requests_pkey", {}),
+    ("admin_otp_codes", "admin_otp_codes_pkey", {}),
+    ("admin_sessions", "admin_sessions_pkey", {"token_hash": "outro-hash"}),
+    ("admin_sessions", "admin_sessions_token_hash_key", {"id": _OTHER}),
+    ("buyers", "buyers_pkey", {"email_normalized": "outro@example.com"}),
+    ("buyers", "buyers_email_normalized_key", {"id": _OTHER}),
 )
 
 
@@ -554,6 +609,8 @@ def test_the_schema_accepts_what_the_site_writes(schema: Schema, table: str, cha
         ("email_outbox_kind_check", EmailKind),
         ("refund_requests_state_check", RefundState),
         ("refund_requests_reason_check", RefundReason),
+        ("admin_sessions_role_check", AdminRole),
+        ("buyers_last_order_status_check", OrderStatus),
     ],
 )
 def test_the_schema_and_the_domain_know_the_same_values(schema: Schema, constraint: str, known: type[StrEnum]) -> None:
@@ -563,7 +620,9 @@ def test_the_schema_and_the_domain_know_the_same_values(schema: Schema, constrai
         "AS quoted WHERE conname = %s",
         [constraint],
     )
-    assert {row["value"] for row in found} == {*known}
+    # Códigos OTP expiram em 10 minutos e saem fora da fila de reenvio (`email_outbox`).
+    expected = {*known} - ({EmailKind.ADMIN_LOGIN_CODE} if known is EmailKind else set())
+    assert {row["value"] for row in found} == expected
 
 
 def test_an_order_leaves_with_everything_that_is_its_own(schema: Schema) -> None:
@@ -654,6 +713,19 @@ _MONTHS_OF_ORDERS: Final = """
     INSERT INTO refund_requests (order_id, requested_at, next_attempt_at, state)
     SELECT id, at, at, CASE status WHEN 'paid' THEN 'queued' ELSE 'requested' END FROM seeds
     WHERE status = 'refunded' OR (status = 'paid' AND n % 500 = 0);
+    INSERT INTO buyers (id, last_order_at, created_at, updated_at, orders_count, has_paid_order,
+        email_normalized, full_name, phone, last_order_status)
+    SELECT id, at, at, at, 1, status = 'paid', 'convidado' || n || '@example.com', 'Convidado da Silva ' || n,
+        '219' || lpad(n::text, 8, '0'), status
+    FROM seeds;
+    INSERT INTO admin_otp_codes (id, created_at, expires_at, email_normalized, code_hash)
+    SELECT id, at, at + interval '10 minutes', 'admin' || (n % 20) || '@example.com',
+        encode(sha256(id::text::bytea), 'hex')
+    FROM seeds;
+    INSERT INTO admin_sessions (id, created_at, expires_at, token_hash, email_normalized, role)
+    SELECT id, at, at + interval '1 day', encode(sha256(id::text::bytea), 'hex'),
+        'admin' || (n % 20) || '@example.com', CASE WHEN n % 2 = 0 THEN 'couple' ELSE 'planner' END
+    FROM seeds;
 """
 # O auto_explain manda para o cliente o plano de tudo o que a conexão executa, até do que uma chave estrangeira apaga.
 # Assim o plano é o da consulta que o repositório fez, e não o de uma cópia dela. Só um superusuário pode ligá-lo.
@@ -721,13 +793,24 @@ async def _issue_boleto(orders: PostgresOrderRepository, order_id: OrderId) -> b
     return True
 
 
+async def _forget_old(
+    login_repo: PostgresAdminLoginRepository, *, codes_before: datetime, sessions_before: datetime
+) -> bool:
+    await login_repo.forget_old(codes_before=codes_before, sessions_before=sessions_before)
+    return True
+
+
 def _busy_queries(database: Database) -> tuple[tuple[str, Callable[[], Awaitable[object]]], ...]:
     """O que roda a cada visita, a cada aviso de pagamento e a cada ronda, e o índice que atende cada consulta."""
     now = datetime.now(UTC)
     orders = PostgresOrderRepository(database, boleto_emails_per_day=30)
     mural = PostgresMuralRepository(database)
     admin = PostgresAdminRepository(database)
+    buyers = PostgresBuyerRepository(database)
+    login_repo = PostgresAdminLoginRepository(database)
     due_soon = {"due_on_or_before": (now + timedelta(days=8)).date(), "now": now}
+    old_cutoff = now - timedelta(days=165)
+    buyer_cursor = BuyerCursor(last_order_at=now - timedelta(days=80), id=BuyerId(UUID(int=3000)))
     return (
         ("orders_pkey", partial(orders.get, _order(3005))),
         ("orders_idempotency_key_key", partial(orders.get_by_key, _order(1_003_000))),
@@ -759,6 +842,37 @@ def _busy_queries(database: Database) -> tuple[tuple[str, Callable[[], Awaitable
         ("mural_entries_pkey", partial(mural.admin_entries, before=_order(3000), limit=51)),
         ("orders_pkey", partial(admin.list_orders, before=None, limit=51)),
         ("orders_pkey", partial(admin.list_orders, before=_order(3000), limit=51)),
+        ("orders_payer_email_idx", partial(admin.anonymize_order, _order(3001), at=now)),
+        ("buyers_last_order_at_idx", partial(buyers.list_buyers, before=None, limit=51, query=None, status=None)),
+        (
+            "buyers_last_order_at_idx",
+            partial(buyers.list_buyers, before=buyer_cursor, limit=51, query=None, status=None),
+        ),
+        (
+            "buyers_last_order_at_idx",
+            partial(buyers.list_buyers, before=None, limit=51, query=None, status=BuyerStatusFilter.PAID),
+        ),
+        (
+            "buyers_paid_last_order_at_idx",
+            partial(buyers.list_buyers, before=None, limit=51, query=None, status=BuyerStatusFilter.UNPAID),
+        ),
+        (
+            "admin_otp_codes_email_created_at_idx",
+            partial(
+                login_repo.recent_activity,
+                "admin1@example.com",
+                codes_since=now - timedelta(minutes=10),
+                failures_since=now - timedelta(days=1),
+            ),
+        ),
+        (
+            "admin_otp_codes_created_at_idx",
+            partial(_forget_old, login_repo, codes_before=old_cutoff, sessions_before=old_cutoff),
+        ),
+        (
+            "admin_sessions_expires_at_idx",
+            partial(_forget_old, login_repo, codes_before=old_cutoff, sessions_before=old_cutoff + timedelta(days=2)),
+        ),
     )
 
 

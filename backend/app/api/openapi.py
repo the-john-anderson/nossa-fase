@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, Final, cast
 
 from app.api.problems import PROBLEM_MEDIA_TYPE, STATUS_BY_SLUG, TITLES
 from app.api.schemas import CloseRefund, HideEntry
-from app.domain.models import AskRefund, PlaceOrder
+from app.domain.models import AskRefund, PlaceOrder, RequestLoginCode, UpdateBuyer, VerifyLoginCode
 from app.infra.payments.asaas_schemas import AsaasWebhook
 
 if TYPE_CHECKING:
@@ -19,7 +19,7 @@ ORDER_TOKEN: Final = "order_token"  # noqa: S105 - nome do esquema de segurança
 WEBHOOK_TOKEN: Final = "webhook_token"  # noqa: S105 - nome do esquema de segurança, não uma credencial
 
 _SECURITY_SCHEMES: Final[JsonObject] = {
-    ADMIN: {"type": "apiKey", "in": "header", "name": "Cf-Access-Jwt-Assertion"},
+    ADMIN: {"type": "apiKey", "in": "cookie", "name": "nossafase_admin_session"},
     ORDER_TOKEN: {"type": "apiKey", "in": "cookie", "name": "order_token"},
     WEBHOOK_TOKEN: {"type": "apiKey", "in": "header", "name": "asaas-access-token"},
 }
@@ -57,6 +57,9 @@ _IDEMPOTENCY_KEY: Final[list[JsonObject]] = [
 _JSON_BODIES: Final = (
     ("/api/orders", "post", PlaceOrder),
     ("/api/refund-requests", "post", AskRefund),
+    ("/api/admin/auth/request-code", "post", RequestLoginCode),
+    ("/api/admin/auth/verify-code", "post", VerifyLoginCode),
+    ("/api/admin/buyers/{buyer_id}", "patch", UpdateBuyer),
     ("/api/admin/mural/{entry_id}", "patch", HideEntry),
     ("/api/admin/refunds/{order_id}", "patch", CloseRefund),
     ("/api/webhooks/asaas", "post", AsaasWebhook),

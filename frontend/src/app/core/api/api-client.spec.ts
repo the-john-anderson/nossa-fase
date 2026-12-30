@@ -26,7 +26,12 @@ const orderRequest: OrderRequest = {
   privacy_version: '2026-12-24',
   expected_total: cents(32_000),
   lines: [{ item_id: 'sofa-soneca', amount: cents(32_000) }],
-  payer: { full_name: 'Fulana de Tal', cpf: '00000000000', email: 'fulana@example.com' },
+  payer: {
+    full_name: 'Fulana de Tal',
+    cpf: '00000000000',
+    email: 'fulana@example.com',
+    phone: '11999998888',
+  },
   payment: { method: 'pix' },
 };
 
@@ -321,6 +326,60 @@ describe('ApiClient', () => {
     expect(request.request.body).toEqual({ hidden: true });
     request.flush({ ...adminEntry, hidden: true });
     expect((await patch).hidden).toBe(true);
+
+    const me = api.getAdminMe();
+    http.expectOne('/api/admin/auth/me').flush({ email: 'john@example.com', role: 'couple' });
+    expect(await me).toEqual({ email: 'john@example.com', role: 'couple' });
+
+    const reqCode = api.requestAdminCode('john@example.com');
+    const codeReq = http.expectOne({ method: 'POST', url: '/api/admin/auth/request-code' });
+    expect(codeReq.request.body).toEqual({ email: 'john@example.com' });
+    codeReq.flush({ received: true }, { status: 202, statusText: 'Accepted' });
+    await expect(reqCode).resolves.toBeUndefined();
+
+    const verified = api.verifyAdminCode('john@example.com', '123456');
+    const verifyReq = http.expectOne({ method: 'POST', url: '/api/admin/auth/verify-code' });
+    expect(verifyReq.request.body).toEqual({ email: 'john@example.com', code: '123456' });
+    verifyReq.flush({ email: 'john@example.com', role: 'couple' });
+    expect((await verified).role).toBe('couple');
+
+    const logout = api.logoutAdmin();
+    http
+      .expectOne({ method: 'POST', url: '/api/admin/auth/logout' })
+      .flush(null, { status: 204, statusText: 'No Content' });
+    await expect(logout).resolves.toBeUndefined();
+
+    const buyerJson = {
+      id: ORDER_ID,
+      email: 'maria@example.com',
+      full_name: 'Maria da Silva',
+      phone: '21999998888',
+      has_paid_order: true,
+      orders_count: 2,
+      last_order_status: 'paid',
+      last_order_at: '2027-01-01T12:00:00Z',
+      linked_family_id: null,
+    };
+    const buyers = api.getAdminBuyers({ q: 'maria', status: 'paid', limit: 25 });
+    http
+      .expectOne('/api/admin/buyers?limit=25&q=maria&status=paid')
+      .flush({ buyers: [buyerJson], next_before: null });
+    expect((await buyers).buyers[0]?.phone).toBe('21999998888');
+
+    const updatedBuyer = api.updateAdminBuyer(ORDER_ID, {
+      full_name: 'Maria Clara',
+      phone: '11988887777',
+    });
+    const updateReq = http.expectOne({ method: 'PATCH', url: `/api/admin/buyers/${ORDER_ID}` });
+    expect(updateReq.request.body).toEqual({ full_name: 'Maria Clara', phone: '11988887777' });
+    updateReq.flush({ ...buyerJson, full_name: 'Maria Clara', phone: '11988887777' });
+    expect((await updatedBuyer).full_name).toBe('Maria Clara');
+
+    const deletedBuyer = api.deleteAdminBuyer(ORDER_ID);
+    http
+      .expectOne({ method: 'DELETE', url: `/api/admin/buyers/${ORDER_ID}` })
+      .flush(null, { status: 204, statusText: 'No Content' });
+    await expect(deletedBuyer).resolves.toBeUndefined();
   });
 
   it('simula o pagamento e consulta a saúde', async () => {

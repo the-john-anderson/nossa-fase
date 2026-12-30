@@ -633,7 +633,7 @@ def _card_body(payer: Payer, card: Card, billing: Billing, client_ip: str) -> Js
             "cpfCnpj": payer.cpf.get_secret_value(),
             "postalCode": billing.postal_code,
             "addressNumber": billing.address_number,
-            "phone": billing.phone,
+            "phone": payer.phone,
         },
         "remoteIp": client_ip,
     }

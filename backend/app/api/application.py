@@ -12,6 +12,8 @@ from app.api.middleware import (
 from app.api.openapi import complete_openapi
 from app.api.problems import install_error_handlers
 from app.api.routers.admin import build_admin_router
+from app.api.routers.admin_auth import build_admin_auth_router
+from app.api.routers.buyers import build_admin_buyers_router
 from app.api.routers.orders import build_dev_router, build_orders_router
 from app.api.routers.public import build_public_router
 from app.api.routers.refunds import build_admin_refunds_router, build_refunds_router
@@ -44,7 +46,9 @@ def create_app(services: Services) -> FastAPI:
     app.include_router(build_public_router(services), prefix="/api")
     app.include_router(build_orders_router(services), prefix="/api")
     app.include_router(build_refunds_router(services), prefix="/api")
+    app.include_router(build_admin_auth_router(services), prefix="/api")
     app.include_router(build_admin_router(services), prefix="/api")
+    app.include_router(build_admin_buyers_router(services), prefix="/api")
     app.include_router(build_admin_refunds_router(services), prefix="/api")
     if options.dev_routes_enabled:
         app.include_router(build_dev_router(services), prefix="/api")

@@ -16,6 +16,7 @@ from app.domain.models import (
     OrderInstallment,
     OrderStatus,
     OutboxEmail,
+    OutboxId,
     PaymentMethod,
     PixAutoAuthStatus,
     RefundReason,
@@ -29,6 +30,7 @@ from app.infra.payments.dates import SAO_PAULO
 if TYPE_CHECKING:
     from datetime import datetime
     from decimal import Decimal
+    from uuid import UUID
 
 _ILLUSTRATIVE: Final = "Os presentes da lista são ilustrativos: não há venda nem entrega de produtos."
 _BOLETO_UNPAID: Final = (
@@ -82,7 +84,38 @@ class ThemedEmailComposer:
             return for_couple(email, order, self._couple_emails) if self._couple_emails else None
         if email.kind is EmailKind.GUEST_RECEIPT:
             return _receipt(email, order, self._contact)
-        return _FOR_GUEST[email.kind](email, order, self._contact_notes)
+        if (for_guest := _FOR_GUEST.get(email.kind)) is not None:
+            return for_guest(email, order, self._contact_notes)
+        return None
+
+    def compose_login_code(self, challenge: UUID, email: str, code: str, *, valid_for: timedelta) -> EmailMessage:
+        minutes = max(1, int(valid_for.total_seconds() // 60))
+        letter = Letter(
+            subject="Código de entrada no painel: Nossa Fase",
+            preview=f"Seu código é {code}. Vale por {minutes} minutos.",
+            tone=WAITING,
+            label="Acesso ao painel",
+            title="Seu código de entrada",
+            intro=(
+                "Digite os seis números abaixo para entrar no painel do Nossa Fase.",
+                f"Ele vale por {minutes} minutos e funciona apenas no navegador em que foi pedido.",
+            ),
+            highlights=(("Validade", f"{minutes} minutos"),),
+            details=Section(
+                title="Detalhes do acesso",
+                rows=(("E-mail", email), ("Validade", f"{minutes} minutos")),
+            ),
+            code=("Código de 6 dígitos", code),
+            notes=("Se você não pediu este código, ignore este e-mail. Ninguém entra sem estes seis números.",),
+        )
+        return EmailMessage(
+            id=OutboxId(challenge),
+            kind=EmailKind.ADMIN_LOGIN_CODE,
+            to=(email,),
+            subject=letter.subject,
+            html=to_html(letter),
+            text=to_text(letter),
+        )
 
 
 def _contact_notes(site_url: str | None, contact_email: str | None) -> list[str]:

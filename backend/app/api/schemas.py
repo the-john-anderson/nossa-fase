@@ -1,12 +1,18 @@
 """Formatos de saída da API (docs/API_CONTRACT.md)."""
 
-from datetime import date, datetime
-from typing import TYPE_CHECKING, Self, override
+from datetime import UTC, date, datetime, timedelta
+from typing import TYPE_CHECKING, Final, Self, override
 from uuid import UUID
 
+from app.domain.errors import FieldError, InvalidInputError
 from app.domain.models import (
+    AdminIdentity,
     AdminMuralEntry,
+    AdminRole,
     Boleto,
+    Buyer,
+    BuyerCursor,
+    BuyerId,
     Catalog,
     CatalogItem,
     Category,
@@ -30,9 +36,13 @@ from app.domain.pricing import percent_of
 
 if TYPE_CHECKING:
     from app.application.admin import OrderPage
+    from app.application.buyers import BuyerPage
     from app.application.checkout import OrderLimits
     from app.application.mural import AdminMuralPage, MuralPage
     from app.application.refunds import RefundBoard
+
+_EPOCH: Final = datetime(1970, 1, 1, tzinfo=UTC)
+_MAX_CURSOR_MICROS: Final = 253_402_300_799_999_999  # 9999-12-31T23:59:59.999999Z
 
 
 class Status(DomainModel):
@@ -333,3 +343,72 @@ class HideEntry(DomainModel):
 
 class CloseRefund(DomainModel):
     closed: bool
+
+
+class AdminMeView(DomainModel):
+    email: str
+    role: AdminRole
+
+    @classmethod
+    def build(cls, identity: AdminIdentity) -> Self:
+        return cls(email=identity.email, role=identity.role)
+
+
+def format_buyer_cursor(cursor: BuyerCursor) -> str:
+    delta = cursor.last_order_at.astimezone(UTC) - _EPOCH
+    micros = (delta.days * 86_400 + delta.seconds) * 1_000_000 + delta.microseconds
+    return f"{micros}_{cursor.id}"
+
+
+def parse_buyer_cursor(raw: str) -> BuyerCursor:
+    stamp, sep, raw_id = raw.partition("_")
+    if not sep or not (stamp.isascii() and stamp.isdigit()):
+        raise InvalidInputError(errors=(FieldError("before", "Cursor inválido."),))
+    micros = int(stamp)
+    if micros > _MAX_CURSOR_MICROS:
+        raise InvalidInputError(errors=(FieldError("before", "Cursor inválido."),))
+    try:
+        buyer_id = BuyerId(UUID(raw_id))
+    except ValueError:
+        raise InvalidInputError(errors=(FieldError("before", "Cursor inválido."),)) from None
+    return BuyerCursor(last_order_at=_EPOCH + timedelta(microseconds=micros), id=buyer_id)
+
+
+class BuyerView(DomainModel):
+    id: UUID
+    email: str
+    full_name: str
+    phone: str
+    has_paid_order: bool
+    orders_count: int
+    last_order_status: OrderStatus
+    last_order_at: datetime
+    linked_family_id: UUID | None
+    created_at: datetime
+
+    @classmethod
+    def build(cls, buyer: Buyer) -> Self:
+        return cls(
+            id=buyer.id,
+            email=buyer.email,
+            full_name=buyer.full_name,
+            phone=buyer.phone,
+            has_paid_order=buyer.has_paid_order,
+            orders_count=buyer.orders_count,
+            last_order_status=buyer.last_order_status,
+            last_order_at=buyer.last_order_at,
+            linked_family_id=buyer.linked_family_id,
+            created_at=buyer.created_at,
+        )
+
+
+class AdminBuyersView(DomainModel):
+    buyers: tuple[BuyerView, ...]
+    next_before: str | None
+
+    @classmethod
+    def build(cls, page: BuyerPage) -> Self:
+        return cls(
+            buyers=tuple(BuyerView.build(buyer) for buyer in page.buyers),
+            next_before=format_buyer_cursor(page.next_before) if page.next_before else None,
+        )

@@ -33,7 +33,7 @@ async function openOrder(page: Page, payment: object): Promise<void> {
       nickname: null,
       privacy_version: PRIVACY_VERSION,
       lines: [{ item_id: 'jantar-romantico', amount: '50.00' }],
-      payer: { full_name: PAYER.name, cpf: CPF, email: PAYER.email },
+      payer: { full_name: PAYER.name, cpf: CPF, email: PAYER.email, phone: PAYER.phone },
       payment,
     },
   });
@@ -57,7 +57,7 @@ function twoCards(first: string, second: string): object {
   return {
     method: 'two_cards',
     cards: [share(first, '20.00'), share(second, '30.00')],
-    billing: { postal_code: '01310100', address_number: '100', phone: '11999998888' },
+    billing: { postal_code: '01310100', address_number: '100' },
   };
 }
 

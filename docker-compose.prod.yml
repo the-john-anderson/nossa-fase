@@ -36,16 +36,14 @@ services:
       NOSSAFASE_SITE_URL: ${SITE_URL:?defina SITE_URL no .env}
       NOSSAFASE_CONTACT_EMAIL: ${LEGAL_CONTACT_EMAIL:?defina LEGAL_CONTACT_EMAIL no .env}
       NOSSAFASE_CONTACT_PHONE: ${LEGAL_CONTACT_PHONE:-}
-      NOSSAFASE_ADMIN_AUTH_MODE: cloudflare
-      NOSSAFASE_ADMIN_EMAILS: ${NOSSAFASE_ADMIN_EMAILS:?defina NOSSAFASE_ADMIN_EMAILS no .env}
-      NOSSAFASE_CF_ACCESS_TEAM_DOMAIN: ${NOSSAFASE_CF_ACCESS_TEAM_DOMAIN:?defina NOSSAFASE_CF_ACCESS_TEAM_DOMAIN no .env}
-      NOSSAFASE_CF_ACCESS_AUD: ${NOSSAFASE_CF_ACCESS_AUD:?defina NOSSAFASE_CF_ACCESS_AUD no .env}
+      NOSSAFASE_ADMIN_AUTH_MODE: otp
+      NOSSAFASE_PLANNER_EMAILS: ${NOSSAFASE_PLANNER_EMAILS:-}
       NOSSAFASE_IDEMPOTENCY_SECRET: ${NOSSAFASE_IDEMPOTENCY_SECRET:?defina NOSSAFASE_IDEMPOTENCY_SECRET no .env}
-      # Vazio = padrão do app: 10 pedidos e 10 devoluções a cada 10 minutos e 240 chamadas por minuto, por IP.
+      # Vazio = padrão do app: 10 pedidos, 10 devoluções e 20 logins a cada 10 minutos e 240 chamadas por minuto, por IP.
       NOSSAFASE_RATE_LIMIT_ORDERS: ""
       NOSSAFASE_RATE_LIMIT_REFUNDS: ""
       NOSSAFASE_RATE_LIMIT_REQUESTS: ""
-    # "egress" dá saída para o banco, o Asaas, o Resend e as chaves públicas do Cloudflare Access.
+    # "egress" dá saída para o banco, o Asaas e o Resend.
     networks: [internal, egress]
 
   frontend:
