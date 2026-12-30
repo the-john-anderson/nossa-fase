@@ -172,6 +172,8 @@ describe('Conteúdo da Política de Privacidade', () => {
       'nossafase_guest_session',
       'nossafase.convite',
       'nossafase.start',
+      'nossafase_checkin_session',
+      'nossafase.checkin',
     ]);
     expect(rowOf(root, 'order_token')).toContain('7 dias; 30 no boleto');
     expect(textOf(root.querySelector('#cookies'))).toContain(

@@ -1,0 +1,184 @@
+<section class="ck-section" aria-labelledby="ck-heading">
+  <div class="ck-card">
+    <div class="ck-head">
+      <div>
+        <h2 id="ck-heading" class="text-title">Check-in na recepção (QR Code offline)</h2>
+        <p class="text-caption text-on-surface-variant">
+          Gere um PIN temporário (válido por 24 horas) para cada assistente da recepção. O PIN dá
+          acesso exclusivo à tela <code>/checkin</code>, sem acesso a finanças, lista administrativa
+          ou WhatsApp.
+        </p>
+      </div>
+      <div class="ck-actions">
+        <a pmButton href="/checkin" variant="outlined" data-testid="admin-open-checkin-link">
+          Abrir tela /checkin
+        </a>
+        <button pmButton type="button" variant="outlined" [loading]="loading()" (click)="load()">
+          Atualizar
+        </button>
+      </div>
+    </div>
+
+    @if (error(); as err) {
+      <app-admin-problem class="mt-4 block" [error]="err" (retry)="load()" />
+    } @else if (summary(); as stats) {
+      <div class="ck-metrics" data-testid="admin-checkin-summary">
+        <div class="ck-metric">
+          <span class="ck-metric-label">Presentes registrados</span>
+          <strong class="ck-metric-value">{{ stats.checked_in_members }}</strong>
+          <span class="ck-metric-sub">
+            de {{ stats.expected_confirmed_members }} confirmados ({{ stats.total_invited_members }}
+            convidados)
+          </span>
+        </div>
+        <div class="ck-metric">
+          <span class="ck-metric-label">Entradas excepcionais</span>
+          <strong class="ck-metric-value">{{ stats.exceptional_count }}</strong>
+          <span class="ck-metric-sub">fora da lista ou recusados liberados na porta</span>
+        </div>
+      </div>
+    }
+  </div>
+
+  <div class="ck-card">
+    <h3 class="text-title">Gerar PIN para assistentes</h3>
+    <form class="ck-form mt-3" (submit)="createPin($event)" data-testid="admin-checkin-pin-form">
+      <label class="ck-field" for="ck-pin-label">
+        Identificação da equipe ou aparelho
+        <input
+          id="ck-pin-label"
+          type="text"
+          maxlength="80"
+          required
+          placeholder="Ex.: Equipe Recepção - Entrada Principal"
+          [value]="labelInput()"
+          (input)="onLabelInput($event)"
+          data-testid="admin-checkin-pin-label"
+        />
+      </label>
+      <button pmButton type="submit" [loading]="creating()" data-testid="admin-checkin-pin-create">
+        Gerar PIN de 24 horas
+      </button>
+    </form>
+
+    @if (createError(); as err) {
+      <app-admin-problem class="mt-4 block" [error]="err" (retry)="runCreatePin()" />
+    }
+
+    @if (issuedPin(); as issued) {
+      <div class="ck-issued" role="status" data-testid="admin-checkin-issued-pin">
+        <div>
+          <p class="text-caption">
+            Copie e entregue este PIN agora — ele não volta a ser exibido depois:
+          </p>
+          <p class="ck-pin-code" data-testid="admin-checkin-pin-value">
+            {{ formatPin(issued.pin) }}
+          </p>
+          <p class="text-caption">
+            {{ issued.record.label }} · válido até {{ issued.record.expires_at | fullDate }}
+          </p>
+        </div>
+        <button pmButton type="button" variant="outlined" (click)="copyIssuedPin()">
+          Copiar PIN
+        </button>
+      </div>
+    }
+  </div>
+
+  <div class="ck-card">
+    <h3 class="text-title">PINs emitidos</h3>
+    @if (loading() && pins().length === 0) {
+      <p class="mt-3 text-on-surface-variant" role="status">Carregando PINs...</p>
+    } @else if (pins().length === 0) {
+      <p class="mt-3 text-on-surface-variant">Nenhum PIN gerado ainda.</p>
+    } @else {
+      <div
+        class="ck-table-wrap mt-3"
+        tabindex="0"
+        role="region"
+        aria-label="Lista de PINs temporários da recepção"
+      >
+        <table class="ck-table" data-testid="admin-checkin-pins-table">
+          <thead>
+            <tr>
+              <th>Identificação</th>
+              <th>Criado por</th>
+              <th>Validade</th>
+              <th>Situação</th>
+              <th>Ação</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (pin of pins(); track pin.id) {
+              <tr>
+                <td>
+                  <strong>{{ pin.label }}</strong>
+                </td>
+                <td>{{ pin.created_by_email }}</td>
+                <td>{{ pin.expires_at | fullDate }}</td>
+                <td>
+                  <span class="ck-badge" [attr.data-status]="pinStatus(pin)">
+                    {{ pinStatusLabel(pin) }}
+                  </span>
+                </td>
+                <td>
+                  @if (pinStatus(pin) === 'active') {
+                    <button
+                      pmButton
+                      type="button"
+                      variant="outlined"
+                      [loading]="revokingId() === pin.id"
+                      [attr.data-testid]="'admin-revoke-pin-' + pin.id"
+                      (click)="revokePin(pin.id)"
+                    >
+                      Revogar
+                    </button>
+                  } @else {
+                    <span class="text-caption text-on-surface-variant">—</span>
+                  }
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  </div>
+
+  @if (summary(); as stats) {
+    @if (stats.exceptional_entries.length > 0) {
+      <div class="ck-card">
+        <h3 class="text-title">Entradas excepcionais registradas</h3>
+        <div
+          class="ck-table-wrap mt-3"
+          tabindex="0"
+          role="region"
+          aria-label="Entradas excepcionais registradas na recepção"
+        >
+          <table class="ck-table" data-testid="admin-checkin-exceptional-table">
+            <thead>
+              <tr>
+                <th>Nome</th>
+                <th>Observação</th>
+                <th>Equipe</th>
+                <th>Horário</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (entry of stats.exceptional_entries; track entry.event_id) {
+                <tr>
+                  <td>
+                    <strong>{{ entry.exceptional_name }}</strong>
+                  </td>
+                  <td>{{ entry.exceptional_notes || '—' }}</td>
+                  <td>{{ entry.operator_label }}</td>
+                  <td>{{ entry.occurred_at | fullDate }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    }
+  }
+</section>

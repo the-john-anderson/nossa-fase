@@ -398,8 +398,22 @@ def test_redaction_keeps_harmless_values() -> None:
         "none": None,
     }
     assert redact(int(VALID_CPF)) == "[REDACTED]"
-    for sensitive in ("cardNumber", "nickname", "address_number", "client_ip", "remoteIp", "postal_code"):
+    for sensitive in (
+        "cardNumber",
+        "nickname",
+        "address_number",
+        "client_ip",
+        "remoteIp",
+        "postal_code",
+        "pin",
+        "pin_hash",
+        "exceptional_name",
+        "exceptional_notes",
+        "operator_label",
+    ):
         assert redact_field(sensitive, "valor") == "[REDACTED]"
+    assert redact_field("ping", "ok") == "ok"
+    assert redact("nossafase_checkin_session=segredo-123") == "[REDACTED]"
     assert redact(StorageError(f"falhou {VALID_CPF}")) == "falhou [REDACTED]"
 
 

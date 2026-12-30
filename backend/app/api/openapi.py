@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Final, cast
 
 from app.api.problems import PROBLEM_MEDIA_TYPE, STATUS_BY_SLUG, TITLES
 from app.api.schemas import CloseRefund, HideEntry
+from app.domain.checkin import CreateCheckinPin, SyncCheckinBatch, VerifyCheckinPin
 from app.domain.guests import (
     CreateGuestFamily,
     CreateGuestMember,
@@ -28,6 +29,7 @@ type Responses = dict[int | str, JsonObject]
 type Paths = dict[str, dict[str, JsonObject]]
 
 ADMIN: Final = "admin"
+CHECKIN_SESSION: Final = "checkin_session"
 GUEST_SESSION: Final = "guest_session"
 ORDER_TOKEN: Final = "order_token"  # noqa: S105 - nome do esquema de segurança, não uma credencial
 WEBHOOK_TOKEN: Final = "webhook_token"  # noqa: S105 - nome do esquema de segurança, não uma credencial
@@ -35,6 +37,7 @@ WHATSAPP_SIGNATURE: Final = "whatsapp_signature"
 
 _SECURITY_SCHEMES: Final[JsonObject] = {
     ADMIN: {"type": "apiKey", "in": "cookie", "name": "nossafase_admin_session"},
+    CHECKIN_SESSION: {"type": "apiKey", "in": "cookie", "name": "nossafase_checkin_session"},
     GUEST_SESSION: {"type": "apiKey", "in": "cookie", "name": "nossafase_guest_session"},
     ORDER_TOKEN: {"type": "apiKey", "in": "cookie", "name": "order_token"},
     WEBHOOK_TOKEN: {"type": "apiKey", "in": "header", "name": "asaas-access-token"},
@@ -89,6 +92,9 @@ _JSON_BODIES: Final = (
     ("/api/admin/mural/{entry_id}", "patch", HideEntry),
     ("/api/admin/refunds/{order_id}", "patch", CloseRefund),
     ("/api/admin/whatsapp/dispatch", "post", DispatchWhatsAppCampaign),
+    ("/api/admin/checkin/pins", "post", CreateCheckinPin),
+    ("/api/checkin/auth", "post", VerifyCheckinPin),
+    ("/api/checkin/sync", "post", SyncCheckinBatch),
     ("/api/webhooks/asaas", "post", AsaasWebhook),
     ("/api/webhooks/whatsapp", "post", MetaWhatsAppWebhookEnvelope),
 )

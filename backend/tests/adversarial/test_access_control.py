@@ -99,6 +99,7 @@ _PLANNER_ALLOWED_PREFIXES = (
     "/api/admin/rsvp-rounds",
     "/api/admin/guests",
     "/api/admin/whatsapp",
+    "/api/admin/checkin",
 )
 
 
@@ -110,6 +111,7 @@ def _fill_path(path: str, value: str) -> str:
         .replace("{family_id}", value)
         .replace("{member_id}", value)
         .replace("{round_id}", value)
+        .replace("{pin_id}", value)
     )
 
 

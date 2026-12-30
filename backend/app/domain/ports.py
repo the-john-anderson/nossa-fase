@@ -8,6 +8,16 @@ if TYPE_CHECKING:
     from datetime import date, datetime, timedelta
     from uuid import UUID
 
+    from app.domain.checkin import (
+        CheckinEvent,
+        CheckinEventId,
+        CheckinPin,
+        CheckinPinId,
+        CheckinSnapshot,
+        CheckinSummary,
+        StoredCheckinPin,
+        SyncCheckinEventInput,
+    )
     from app.domain.guests import (
         CreateGuestFamily,
         CreateGuestMember,
@@ -554,3 +564,37 @@ class WhatsAppRepository(Protocol):
     ) -> tuple[WhatsAppMessage, ...]: ...
 
     async def mark_opt_out_by_phone(self, phones: Sequence[str], *, at: datetime) -> int: ...
+
+
+class CheckinRepository(Protocol):
+    async def create_pin(
+        self,
+        *,
+        pin_id: CheckinPinId,
+        pin_hash: str,
+        label: str,
+        created_by_email: str,
+        created_at: datetime,
+        expires_at: datetime,
+    ) -> CheckinPin: ...
+
+    async def list_pins(self, *, limit: int = 50) -> tuple[CheckinPin, ...]: ...
+
+    async def revoke_pin(self, pin_id: CheckinPinId, *, at: datetime) -> bool: ...
+
+    async def find_active_pin_by_hash(self, pin_hash: str, *, now: datetime) -> StoredCheckinPin | None: ...
+
+    async def find_active_pin_by_id(self, pin_id: CheckinPinId, *, now: datetime) -> StoredCheckinPin | None: ...
+
+    async def build_snapshot(self, *, operator_label: str, now: datetime) -> CheckinSnapshot: ...
+
+    async def sync_events(
+        self,
+        events: Sequence[SyncCheckinEventInput],
+        *,
+        operator_label: str,
+        since: datetime | None,
+        now: datetime,
+    ) -> tuple[tuple[CheckinEventId, ...], tuple[CheckinEvent, ...], tuple[GuestMemberId, ...]]: ...
+
+    async def summary(self, *, recent_limit: int = 50) -> CheckinSummary: ...

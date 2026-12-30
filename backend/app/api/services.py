@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from app.application.admin import AdminService
     from app.application.admin_login import AdminLoginService
     from app.application.buyers import BuyerService
+    from app.application.checkin import CheckinService
     from app.application.checkout import CheckoutService, OrderLimits
     from app.application.code_recovery import CodeRecovery
     from app.application.guests import GuestService
@@ -76,6 +77,7 @@ class Services:
     guests: GuestService
     invite: InviteService
     whatsapp: WhatsAppService
+    checkin: CheckinService
     parse_webhook: WebhookParser
     parse_whatsapp_webhook: WhatsAppWebhookParser
     resolve_client_ip: ClientIpResolver

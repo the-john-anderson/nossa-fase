@@ -203,6 +203,10 @@ GRANT SELECT (id, family_id, age_bracket, is_head, added_by, rsvp_status, last_c
     ON guest_members TO ai_readonly;
 GRANT SELECT (id, family_id, member_id, round_id, template_name, trigger_type, status, created_at, updated_at)
     ON whatsapp_messages TO ai_readonly;
+GRANT SELECT (id, created_at, expires_at, revoked_at)
+    ON checkin_pins TO ai_readonly;
+GRANT SELECT (event_id, family_id, member_id, action, device_id, occurred_at, synced_at)
+    ON checkin_events TO ai_readonly;
 \password ai_readonly
 ```
 

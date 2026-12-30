@@ -13,6 +13,7 @@ from app.domain import ports
 from app.infra.db.admin import PostgresAdminRepository
 from app.infra.db.admin_login import PostgresAdminLoginRepository
 from app.infra.db.buyers import PostgresBuyerRepository
+from app.infra.db.checkin import PostgresCheckinRepository
 from app.infra.db.guests import PostgresGuestRepository
 from app.infra.db.mural import PostgresMuralRepository
 from app.infra.db.orders import PostgresOrderRepository, PostgresPaymentEventTransaction
@@ -51,6 +52,7 @@ ADAPTERS: Final[list[tuple[type, type]]] = [
     (ports.WhatsAppGateway, MetaWhatsAppGateway),
     (ports.WhatsAppGateway, MockWhatsAppGateway),
     (ports.WhatsAppRepository, PostgresWhatsAppRepository),
+    (ports.CheckinRepository, PostgresCheckinRepository),
     (ports.EmailOutbox, PostgresEmailOutbox),
     (ports.OrderNotifier, InProcessNotifier),
     (ports.Wakeable, EmailOutboxWorker),

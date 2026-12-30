@@ -114,7 +114,9 @@ SELECT
            SELECT 1 FROM orders
            WHERE lower(payer_email) = buyers.email_normalized AND NOT (id = ANY(%(ids)s))
        )) AS buyers,
-    (SELECT count(*) FROM guest_families WHERE %(order_id)s::uuid IS NULL) AS guest_families
+    (SELECT count(*) FROM guest_families WHERE %(order_id)s::uuid IS NULL) AS guest_families,
+    (SELECT count(*) FROM checkin_events WHERE %(order_id)s::uuid IS NULL) AS checkin_events,
+    (SELECT count(*) FROM checkin_pins WHERE %(order_id)s::uuid IS NULL) AS checkin_pins
 """
 ERASE: Final = (
     "DELETE FROM mural_entries WHERE order_id = ANY(%(ids)s)",
@@ -135,7 +137,9 @@ ERASE: Final = (
     WHERE (%(order_id)s::uuid IS NULL OR email_normalized = ANY(%(emails)s))
       AND NOT EXISTS (SELECT 1 FROM orders WHERE lower(payer_email) = buyers.email_normalized)
     """,
-    # No expurgo geral (180 dias após a festa), saem também as famílias e os convidados cadastrados.
+    # No expurgo geral (180 dias após a festa), saem também o check-in, os PINs e a lista de convidados.
+    "DELETE FROM checkin_events WHERE %(order_id)s::uuid IS NULL",
+    "DELETE FROM checkin_pins WHERE %(order_id)s::uuid IS NULL",
     "DELETE FROM guest_families WHERE %(order_id)s::uuid IS NULL",
     # Também nos anonimizados antes: o código só fica enquanto houver parcela a criar com ele.
     """
@@ -191,6 +195,8 @@ class Related:
     emails: int
     buyers: int
     guest_families: int
+    checkin_events: int
+    checkin_pins: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -212,6 +218,8 @@ class Report:
             f"  registros de e-mail: {self.related.emails}",
             f"  compradores: {self.related.buyers}",
             f"  famílias convidadas: {self.related.guest_families}",
+            f"  eventos de check-in: {self.related.checkin_events}",
+            f"  PINs de check-in: {self.related.checkin_pins}",
             f"  pedidos anonimizados antes: {self.already_erased}",
             f"  pedidos à espera de pagamento, mantidos: {self.pending_left}",
         ]

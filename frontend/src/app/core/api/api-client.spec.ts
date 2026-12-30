@@ -512,6 +512,74 @@ describe('ApiClient', () => {
         next_before: null,
       });
     expect((await waMessages).messages[0]?.status).toBe('sent');
+
+    const pinRecord = {
+      id: ORDER_ID,
+      label: 'Equipe Recepção',
+      created_by_email: 'john@example.com',
+      created_at: '2027-05-29T12:00:00Z',
+      expires_at: '2027-05-30T12:00:00Z',
+      revoked_at: null,
+    };
+    const issuedPin = api.createAdminCheckinPin({ label: 'Equipe Recepção' });
+    const pinPost = http.expectOne({ method: 'POST', url: '/api/admin/checkin/pins' });
+    expect(pinPost.request.body).toEqual({ label: 'Equipe Recepção' });
+    pinPost.flush({ pin: '12345678', record: pinRecord });
+    expect((await issuedPin).pin).toBe('12345678');
+
+    const listedPins = api.getAdminCheckinPins();
+    http.expectOne('/api/admin/checkin/pins').flush({ pins: [pinRecord] });
+    expect((await listedPins).pins).toHaveLength(1);
+
+    const revokedPin = api.revokeAdminCheckinPin(ORDER_ID);
+    http
+      .expectOne({ method: 'DELETE', url: `/api/admin/checkin/pins/${ORDER_ID}` })
+      .flush(null, { status: 204, statusText: 'No Content' });
+    await expect(revokedPin).resolves.toBeUndefined();
+
+    const ckSummary = api.getAdminCheckinSummary();
+    http.expectOne('/api/admin/checkin/summary').flush({
+      checked_in_members: 1,
+      expected_confirmed_members: 2,
+      total_invited_members: 3,
+      exceptional_count: 0,
+      exceptional_entries: [],
+      recent_events: [],
+    });
+    expect((await ckSummary).checked_in_members).toBe(1);
+
+    const ckAuth = api.authCheckin('12345678');
+    const ckAuthReq = http.expectOne({ method: 'POST', url: '/api/checkin/auth' });
+    expect(ckAuthReq.request.body).toEqual({ pin: '12345678' });
+    ckAuthReq.flush({
+      pin_id: ORDER_ID,
+      operator_label: 'Equipe Recepção',
+      expires_at: '2027-05-30T12:00:00Z',
+    });
+    expect((await ckAuth).operator_label).toBe('Equipe Recepção');
+
+    const ckSnap = api.getCheckinSnapshot();
+    http.expectOne('/api/checkin/snapshot').flush({
+      server_time: '2027-05-29T18:00:00Z',
+      operator_label: 'Equipe Recepção',
+      families: [],
+      exceptional_entries: [],
+    });
+    expect((await ckSnap).families).toEqual([]);
+
+    const ckSync = api.syncCheckin({ events: [], since: null });
+    http.expectOne({ method: 'POST', url: '/api/checkin/sync' }).flush({
+      accepted_ids: [],
+      delta_events: [],
+      server_time: '2027-05-29T18:01:00Z',
+    });
+    expect((await ckSync).accepted_ids).toEqual([]);
+
+    const ckLogout = api.logoutCheckin();
+    http
+      .expectOne({ method: 'POST', url: '/api/checkin/logout' })
+      .flush(null, { status: 204, statusText: 'No Content' });
+    await expect(ckLogout).resolves.toBeUndefined();
   });
 
   it('simula o pagamento e consulta a saúde', async () => {

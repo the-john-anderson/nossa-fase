@@ -8,6 +8,8 @@ import { type Decoder, object, oneOf } from './decode';
 import {
   adminBuyersDecoder,
   type AdminBuyersPage,
+  type AdminCheckinPins,
+  adminCheckinPinsDecoder,
   type AdminGuestFamily,
   adminGuestFamilyDecoder,
   type AdminGuestMember,
@@ -40,6 +42,15 @@ import {
   type BuyerUpdateRequest,
   type Catalog,
   catalogDecoder,
+  type CheckinSession,
+  checkinSessionDecoder,
+  type CheckinSnapshot,
+  checkinSnapshotDecoder,
+  type CheckinSummary,
+  checkinSummaryDecoder,
+  type CheckinSyncResult,
+  checkinSyncResultDecoder,
+  type CreateCheckinPinRequest,
   type CreateGuestFamilyRequest,
   type CreateGuestMemberRequest,
   type CreateRsvpRoundRequest,
@@ -58,6 +69,8 @@ import {
   importPreviewDecoder,
   type InviteSession,
   inviteSessionDecoder,
+  type IssuedCheckinPin,
+  issuedCheckinPinDecoder,
   type MuralPage,
   muralPageDecoder,
   type OrderRequest,
@@ -72,6 +85,7 @@ import {
   rsvpRoundDecoder,
   type RsvpStatus,
   type SubmitRsvpRequest,
+  type SyncCheckinBatchRequest,
   type UpdateGuestFamilyRequest,
   type UpdateGuestMemberRequest,
   type WhatsAppMessageStatus,
@@ -451,6 +465,55 @@ export class ApiClient {
     return send(
       this.http.get<unknown>('/api/admin/whatsapp/messages', { params, timeout: READ_TIMEOUT_MS }),
       adminWhatsAppMessagesDecoder,
+    );
+  }
+
+  createAdminCheckinPin(body: CreateCheckinPinRequest): Promise<IssuedCheckinPin> {
+    return send(
+      this.http.post<unknown>('/api/admin/checkin/pins', body, { timeout: READ_TIMEOUT_MS }),
+      issuedCheckinPinDecoder,
+    );
+  }
+
+  getAdminCheckinPins(): Promise<AdminCheckinPins> {
+    return this.get('/api/admin/checkin/pins', adminCheckinPinsDecoder);
+  }
+
+  async revokeAdminCheckinPin(pinId: string): Promise<void> {
+    await send(
+      this.http.delete<unknown>(`/api/admin/checkin/pins/${encodeURIComponent(pinId)}`, {
+        timeout: READ_TIMEOUT_MS,
+      }),
+      () => null,
+    );
+  }
+
+  getAdminCheckinSummary(): Promise<CheckinSummary> {
+    return this.get('/api/admin/checkin/summary', checkinSummaryDecoder);
+  }
+
+  authCheckin(pin: string): Promise<CheckinSession> {
+    return send(
+      this.http.post<unknown>('/api/checkin/auth', { pin }, { timeout: READ_TIMEOUT_MS }),
+      checkinSessionDecoder,
+    );
+  }
+
+  async logoutCheckin(): Promise<void> {
+    await send(
+      this.http.post<unknown>('/api/checkin/logout', null, { timeout: READ_TIMEOUT_MS }),
+      () => null,
+    );
+  }
+
+  getCheckinSnapshot(): Promise<CheckinSnapshot> {
+    return this.get('/api/checkin/snapshot', checkinSnapshotDecoder);
+  }
+
+  syncCheckin(body: SyncCheckinBatchRequest): Promise<CheckinSyncResult> {
+    return send(
+      this.http.post<unknown>('/api/checkin/sync', body, { timeout: READ_TIMEOUT_MS }),
+      checkinSyncResultDecoder,
     );
   }
 

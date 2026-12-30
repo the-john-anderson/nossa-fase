@@ -14,6 +14,7 @@ from app.api.problems import install_error_handlers
 from app.api.routers.admin import build_admin_router
 from app.api.routers.admin_auth import build_admin_auth_router
 from app.api.routers.buyers import build_admin_buyers_router
+from app.api.routers.checkin import build_admin_checkin_router, build_checkin_router
 from app.api.routers.guests import build_admin_guests_router
 from app.api.routers.invite import build_invite_router
 from app.api.routers.orders import build_dev_router, build_orders_router
@@ -53,11 +54,13 @@ def create_app(services: Services) -> FastAPI:
     app.include_router(build_orders_router(services), prefix="/api")
     app.include_router(build_refunds_router(services), prefix="/api")
     app.include_router(build_invite_router(services), prefix="/api")
+    app.include_router(build_checkin_router(services), prefix="/api")
     app.include_router(build_admin_auth_router(services), prefix="/api")
     app.include_router(build_admin_router(services), prefix="/api")
     app.include_router(build_admin_buyers_router(services), prefix="/api")
     app.include_router(build_admin_guests_router(services), prefix="/api")
     app.include_router(build_admin_whatsapp_router(services), prefix="/api")
+    app.include_router(build_admin_checkin_router(services), prefix="/api")
     app.include_router(build_admin_refunds_router(services), prefix="/api")
     app.include_router(build_whatsapp_webhook_router(services), prefix="/api")
     if options.dev_routes_enabled:

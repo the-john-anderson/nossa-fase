@@ -342,6 +342,7 @@ describe('Admin', () => {
     expect(root.querySelector('nav')?.textContent).not.toContain('Resumo');
     expect(root.querySelector('nav')?.textContent).not.toContain('Compradores');
     expect(root.querySelector('nav')?.textContent).toContain('WhatsApp');
+    expect(root.querySelector('nav')?.textContent).toContain('Check-in');
   });
 
   it('sessão expirada no resumo oferece recarregar para entrar de novo', async () => {
@@ -1127,6 +1128,90 @@ describe('Admin', () => {
       expect(root.querySelector('[data-testid=whatsapp-provider-badge]')?.textContent).toContain(
         'Meta Cloud API ativa',
       );
+    });
+  });
+
+  describe('check-in', () => {
+    it('gera PIN temporário de 24h, exibe uma vez e permite revogar', async () => {
+      await enterAsCouple();
+      await flush('/api/admin/summary', summaryJson);
+      await click('Check-in');
+      http.expectOne('/api/admin/checkin/pins').flush({ pins: [] });
+      http.expectOne('/api/admin/checkin/summary').flush({
+        checked_in_members: 4,
+        expected_confirmed_members: 10,
+        total_invited_members: 12,
+        exceptional_count: 1,
+        exceptional_entries: [
+          {
+            event_id: MURAL_ID,
+            family_id: null,
+            member_id: null,
+            action: 'exceptional_entry',
+            exceptional_name: 'Tio Carlos',
+            exceptional_notes: 'Autorizado na porta',
+            device_id: 'tablet-1',
+            operator_label: 'Entrada',
+            occurred_at: '2027-05-29T18:10:00Z',
+            synced_at: '2027-05-29T18:10:05Z',
+          },
+        ],
+        recent_events: [],
+      });
+      await settle();
+
+      expect(root.querySelector('[data-testid=admin-checkin-summary]')?.textContent).toContain('4');
+      expect(
+        root.querySelector('[data-testid=admin-checkin-exceptional-table]')?.textContent,
+      ).toContain('Tio Carlos');
+
+      const labelInput = root.querySelector<HTMLInputElement>(
+        '[data-testid=admin-checkin-pin-label]',
+      );
+      if (labelInput) {
+        labelInput.value = 'Equipe Entrada';
+        labelInput.dispatchEvent(new Event('input'));
+      }
+      root
+        .querySelector<HTMLFormElement>('[data-testid=admin-checkin-pin-form]')
+        ?.dispatchEvent(new Event('submit'));
+      await fixture.whenStable();
+
+      const createReq = http.expectOne({ method: 'POST', url: '/api/admin/checkin/pins' });
+      expect(createReq.request.body).toEqual({ label: 'Equipe Entrada' });
+      createReq.flush({
+        pin: '87654321',
+        record: {
+          id: ORDER_ID,
+          label: 'Equipe Entrada',
+          created_by_email: 'john@example.com',
+          created_at: '2027-05-29T12:00:00Z',
+          expires_at: '2099-05-30T12:00:00Z',
+          revoked_at: null,
+        },
+      });
+      await settle();
+
+      expect(root.querySelector('[data-testid=admin-checkin-pin-value]')?.textContent).toContain(
+        '8765-4321',
+      );
+      expect(root.querySelector('[data-testid=admin-checkin-pins-table]')?.textContent).toContain(
+        'Ativo',
+      );
+
+      root
+        .querySelector<HTMLButtonElement>(`[data-testid="admin-revoke-pin-${ORDER_ID}"]`)
+        ?.click();
+      await fixture.whenStable();
+      http
+        .expectOne({ method: 'DELETE', url: `/api/admin/checkin/pins/${ORDER_ID}` })
+        .flush(null, { status: 204, statusText: 'No Content' });
+      await settle();
+
+      expect(root.querySelector('[data-testid=admin-checkin-pins-table]')?.textContent).toContain(
+        'Revogado',
+      );
+      expect(root.querySelector('[data-testid=admin-checkin-issued-pin]')).toBeNull();
     });
   });
 });

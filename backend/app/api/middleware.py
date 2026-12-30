@@ -30,6 +30,7 @@ _REFUNDS_PATH: Final = "/api/refund-requests"
 _LOGIN_REQUEST_PATH: Final = "/api/admin/auth/request-code"
 _LOGIN_VERIFY_PATH: Final = "/api/admin/auth/verify-code"
 _INVITE_ENTER_PATH: Final = "/api/invite/enter"
+_CHECKIN_AUTH_PATH: Final = "/api/checkin/auth"
 # O webhook tem token próprio e não pode perder eventos: quem o inunda sem o token para no limite do nginx. O outro
 # não faz nada além de responder. Já o /api/ready consulta o banco, então conta como qualquer rota.
 _UNLIMITED_PATHS: Final = frozenset({"/api/webhooks/asaas", "/api/webhooks/whatsapp", "/api/health"})
@@ -122,6 +123,7 @@ class RateLimitMiddleware:
             _LOGIN_REQUEST_PATH: self._limits.login,
             _LOGIN_VERIFY_PATH: self._limits.login,
             _INVITE_ENTER_PATH: self._limits.invite,
+            _CHECKIN_AUTH_PATH: self._limits.login,
         }.get(context.path)
         if scope["method"] != "POST" or strict is None or (wait := strict.hit(context.client_ip)) is None:
             return None

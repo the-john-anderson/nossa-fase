@@ -380,6 +380,8 @@ def test_dry_run_only_counts(site: Site, capsys: pytest.CaptureFixture[str]) -> 
         "  registros de e-mail: 4",
         "  compradores: 3",
         "  famílias convidadas: 0",
+        "  eventos de check-in: 0",
+        "  PINs de check-in: 0",
         "  pedidos anonimizados antes: 1",
         "  pedidos à espera de pagamento, mantidos: 1",
         "O expurgo geral só é liberado a partir de 25/11/2027.",
@@ -395,7 +397,7 @@ def test_the_database_itself_refuses_to_write_in_a_dry_run(
         lgpd_purge,
         "COUNT_RELATED",
         "UPDATE orders SET nickname = NULL RETURNING 0 AS mural_entries, 0 AS order_tokens, 0 AS emails, "
-        "0 AS buyers, 0 AS guest_families",
+        "0 AS buyers, 0 AS guest_families, 0 AS checkin_events, 0 AS checkin_pins",
     )
     before = site.dump()
     assert run("--dry-run") == EXIT_ERROR
@@ -836,12 +838,45 @@ def test_guest_families_are_erased_only_in_general_purge(site: Site, capsys: pyt
         updated_at=CREATED_AT,
     )
 
+    site.insert(
+        "checkin_pins",
+        id=UUID("0198a5b2-cafe-7000-8000-000000000012"),
+        pin_hash="a" * 64,
+        label="Entrada",
+        created_by_email="noivos@example.com",
+        created_at=CREATED_AT,
+        expires_at=PAID_AT,
+    )
+    site.insert(
+        "checkin_events",
+        event_id=UUID("0198a5b2-cafe-7000-8000-000000000013"),
+        family_id=None,
+        member_id=None,
+        action="exceptional_entry",
+        exceptional_name="Canário Extra",
+        exceptional_notes=None,
+        device_id="tablet-1",
+        operator_label="Entrada",
+        occurred_at=CREATED_AT,
+        synced_at=CREATED_AT,
+    )
+
     assert run("--order", str(PAID), now=DAY_BEFORE) == EXIT_OK
-    assert "  famílias convidadas: 0\n" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "  famílias convidadas: 0\n" in out
+    assert "  eventos de check-in: 0\n" in out
+    assert "  PINs de check-in: 0\n" in out
     assert site.rows("SELECT count(*) FROM guest_families") == [(1,)]
     assert site.rows("SELECT count(*) FROM guest_members") == [(1,)]
+    assert site.rows("SELECT count(*) FROM checkin_events") == [(1,)]
+    assert site.rows("SELECT count(*) FROM checkin_pins") == [(1,)]
 
     assert run("--include-pending") == EXIT_OK
-    assert "  famílias convidadas: 1\n" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "  famílias convidadas: 1\n" in out
+    assert "  eventos de check-in: 1\n" in out
+    assert "  PINs de check-in: 1\n" in out
     assert site.rows("SELECT count(*) FROM guest_families") == [(0,)]
     assert site.rows("SELECT count(*) FROM guest_members") == [(0,)]
+    assert site.rows("SELECT count(*) FROM checkin_events") == [(0,)]
+    assert site.rows("SELECT count(*) FROM checkin_pins") == [(0,)]

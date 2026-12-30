@@ -187,3 +187,21 @@ test('/convite libera frame-src apenas para o Instagram oficial e /saiba-mais re
   expect(redirect.status()).toBe(302);
   expect(redirect.headers()['location']).toMatch(/\/convite#saiba-mais$/);
 });
+
+test('/checkin libera camera=(self) apenas nessa rota mantendo CSP estrita', async ({
+  request,
+}) => {
+  const checkin = await request.get('/checkin');
+  expect(checkin.status()).toBe(200);
+  expect(checkin.headers()).toMatchObject(FIXED_HEADERS);
+  expect(checkin.headers()['permissions-policy']).toContain('camera=(self)');
+  expect(checkin.headers()['permissions-policy']).toContain('geolocation=()');
+  const csp = contentSecurityPolicy(checkin);
+  expect(csp.get('default-src')).toEqual(["'none'"]);
+  expect(csp.get('frame-ancestors')).toEqual(["'none'"]);
+  expect(csp.get('worker-src')).toEqual(["'self'"]);
+  expect(csp.get('manifest-src')).toEqual(["'self'"]);
+
+  const home = await request.get('/');
+  expect(home.headers()['permissions-policy']).toContain('camera=()');
+});

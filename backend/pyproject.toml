@@ -253,13 +253,24 @@ ignore_names = [
     "skipped_no_phone",
     "skipped_opt_out",
     "targeted",
+    # Campos do check-in offline lidos apenas na serialização JSON.
+    "accepted_ids",
+    "delta_events",
+    "exceptional_count",
+    "exceptional_entries",
+    "pins",
+    "qr_code_hash",
+    "recent_events",
+    "server_time",
     # Valores de enum que chegam pelo banco, pelo JSON do evento ou pelo ambiente.
     "BRIDE",
     "BRIDESMAIDS",
+    "CHECK_IN",
     "CONVITE_INICIAL",
     "GROOM",
     "GROOMSMEN",
     "TEST",
+    "UNDO_CHECK_IN",
     # Atributo lido pela biblioteca padrão (logging).
     "handlers",
 ]

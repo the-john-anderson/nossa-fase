@@ -316,7 +316,8 @@ Perguntem se o contador vê aí uma prestação de serviço.
 - [ ] Decisão sobre o cartão (seção 6) tomada.
 - [ ] Verificação em duas etapas no GitHub, na Azure, na Cloudflare, no Asaas, no Resend e nas caixas de e-mail do
       casal.
-- [ ] `/admin` e `/api/admin/summary` pedem login numa janela anônima.
+- [ ] `/admin` e `/api/admin/summary` pedem login numa janela anônima, e `/checkin` só baixa a lista após PIN válido (expiração de 24h e isolamento contra `/api/admin/*`).
+- [ ] Expurgo geral (`scripts/lgpd_purge.py`) apaga também `guest_families`, `checkin_events` e `checkin_pins` 180 dias após a festa.
 - [ ] Banco da Azure em `brazilsouth`, com `backupRetentionDays` em `30` e `geoRedundantBackup` em `Disabled`
       ([`DEPLOY.md`, seção 8](DEPLOY.md#8-backup)). A redundância geográfica levaria uma cópia para os Estados Unidos e
       só se escolhe ao criar o servidor: errou, crie outro.
