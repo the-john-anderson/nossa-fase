@@ -376,7 +376,11 @@ async def test_two_copies_of_the_site_starting_together_migrate_once(postgres: P
         databases = [Database(url) for _ in range(4)]
         _ = await asyncio.gather(*(database.open() for database in databases))
         assert [await database.is_ready() for database in databases] == [True] * 4
-        assert query(url, "SELECT version FROM schema_migrations ORDER BY version") == [{"version": 1}, {"version": 2}]
+        assert query(url, "SELECT version FROM schema_migrations ORDER BY version") == [
+            {"version": 1},
+            {"version": 2},
+            {"version": 3},
+        ]
         for database in databases:
             await database.close()
 

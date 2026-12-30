@@ -5,6 +5,7 @@ import { type ApiError, toApiError } from '../../core/api/api-error';
 import { type AdminMe } from '../../core/api/models';
 import { Button, Chip } from '../../shared';
 import { AdminBuyers } from './admin-buyers';
+import { AdminGuests } from './admin-guests';
 import { AdminLogin } from './admin-login';
 import { AdminModeration } from './admin-moderation';
 import { AdminOrders } from './admin-orders';
@@ -19,7 +20,10 @@ const COUPLE_VIEWS = [
   { id: 'refunds', label: 'Devoluções' },
   { id: 'mural', label: 'Mural' },
   { id: 'buyers', label: 'Compradores' },
+  { id: 'guests', label: 'Convidados' },
 ] as const;
+
+const PLANNER_VIEWS = [{ id: 'guests', label: 'Convidados' }] as const;
 
 type ViewId = (typeof COUPLE_VIEWS)[number]['id'];
 
@@ -27,6 +31,7 @@ type ViewId = (typeof COUPLE_VIEWS)[number]['id'];
   selector: 'app-admin',
   imports: [
     AdminBuyers,
+    AdminGuests,
     AdminLogin,
     AdminModeration,
     AdminOrders,
@@ -87,21 +92,9 @@ type ViewId = (typeof COUPLE_VIEWS)[number]['id'];
         <app-admin-problem class="mt-6 block" [error]="error" (retry)="checkSession()" />
       } @else if (!session()) {
         <app-admin-login (authenticated)="onAuthenticated($event)" />
-      } @else if (isPlanner()) {
-        <section class="planner-card mt-6" data-testid="planner-home">
-          <h2>Acesso da cerimonialista ativo</h2>
-          <p>
-            Você está autenticado como cerimonialista. As abas financeiras, contribuições,
-            devoluções, mural e base de compradores ficam restritas aos noivos.
-          </p>
-          <p class="text-on-surface-variant">
-            As ferramentas de convidados, disparos de WhatsApp e check-in entram aqui nas próximas
-            etapas.
-          </p>
-        </section>
       } @else {
         <nav class="my-6 flex flex-wrap gap-1.5 sm:gap-2" aria-label="Seções do painel">
-          @for (option of views; track option.id) {
+          @for (option of availableViews(); track option.id) {
             <button
               pmChip
               type="button"
@@ -130,6 +123,9 @@ type ViewId = (typeof COUPLE_VIEWS)[number]['id'];
           }
           @case ('buyers') {
             <app-admin-buyers />
+          }
+          @case ('guests') {
+            <app-admin-guests />
           }
         }
       }
@@ -180,24 +176,9 @@ type ViewId = (typeof COUPLE_VIEWS)[number]['id'];
       background: var(--md-error-container);
       color: var(--md-on-error-container);
     }
-
-    .planner-card {
-      display: grid;
-      gap: 0.75rem;
-      max-width: 40rem;
-      padding: 1.5rem;
-      border: 2px solid var(--md-outline-variant);
-      border-radius: var(--shape-lg);
-      background: var(--md-surface-container-low);
-    }
-
-    .planner-card h2 {
-      font-size: var(--text-title);
-    }
   `,
 })
 export class Admin {
-  protected readonly views = COUPLE_VIEWS;
   protected readonly view = signal<ViewId>('summary');
   protected readonly checking = signal(true);
   protected readonly session = signal<AdminMe | null>(null);
@@ -209,6 +190,9 @@ export class Admin {
   private readonly summary = inject(AdminSummaryState);
   protected readonly openRefunds = computed(() => this.summary.summary()?.open_refunds ?? 0);
   protected readonly isPlanner = computed(() => this.session()?.role === 'planner');
+  protected readonly availableViews = computed(() =>
+    this.isPlanner() ? PLANNER_VIEWS : COUPLE_VIEWS,
+  );
 
   constructor() {
     void this.checkSession();
@@ -259,6 +243,8 @@ export class Admin {
     this.sessionError.set(null);
     if (me.role === 'couple') {
       void this.summary.load();
+    } else {
+      this.view.set('guests');
     }
   }
 }

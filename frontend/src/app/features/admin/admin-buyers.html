@@ -103,6 +103,34 @@
                 {{ buyer.last_order_at | fullDate: 'short' }}
               </td>
               <td role="cell" class="row-actions">
+                @if (buyer.linked_family_id) {
+                  <span class="badge" data-paid="true" data-testid="buyer-linked-badge"
+                    >Na lista</span
+                  >
+                } @else {
+                  <button
+                    pmButton
+                    type="button"
+                    variant="tonal"
+                    data-testid="promote-buyer-invited"
+                    [loading]="promotingKey() === buyer.id + ':invited'"
+                    (click)="promote(buyer, 'invited')"
+                  >
+                    Convidar
+                    <span class="sr-only"> {{ buyer.full_name }}</span>
+                  </button>
+                  <button
+                    pmButton
+                    type="button"
+                    variant="outlined"
+                    data-testid="promote-buyer-waitlist"
+                    [loading]="promotingKey() === buyer.id + ':waitlist'"
+                    (click)="promote(buyer, 'waitlist')"
+                  >
+                    Lista de espera
+                    <span class="sr-only"> {{ buyer.full_name }}</span>
+                  </button>
+                }
                 <button
                   pmButton
                   type="button"

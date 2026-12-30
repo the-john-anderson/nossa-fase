@@ -171,3 +171,19 @@ test('sem o cookie do pedido, ninguém lê o pedido de outra pessoa', async ({
   expect((await stranger.get(`/api/orders/${id}`)).status()).toBe(404);
   await Promise.all([owner.dispose(), stranger.dispose()]);
 });
+
+test('/convite libera frame-src apenas para o Instagram oficial e /saiba-mais redireciona para /convite#saiba-mais', async ({
+  request,
+}) => {
+  const convite = await request.get('/convite');
+  expect(convite.status()).toBe(200);
+  expect(convite.headers()).toMatchObject(FIXED_HEADERS);
+  const csp = contentSecurityPolicy(convite);
+  expect(csp.get('frame-src')).toEqual(['https://www.instagram.com']);
+  expect(csp.get('frame-ancestors')).toEqual(["'none'"]);
+  expect(csp.get('connect-src')).toEqual(["'self'"]);
+
+  const redirect = await request.get('/saiba-mais', { maxRedirects: 0 });
+  expect(redirect.status()).toBe(302);
+  expect(redirect.headers()['location']).toMatch(/\/convite#saiba-mais$/);
+});

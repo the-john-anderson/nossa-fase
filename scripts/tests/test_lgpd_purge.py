@@ -379,6 +379,7 @@ def test_dry_run_only_counts(site: Site, capsys: pytest.CaptureFixture[str]) -> 
         "  credenciais de acompanhamento: 4",
         "  registros de e-mail: 4",
         "  compradores: 3",
+        "  famílias convidadas: 0",
         "  pedidos anonimizados antes: 1",
         "  pedidos à espera de pagamento, mantidos: 1",
         "O expurgo geral só é liberado a partir de 25/11/2027.",
@@ -393,7 +394,8 @@ def test_the_database_itself_refuses_to_write_in_a_dry_run(
     monkeypatch.setattr(
         lgpd_purge,
         "COUNT_RELATED",
-        "UPDATE orders SET nickname = NULL RETURNING 0 AS mural_entries, 0 AS order_tokens, 0 AS emails, 0 AS buyers",
+        "UPDATE orders SET nickname = NULL RETURNING 0 AS mural_entries, 0 AS order_tokens, 0 AS emails, "
+        "0 AS buyers, 0 AS guest_families",
     )
     before = site.dump()
     assert run("--dry-run") == EXIT_ERROR
@@ -802,3 +804,44 @@ def test_customer_code_kept_before_goes_in_a_later_run(site: Site, scope: tuple[
     assert site.customer_code() is None
     erased_at = site.rows("SELECT anonymized_at FROM orders WHERE id = %(id)s", {"id": PIX_AUTOMATIC})
     assert erased_at == [(DAY_BEFORE,)]
+
+
+def test_guest_families_are_erased_only_in_general_purge(site: Site, capsys: pytest.CaptureFixture[str]) -> None:
+    """Expurgar um pedido mantém a lista de convidados; o expurgo geral apaga famílias e membros."""
+    family_id = UUID("0198a5b2-cafe-7000-8000-000000000010")
+    site.insert(
+        "guest_families",
+        id=family_id,
+        invite_code="ABCD2345",
+        qr_token="q" * 32,
+        label="Família Canário",
+        list_status="invited",
+        priority=1,
+        group_name="Amigos",
+        max_slots=2,
+        created_at=CREATED_AT,
+        updated_at=CREATED_AT,
+    )
+    site.insert(
+        "guest_members",
+        id=UUID("0198a5b2-cafe-7000-8000-000000000011"),
+        family_id=family_id,
+        full_name="Canário Convidado",
+        phone="21999991111",
+        age_bracket="adult",
+        is_head=True,
+        added_by="admin",
+        rsvp_status="confirmed",
+        created_at=CREATED_AT,
+        updated_at=CREATED_AT,
+    )
+
+    assert run("--order", str(PAID), now=DAY_BEFORE) == EXIT_OK
+    assert "  famílias convidadas: 0\n" in capsys.readouterr().out
+    assert site.rows("SELECT count(*) FROM guest_families") == [(1,)]
+    assert site.rows("SELECT count(*) FROM guest_members") == [(1,)]
+
+    assert run("--include-pending") == EXIT_OK
+    assert "  famílias convidadas: 1\n" in capsys.readouterr().out
+    assert site.rows("SELECT count(*) FROM guest_families") == [(0,)]
+    assert site.rows("SELECT count(*) FROM guest_members") == [(0,)]

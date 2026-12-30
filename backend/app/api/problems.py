@@ -44,6 +44,11 @@ STATUS_BY_SLUG: Final = {
     "order-pending": HTTPStatus.CONFLICT,
     "refund-unavailable": HTTPStatus.CONFLICT,
     "pix-automatic-unavailable": HTTPStatus.CONFLICT,
+    "rsvp-locked": HTTPStatus.CONFLICT,
+    "slots-exceeded": HTTPStatus.CONFLICT,
+    "buyer-already-linked": HTTPStatus.CONFLICT,
+    "head-already-exists": HTTPStatus.CONFLICT,
+    "invalid-spreadsheet": HTTPStatus.UNPROCESSABLE_CONTENT,
     "payment-declined": HTTPStatus.PAYMENT_REQUIRED,
     "payment-unavailable": HTTPStatus.SERVICE_UNAVAILABLE,
     "rate-limited": HTTPStatus.TOO_MANY_REQUESTS,
@@ -67,6 +72,11 @@ TITLES: Final = {
     "order-pending": "Pedido aguardando pagamento",
     "refund-unavailable": "Devolução indisponível",
     "pix-automatic-unavailable": "Pix Automático indisponível",
+    "rsvp-locked": "Vaga já liberada",
+    "slots-exceeded": "Limite de vagas atingido",
+    "buyer-already-linked": "Comprador já vinculado",
+    "head-already-exists": "Chefe já definido",
+    "invalid-spreadsheet": "Planilha inválida",
     "payment-declined": "Pagamento recusado",
     "payment-unavailable": "Pagamento indisponível",
     "rate-limited": "Muitas tentativas",
@@ -92,7 +102,18 @@ _FIELD_MESSAGES: Final = {
 }
 # Erros criados por nós já trazem um texto seguro em pt-BR.
 _OWN_ERRORS: Final = frozenset(
-    {"money_format", "plain_text", "cpf", "card_number", "cvv", "card_expired", "duplicate_item", "same_card"}
+    {
+        "money_format",
+        "plain_text",
+        "cpf",
+        "card_number",
+        "cvv",
+        "card_expired",
+        "duplicate_item",
+        "same_card",
+        "invite_code",
+        "adult_phone",
+    }
 )
 # O Pydantic põe a variante da união no caminho; para o cliente o campo é `payment.card`.
 _UNION_TAGS: Final = frozenset(PaymentMethod)

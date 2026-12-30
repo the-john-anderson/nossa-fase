@@ -56,6 +56,7 @@ def production_settings(database_url: SecretStr, **changes: object) -> Settings:
         "planner_emails": PLANNER_EMAIL,
         "admin_auth_mode": "otp",
         "idempotency_secret": SecretStr(IDEMPOTENCY_SECRET),
+        "event_info_path": Settings().event_info_path,
         "cookie_secure": True,
         "trusted_proxies": "10.0.0.0/8",
         # Os testes de limite baixam estes valores; os outros disparam muitas requisições do mesmo IP.

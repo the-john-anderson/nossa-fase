@@ -83,6 +83,19 @@ export const DATA_ROWS: readonly LegalRow[] = [
     ],
   },
   {
+    title: 'Confirmação de presença (RSVP) e acompanhantes',
+    note: 'Nome, faixa etária, telefone (obrigatório para adultos), situação de presença e restrição alimentar opcional',
+    cells: [
+      [
+        'Organizar a lista de convidados, a lista de espera, o controle de vagas do buffet, as rodadas de confirmação e a recepção na festa.',
+        'Legítimo interesse dos noivos na organização do evento (art. 7º, IX) e, quando você informa restrições alimentares, seu consentimento (art. 11, I).',
+      ],
+      [
+        'Banco de dados do site, visível apenas aos noivos e à cerimonialista no painel, e à própria família na tela do convite.',
+      ],
+    ],
+  },
+  {
     title: 'Endereço IP',
     cells: [
       [
@@ -205,6 +218,26 @@ export const BROWSER_ROWS: readonly LegalRow[] = [
     title: 'nossafase.audio.sem-musica',
     note: LOCAL,
     cells: [['Lembra se você desligou só a música.'], ['Até você limpar os dados do navegador.']],
+  },
+  {
+    title: 'nossafase_guest_session',
+    note: 'Cookie',
+    cells: [
+      [
+        'Mantém o convite da sua família aberto em /convite para consultar as informações da festa, atualizar a presença e exibir o QR Code.',
+      ],
+      ['Até 30/05/2027 ou até você sair do convite.'],
+    ],
+  },
+  {
+    title: 'nossafase.convite',
+    note: LOCAL,
+    cells: [
+      [
+        'Apenas sinaliza que há um convite aberto neste navegador, para mostrar o atalho "Meu Convite & Info". Não guarda nome, telefone nem código.',
+      ],
+      ['Até você sair do convite ou limpar os dados do navegador.'],
+    ],
   },
   {
     title: 'nossafase.start',

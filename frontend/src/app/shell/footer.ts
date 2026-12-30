@@ -19,10 +19,13 @@ const REPOSITORY_URL = 'https://github.com/the-john-anderson/nossa-fase';
           </p>
           <p class="note">Presentes simbólicos de casamento.</p>
         </div>
-        <nav class="legal" aria-label="Informações legais">
-          <a routerLink="/privacidade">Política de Privacidade</a>
-          <a routerLink="/termos">Termos de Uso</a>
-        </nav>
+        <div class="links">
+          <a class="invite-link" href="/convite" data-testid="footer-invite">Confirmar presença</a>
+          <nav class="legal" aria-label="Informações legais">
+            <a routerLink="/privacidade">Política de Privacidade</a>
+            <a routerLink="/termos">Termos de Uso</a>
+          </nav>
+        </div>
         <a
           class="open-source"
           data-testid="open-source"

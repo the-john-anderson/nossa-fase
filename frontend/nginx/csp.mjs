@@ -6,9 +6,9 @@ import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { JSDOM } from 'jsdom';
 
-const [, , siteDir, outputFile] = process.argv;
+const [, , siteDir, outputFile, conviteOutputFile] = process.argv;
 if (!siteDir || !outputFile) {
-  throw new Error('Uso: node csp.mjs <pasta-do-site> <arquivo-de-saida>');
+  throw new Error('Uso: node csp.mjs <pasta-do-site> <arquivo-de-saida> [arquivo-convite]');
 }
 
 const hash = (source) => `'sha256-${createHash('sha256').update(source, 'utf8').digest('base64')}'`;
@@ -43,7 +43,7 @@ for (const name of files) {
   }
 }
 
-const policy = [
+const baseDirectives = [
   "default-src 'none'",
   "base-uri 'self'",
   "connect-src 'self'",
@@ -58,7 +58,12 @@ const policy = [
   // O Angular injeta os estilos dos componentes em <style>; numa página estática não há como usar nonce.
   "style-src 'self' 'unsafe-inline'",
   "worker-src 'self'",
-].join('; ');
+];
 
-await writeFile(outputFile, `add_header Content-Security-Policy "${policy}" always;\n`);
+await writeFile(outputFile, `add_header Content-Security-Policy "${baseDirectives.join('; ')}" always;\n`);
+if (conviteOutputFile) {
+  // Só /convite libera o iframe oficial do Instagram do espaço da festa.
+  const convitePolicy = [...baseDirectives, 'frame-src https://www.instagram.com'].join('; ');
+  await writeFile(conviteOutputFile, `add_header Content-Security-Policy "${convitePolicy}" always;\n`);
+}
 console.log(`CSP gerada: ${files.length} HTML, ${scripts.size} script(s) inline.`);

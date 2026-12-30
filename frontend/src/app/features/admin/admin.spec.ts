@@ -91,6 +91,72 @@ const buyerJson = {
   linked_family_id: null,
 };
 const entryJson = { ...muralEntryJson, hidden: false, order_id: ORDER_ID };
+const rsvpRoundJson = {
+  id: '01980000-0000-7000-8000-000000000001',
+  name: 'Rodada 1',
+  sort_order: 1,
+  is_active: true,
+  created_at: '2026-01-01T00:00:00Z',
+};
+const eventSettingsJson = {
+  target_capacity: 150,
+  weight_adult: '1.00',
+  weight_child: '0.50',
+  weight_baby: '0.00',
+  age_label_baby: 'Bebê (0 a 5 anos)',
+  age_label_child: 'Criança (6 a 10 anos)',
+  age_label_adult: 'Adulto (11+ anos)',
+  updated_at: '2026-01-01T00:00:00Z',
+};
+const guestSummaryJson = {
+  target_capacity: 150,
+  buffet_confirmed_slots: '2.50',
+  buffet_pending_slots: '1.00',
+  buffet_committed_slots: '3.50',
+  buffet_remaining_slots: '146.50',
+  physical_confirmed: 3,
+  physical_pending: 1,
+  physical_declined: 0,
+  physical_total: 4,
+  adult: { confirmed: 2, pending: 1, declined: 0 },
+  child: { confirmed: 1, pending: 0, declined: 0 },
+  baby: { confirmed: 0, pending: 0, declined: 0 },
+  awaiting_reconfirmation: 0,
+  waitlist_families: 1,
+  waitlist_people: 2,
+  active_round: rsvpRoundJson,
+};
+const guestFamilyJson = {
+  id: ORDER_ID,
+  invite_code: 'K7M2P9Q4',
+  label: 'Família Silva',
+  list_status: 'invited',
+  priority: 1,
+  group_name: 'Amigos',
+  max_slots: 3,
+  internal_notes: null,
+  promoted_at: null,
+  created_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-01-01T00:00:00Z',
+  members: [
+    {
+      id: MURAL_ID,
+      family_id: ORDER_ID,
+      full_name: 'Ana Silva',
+      phone: '21999991111',
+      age_bracket: 'adult',
+      is_head: true,
+      added_by: 'admin',
+      rsvp_status: 'confirmed',
+      last_confirmed_round_id: rsvpRoundJson.id,
+      last_responded_at: '2026-12-01T12:00:00Z',
+      dietary_restrictions: null,
+      whatsapp_opt_out: false,
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+    },
+  ],
+};
 
 describe('Admin', () => {
   let http: HttpTestingController;
@@ -252,15 +318,29 @@ describe('Admin', () => {
     expect(root.querySelector('[data-testid=admin-login]')).not.toBeNull();
   });
 
-  it('cerimonialista entra sem carregar dados financeiros nem abas dos noivos', async () => {
+  it('cerimonialista entra direto em Convidados sem carregar dados financeiros nem abas dos noivos', async () => {
     await flush('/api/admin/auth/me', plannerMeJson);
     http.expectNone('/api/admin/summary');
+    http.expectOne('/api/admin/guests/summary').flush(guestSummaryJson);
+    http.expectOne('/api/admin/guests/families?list_status=invited').flush({
+      families: [guestFamilyJson],
+      active_round: rsvpRoundJson,
+      settings: eventSettingsJson,
+    });
+    http.expectOne('/api/admin/rsvp-rounds').flush({ rounds: [rsvpRoundJson] });
+    await settle();
+
     expect(root.querySelector('h1')?.textContent).toContain('Painel da cerimonialista');
-    expect(root.querySelector('[data-testid=planner-home]')).not.toBeNull();
+    expect(root.querySelector('[data-testid=admin-guests]')).not.toBeNull();
+    expect(root.querySelector('[data-testid=guests-dual-counters]')?.textContent).toContain(
+      '3.50 / 150',
+    );
     expect(root.querySelector('[data-testid=admin-session-bar]')?.textContent).toContain(
       'Cerimonialista',
     );
     expect(root.querySelector('[data-testid=admin-logout]')).not.toBeNull();
+    expect(root.querySelector('nav')?.textContent).not.toContain('Resumo');
+    expect(root.querySelector('nav')?.textContent).not.toContain('Compradores');
   });
 
   it('sessão expirada no resumo oferece recarregar para entrar de novo', async () => {
@@ -882,6 +962,94 @@ describe('Admin', () => {
         next_before: null,
       });
       expect(root.textContent).toContain('Nenhum comprador encontrado');
+    });
+
+    it('promove comprador para convidado em 1 clique e mostra selo Na lista', async () => {
+      await openView('Compradores', URL, { buyers: [buyerJson], next_before: null });
+      root.querySelector<HTMLButtonElement>('[data-testid=promote-buyer-invited]')?.click();
+      await fixture.whenStable();
+      const post = http.expectOne({
+        method: 'POST',
+        url: `/api/admin/buyers/${ORDER_ID}/promote`,
+      });
+      expect(post.request.body).toEqual({
+        list_status: 'invited',
+        priority: 2,
+        group_name: 'Geral',
+        max_slots: 2,
+      });
+      post.flush({
+        buyer_id: ORDER_ID,
+        linked_family_id: ORDER_ID,
+        family: guestFamilyJson,
+      });
+      await settle();
+      expect(root.querySelector('[data-testid=buyer-linked-badge]')?.textContent).toContain(
+        'Na lista',
+      );
+      expect(root.querySelector('[data-testid=promote-buyer-invited]')).toBeNull();
+    });
+  });
+
+  describe('convidados', () => {
+    it('mostra contadores duplos, promove família da espera e alterna rodadas e planilha', async () => {
+      await enterAsCouple();
+      await flush('/api/admin/summary', summaryJson);
+      await click('Convidados');
+      http.expectOne('/api/admin/guests/summary').flush(guestSummaryJson);
+      http.expectOne('/api/admin/guests/families?list_status=invited').flush({
+        families: [guestFamilyJson],
+        active_round: rsvpRoundJson,
+        settings: eventSettingsJson,
+      });
+      http.expectOne('/api/admin/rsvp-rounds').flush({ rounds: [rsvpRoundJson] });
+      await settle();
+
+      expect(root.textContent).toContain('Vagas (regra do buffet)');
+      expect(root.textContent).toContain('Total físico de pessoas');
+      expect(root.textContent).toContain('Família Silva');
+
+      // Troca para Lista de espera e promove família
+      root.querySelector<HTMLButtonElement>('[data-testid="filter-list-waitlist"]')?.click();
+      await fixture.whenStable();
+      http.expectOne('/api/admin/guests/summary').flush(guestSummaryJson);
+      http.expectOne('/api/admin/guests/families?list_status=waitlist').flush({
+        families: [{ ...guestFamilyJson, list_status: 'waitlist' }],
+        active_round: rsvpRoundJson,
+        settings: eventSettingsJson,
+      });
+      await settle();
+
+      root.querySelector<HTMLButtonElement>('[data-testid="promote-family"]')?.click();
+      await fixture.whenStable();
+      http
+        .expectOne({ method: 'POST', url: `/api/admin/guests/families/${ORDER_ID}/promote` })
+        .flush(guestFamilyJson);
+      await settle();
+      http.expectOne('/api/admin/guests/summary').flush(guestSummaryJson);
+      http.expectOne('/api/admin/guests/families?list_status=waitlist').flush({
+        families: [],
+        active_round: rsvpRoundJson,
+        settings: eventSettingsJson,
+      });
+      await settle();
+
+      // Abre sub-aba Rodadas & Regras e cria nova rodada
+      root.querySelector<HTMLButtonElement>('[data-testid="guests-subtab-settings"]')?.click();
+      await fixture.whenStable();
+      await type('[data-testid="new-round-name"]', 'Rodada 2');
+      root.querySelector<HTMLButtonElement>('[data-testid="create-round-btn"]')?.click();
+      await fixture.whenStable();
+      const roundPost = http.expectOne({ method: 'POST', url: '/api/admin/rsvp-rounds' });
+      expect(roundPost.request.body).toEqual({ name: 'Rodada 2', activate: true });
+      roundPost.flush({ ...rsvpRoundJson, id: MURAL_ID, name: 'Rodada 2', sort_order: 2 });
+      await settle();
+      http.expectOne('/api/admin/guests/summary').flush(guestSummaryJson);
+      http
+        .expectOne('/api/admin/guests/families?list_status=waitlist')
+        .flush({ families: [], active_round: rsvpRoundJson, settings: eventSettingsJson });
+      http.expectOne('/api/admin/rsvp-rounds').flush({ rounds: [rsvpRoundJson] });
+      await settle();
     });
   });
 });

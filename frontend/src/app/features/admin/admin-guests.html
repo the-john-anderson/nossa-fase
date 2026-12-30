@@ -1,0 +1,812 @@
+<section aria-labelledby="convidados-titulo" data-testid="admin-guests">
+  <div class="heading">
+    <h2 id="convidados-titulo">Convidados &amp; Lista de Espera</h2>
+    @if (!loading()) {
+      <button
+        pmButton
+        type="button"
+        variant="outlined"
+        [loading]="refreshing()"
+        (click)="loadAll()"
+      >
+        <pm-icon name="refresh" /> Atualizar
+      </button>
+    }
+  </div>
+  <p class="sr-only" role="status" aria-live="polite">{{ announcement() }}</p>
+
+  @if (loading()) {
+    <p class="mt-4" role="status">Carregando lista de convidados...</p>
+  } @else if (error(); as err) {
+    <app-admin-problem class="mt-4 block" [error]="err" (retry)="loadAll()" />
+  } @else {
+    @if (summary(); as stats) {
+      <div class="counters-grid" data-testid="guests-dual-counters">
+        <article class="counter-card buffet">
+          <p class="counter-label">Vagas (regra do buffet)</p>
+          <p class="counter-value">
+            {{ stats.buffet_committed_slots }} / {{ stats.target_capacity }}
+          </p>
+          <p class="soft">
+            {{ stats.buffet_confirmed_slots }} confirmadas ·
+            {{ stats.buffet_pending_slots }} pendentes ·
+            <strong>{{ stats.buffet_remaining_slots }} vagas livres</strong> para promover da espera
+          </p>
+        </article>
+        <article class="counter-card physical">
+          <p class="counter-label">Total físico de pessoas</p>
+          <p class="counter-value">{{ stats.physical_total }}</p>
+          <p class="soft">
+            {{ stats.physical_confirmed }} confirmadas · {{ stats.physical_pending }} pendentes ·
+            {{ stats.physical_declined }} recusadas
+          </p>
+          <p class="soft">
+            Espera: {{ stats.waitlist_families }}
+            {{ stats.waitlist_families === 1 ? 'família' : 'famílias' }} ({{
+              stats.waitlist_people
+            }}
+            pessoas)
+            @if (stats.awaiting_reconfirmation > 0) {
+              · <strong>{{ stats.awaiting_reconfirmation }} aguardando reconfirmação</strong>
+            }
+          </p>
+        </article>
+      </div>
+    }
+
+    <nav class="sub-tabs" aria-label="Subseções de convidados">
+      @for (tab of subViews; track tab.id) {
+        <button
+          pmChip
+          type="button"
+          [selected]="subView() === tab.id"
+          (click)="subView.set(tab.id)"
+          [attr.data-testid]="'guests-subtab-' + tab.id"
+        >
+          {{ tab.label }}
+        </button>
+      }
+    </nav>
+
+    @if (actionError(); as err) {
+      <app-admin-problem class="mt-4 block" [error]="err" (retry)="refreshList()" />
+    }
+
+    @if (subView() === 'list') {
+      <search class="toolbar">
+        <form class="search-form" (submit)="applySearch($event)">
+          <label class="sr-only" for="guests-search"
+            >Buscar por família, convidado, telefone ou código</label
+          >
+          <input
+            id="guests-search"
+            type="search"
+            placeholder="Buscar família, nome, telefone ou código..."
+            [value]="searchInput()"
+            (input)="onSearchInput($event)"
+            data-testid="guests-search"
+          />
+          <button pmButton type="submit" variant="tonal">Buscar</button>
+          @if (hasActiveFilters()) {
+            <button pmButton type="button" variant="outlined" (click)="clearFilters()">
+              Limpar
+            </button>
+          }
+          <button pmButton type="button" (click)="openCreateFamily()" data-testid="new-family-btn">
+            <pm-icon name="plus" /> Nova família
+          </button>
+        </form>
+
+        <div class="filters-row">
+          <div class="chip-group" role="group" aria-label="Filtrar por lista">
+            @for (opt of listStatusFilters; track opt.label) {
+              <button
+                pmChip
+                type="button"
+                [selected]="listStatusFilter() === opt.id"
+                (click)="setListStatusFilter(opt.id)"
+                [attr.data-testid]="'filter-list-' + (opt.id ?? 'all')"
+              >
+                {{ opt.label }}
+              </button>
+            }
+          </div>
+          <div class="chip-group" role="group" aria-label="Filtrar por prioridade">
+            @for (prio of priorities; track prio) {
+              <button
+                pmChip
+                type="button"
+                [selected]="priorityFilter() === prio"
+                (click)="setPriorityFilter(prio)"
+              >
+                P{{ prio }}
+              </button>
+            }
+            <button
+              pmChip
+              type="button"
+              [selected]="reconfirmOnly()"
+              (click)="toggleReconfirmOnly()"
+            >
+              Sem reconfirmação
+            </button>
+          </div>
+        </div>
+      </search>
+
+      @if (families().length === 0) {
+        <p class="soft mt-4">Nenhuma família encontrada com estes filtros.</p>
+      } @else {
+        <div class="families-list">
+          @for (family of families(); track family.id) {
+            <article class="family-card" [attr.data-family-id]="family.id">
+              <header class="family-head">
+                <div>
+                  <div class="family-title-line">
+                    <h3 dir="auto">{{ family.label }}</h3>
+                    <span class="pill-tag">{{ listStatusLabels[family.list_status] }}</span>
+                    <span class="pill-tag">P{{ family.priority }}</span>
+                    <span class="pill-tag">{{ family.group_name }}</span>
+                  </div>
+                  <p class="soft">
+                    Código: <strong>{{ family.invite_code }}</strong> ·
+                    {{ family.members.length }} / {{ family.max_slots }} vagas
+                    @if (family.internal_notes) {
+                      · Nota: {{ family.internal_notes }}
+                    }
+                  </p>
+                </div>
+                <div class="family-actions">
+                  @if (family.list_status === 'waitlist') {
+                    <button
+                      pmButton
+                      type="button"
+                      variant="tonal"
+                      [loading]="promotingFamilyId() === family.id"
+                      (click)="promoteFamily(family)"
+                      data-testid="promote-family"
+                    >
+                      Promover para convidado
+                    </button>
+                  }
+                  <button
+                    pmButton
+                    type="button"
+                    variant="outlined"
+                    (click)="openAddMember(family)"
+                    data-testid="add-member-btn"
+                  >
+                    <pm-icon name="plus" /> Convidado
+                  </button>
+                  <button
+                    pmButton
+                    type="button"
+                    variant="outlined"
+                    (click)="openEditFamily(family)"
+                  >
+                    Editar família
+                  </button>
+                  <button
+                    pmButton
+                    type="button"
+                    variant="outlined"
+                    (click)="askDeleteFamily(family)"
+                  >
+                    <pm-icon name="trash" /><span class="sr-only">Excluir {{ family.label }}</span>
+                  </button>
+                </div>
+              </header>
+
+              @if (family.members.length > 0) {
+                <ul class="members-table">
+                  @for (member of family.members; track member.id) {
+                    <li class="member-row" [attr.data-member-id]="member.id">
+                      <div class="member-info">
+                        <span class="member-name" dir="auto">
+                          {{ member.full_name }}
+                          @if (member.is_head) {
+                            <span class="mini-tag">Chefe</span>
+                          }
+                        </span>
+                        <span class="soft">
+                          {{ ageLabels[member.age_bracket] }}
+                          @if (member.phone) {
+                            · {{ formatPhone(member.phone) }}
+                          }
+                          @if (member.dietary_restrictions) {
+                            · Restrição: {{ member.dietary_restrictions }}
+                          }
+                          @if (member.whatsapp_opt_out) {
+                            · Opt-out WhatsApp
+                          }
+                        </span>
+                      </div>
+
+                      <div class="member-status">
+                        <span class="status-badge" [attr.data-status]="member.rsvp_status">
+                          {{ rsvpLabels[member.rsvp_status] }}
+                        </span>
+                        @if (needsReconfirmation(member)) {
+                          <span class="mini-warn">Reconfirmar</span>
+                        }
+                      </div>
+
+                      <div class="member-actions">
+                        <button
+                          pmButton
+                          type="button"
+                          variant="outlined"
+                          (click)="copyInviteLink(family, member)"
+                        >
+                          <pm-icon name="copy" /> Copiar link
+                        </button>
+                        @if (whatsappInviteHref(family, member); as waHref) {
+                          <a
+                            pmButton
+                            variant="outlined"
+                            [href]="waHref"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            WhatsApp
+                          </a>
+                        }
+                        <button
+                          pmButton
+                          type="button"
+                          variant="outlined"
+                          (click)="openEditMember(family, member)"
+                        >
+                          Editar
+                        </button>
+                        <button
+                          pmButton
+                          type="button"
+                          variant="outlined"
+                          (click)="askDeleteMember(member)"
+                        >
+                          <pm-icon name="trash" />
+                          <span class="sr-only">Remover {{ member.full_name }}</span>
+                        </button>
+                      </div>
+                    </li>
+                  }
+                </ul>
+              } @else {
+                <p class="soft">Nenhum convidado cadastrado nesta família ainda.</p>
+              }
+            </article>
+          }
+        </div>
+      }
+    }
+
+    @if (subView() === 'settings') {
+      <div class="settings-grid">
+        <article class="panel-card">
+          <h3>Rodadas de confirmação</h3>
+          @if (roundError(); as msg) {
+            <p class="dialog-error" role="alert">{{ msg }}</p>
+          }
+          <ul class="rounds-list">
+            @for (round of rounds(); track round.id) {
+              <li class="round-row">
+                <div>
+                  <strong>{{ round.name }}</strong>
+                  @if (round.is_active) {
+                    <span class="status-badge" data-status="confirmed">Ativa</span>
+                  }
+                </div>
+                @if (!round.is_active) {
+                  <button
+                    pmButton
+                    type="button"
+                    variant="outlined"
+                    [loading]="activatingRoundId() === round.id"
+                    (click)="activateRound(round)"
+                  >
+                    Ativar rodada
+                  </button>
+                }
+              </li>
+            }
+          </ul>
+
+          <form class="inline-form" novalidate (submit)="createRound($event)">
+            <div class="field">
+              <label for="new-round-name">Nova rodada</label>
+              <input
+                id="new-round-name"
+                type="text"
+                maxlength="80"
+                placeholder="Ex.: Rodada 2 ou Semana do Casamento"
+                [value]="newRoundName()"
+                (input)="newRoundName.set(inputValue($event))"
+                data-testid="new-round-name"
+              />
+            </div>
+            <label class="check-row">
+              <input
+                type="checkbox"
+                [checked]="newRoundActivate()"
+                (change)="newRoundActivate.set(checkboxValue($event))"
+              />
+              <span>Ativar imediatamente</span>
+            </label>
+            <button pmButton type="submit" [loading]="savingRound()" data-testid="create-round-btn">
+              Criar rodada
+            </button>
+          </form>
+        </article>
+
+        <article class="panel-card">
+          <h3>Capacidade e pesos do buffet</h3>
+          @if (settingsError(); as msg) {
+            <p class="dialog-error" role="alert">{{ msg }}</p>
+          }
+          <form class="settings-form" novalidate (submit)="saveSettings($event)">
+            <div class="field">
+              <label for="set-capacity">Meta de vagas (buffet)</label>
+              <input
+                id="set-capacity"
+                type="number"
+                min="1"
+                max="10000"
+                [value]="setCapacity()"
+                (input)="setCapacity.set(inputValue($event))"
+              />
+            </div>
+            <div class="weights-row">
+              <div class="field">
+                <label for="set-w-adult">Peso adulto</label>
+                <input
+                  id="set-w-adult"
+                  type="text"
+                  [value]="setWeightAdult()"
+                  (input)="setWeightAdult.set(inputValue($event))"
+                />
+              </div>
+              <div class="field">
+                <label for="set-w-child">Peso criança</label>
+                <input
+                  id="set-w-child"
+                  type="text"
+                  [value]="setWeightChild()"
+                  (input)="setWeightChild.set(inputValue($event))"
+                />
+              </div>
+              <div class="field">
+                <label for="set-w-baby">Peso bebê</label>
+                <input
+                  id="set-w-baby"
+                  type="text"
+                  [value]="setWeightBaby()"
+                  (input)="setWeightBaby.set(inputValue($event))"
+                />
+              </div>
+            </div>
+            <div class="field">
+              <label for="set-l-adult">Rótulo adulto</label>
+              <input
+                id="set-l-adult"
+                type="text"
+                maxlength="80"
+                [value]="setLabelAdult()"
+                (input)="setLabelAdult.set(inputValue($event))"
+              />
+            </div>
+            <div class="field">
+              <label for="set-l-child">Rótulo criança</label>
+              <input
+                id="set-l-child"
+                type="text"
+                maxlength="80"
+                [value]="setLabelChild()"
+                (input)="setLabelChild.set(inputValue($event))"
+              />
+            </div>
+            <div class="field">
+              <label for="set-l-baby">Rótulo bebê</label>
+              <input
+                id="set-l-baby"
+                type="text"
+                maxlength="80"
+                [value]="setLabelBaby()"
+                (input)="setLabelBaby.set(inputValue($event))"
+              />
+            </div>
+            <button pmButton type="submit" [loading]="savingSettings()">Salvar regras</button>
+          </form>
+        </article>
+      </div>
+    }
+
+    @if (subView() === 'spreadsheet') {
+      <div class="settings-grid">
+        <article class="panel-card">
+          <h3>Importar planilha (.xlsx ou .csv)</h3>
+          <p class="soft">
+            Baixe o modelo pronto, preencha famílias e convidados e confira a prévia antes de
+            gravar.
+          </p>
+          <div class="action-row">
+            <a
+              pmButton
+              variant="outlined"
+              href="/api/admin/guests/template.xlsx"
+              download="modelo-convidados-nossa-fase.xlsx"
+            >
+              Baixar modelo (.xlsx)
+            </a>
+          </div>
+
+          <div class="field">
+            <label for="guests-import-file">Arquivo .xlsx ou .csv (até 5 MB)</label>
+            <input
+              id="guests-import-file"
+              type="file"
+              accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              (change)="onFileSelected($event)"
+              data-testid="guests-import-input"
+            />
+          </div>
+
+          @if (importError(); as msg) {
+            <p class="dialog-error" role="alert">{{ msg }}</p>
+          }
+
+          <div class="action-row">
+            <button
+              pmButton
+              type="button"
+              variant="tonal"
+              [disabled]="!selectedFile()"
+              [loading]="importBusy()"
+              (click)="runImportPreview()"
+              data-testid="guests-import-preview-btn"
+            >
+              Validar planilha (Prévia)
+            </button>
+          </div>
+
+          @if (importPreview(); as prev) {
+            <div class="preview-box" data-testid="guests-import-preview">
+              <p>
+                <strong>{{ prev.rows_checked }}</strong> linhas conferidas ·
+                <strong>{{ prev.new_families }}</strong> novas famílias ·
+                <strong>{{ prev.updated_families }}</strong> atualizadas ·
+                <strong>{{ prev.new_members }}</strong> novos convidados ·
+                <strong>{{ prev.updated_members }}</strong> atualizados ·
+                <strong>{{ prev.errors.length }}</strong> erros
+              </p>
+              @if (prev.errors.length > 0) {
+                <ul class="error-list">
+                  @for (err of prev.errors; track err.row + err.field + err.message) {
+                    <li>Linha {{ err.row }} ({{ err.field }}): {{ err.message }}</li>
+                  }
+                </ul>
+              } @else {
+                <button
+                  pmButton
+                  type="button"
+                  [loading]="importBusy()"
+                  (click)="runImportCommit()"
+                  data-testid="guests-import-commit-btn"
+                >
+                  Confirmar importação
+                </button>
+              }
+            </div>
+          }
+
+          @if (importResult(); as done) {
+            <p class="success-note" role="status" data-testid="guests-import-done">
+              Importação concluída: {{ done.new_families }} novas famílias,
+              {{ done.updated_families }} atualizadas, {{ done.new_members }} novos convidados e
+              {{ done.updated_members }} atualizados.
+            </p>
+          }
+        </article>
+
+        <article class="panel-card">
+          <h3>Exportar lista para buffet e casa de festas</h3>
+          <div class="field">
+            <label for="export-status">Lista</label>
+            <select
+              id="export-status"
+              [value]="exportStatus() ?? ''"
+              (change)="onExportStatusChange($event)"
+            >
+              <option value="">Todas as listas</option>
+              <option value="invited">Apenas convidados</option>
+              <option value="waitlist">Apenas lista de espera</option>
+              <option value="archived">Arquivados</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="export-group">Grupo (opcional)</label>
+            <input
+              id="export-group"
+              type="text"
+              placeholder="Ex.: Família Noiva, Amigos..."
+              [value]="exportGroup()"
+              (input)="exportGroup.set(inputValue($event))"
+            />
+          </div>
+          <div class="action-row">
+            <a pmButton [href]="exportHref('xlsx')" download="convidados-nossa-fase.xlsx">
+              Exportar .xlsx
+            </a>
+            <a
+              pmButton
+              variant="outlined"
+              [href]="exportHref('csv')"
+              download="convidados-nossa-fase.csv"
+            >
+              Exportar .csv
+            </a>
+          </div>
+        </article>
+      </div>
+    }
+  }
+</section>
+
+<pm-dialog
+  [heading]="editingFamily() ? 'Editar família' : 'Nova família'"
+  data-testid="family-dialog"
+  [(open)]="familyDialogOpen"
+>
+  <form id="family-form" class="dialog-form" novalidate (submit)="saveFamily($event)">
+    @if (familyFormError(); as msg) {
+      <p class="dialog-error" role="alert">{{ msg }}</p>
+    }
+    <div class="field">
+      <label for="fam-label">Nome da família / convite</label>
+      <input
+        id="fam-label"
+        type="text"
+        maxlength="120"
+        placeholder="Ex.: Família Silva"
+        [value]="famLabel()"
+        (input)="famLabel.set(inputValue($event))"
+        data-testid="fam-label-input"
+        required
+      />
+    </div>
+    <div class="two-cols">
+      <div class="field">
+        <label for="fam-group">Grupo</label>
+        <input
+          id="fam-group"
+          type="text"
+          maxlength="80"
+          [value]="famGroup()"
+          (input)="famGroup.set(inputValue($event))"
+        />
+      </div>
+      <div class="field">
+        <label for="fam-slots">Vagas totais</label>
+        <input
+          id="fam-slots"
+          type="number"
+          min="1"
+          max="30"
+          [value]="famMaxSlots()"
+          (input)="famMaxSlots.set(+inputValue($event))"
+          data-testid="fam-slots-input"
+        />
+      </div>
+    </div>
+    <div class="two-cols">
+      <div class="field">
+        <label for="fam-status">Lista</label>
+        <select id="fam-status" [value]="famListStatus()" (change)="onFamListStatusChange($event)">
+          <option value="invited">Convidados</option>
+          <option value="waitlist">Lista de espera</option>
+          <option value="archived">Arquivados</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="fam-prio">Prioridade (1 = maior)</label>
+        <select
+          id="fam-prio"
+          [value]="famPriority()"
+          (change)="famPriority.set(+inputValue($event))"
+        >
+          @for (p of priorities; track p) {
+            <option [value]="p">Prioridade {{ p }}</option>
+          }
+        </select>
+      </div>
+    </div>
+    @if (!editingFamily()) {
+      <div class="two-cols">
+        <div class="field">
+          <label for="fam-head-name">Nome do responsável (opcional)</label>
+          <input
+            id="fam-head-name"
+            type="text"
+            maxlength="120"
+            [value]="famHeadName()"
+            (input)="famHeadName.set(inputValue($event))"
+            data-testid="fam-head-name-input"
+          />
+        </div>
+        <div class="field">
+          <label for="fam-head-phone">WhatsApp do responsável</label>
+          <input
+            id="fam-head-phone"
+            type="tel"
+            inputmode="tel"
+            placeholder="(21) 99999-9999"
+            [value]="famHeadPhone()"
+            (input)="onFamHeadPhoneInput($event)"
+            data-testid="fam-head-phone-input"
+          />
+        </div>
+      </div>
+    }
+    <div class="field">
+      <label for="fam-notes">Notas internas (opcional)</label>
+      <textarea
+        id="fam-notes"
+        rows="2"
+        maxlength="1000"
+        [value]="famNotes()"
+        (input)="famNotes.set(inputValue($event))"
+      ></textarea>
+    </div>
+  </form>
+  <button
+    pmDialogActions
+    pmButton
+    type="button"
+    variant="outlined"
+    (click)="familyDialogOpen.set(false)"
+  >
+    Cancelar
+  </button>
+  <button
+    pmDialogActions
+    pmButton
+    type="submit"
+    form="family-form"
+    [loading]="savingFamily()"
+    data-testid="save-family-btn"
+  >
+    Salvar
+  </button>
+</pm-dialog>
+
+<pm-dialog
+  [heading]="editingMember() ? 'Editar convidado' : 'Adicionar convidado'"
+  data-testid="member-dialog"
+  [(open)]="memberDialogOpen"
+>
+  <form id="member-form" class="dialog-form" novalidate (submit)="saveMember($event)">
+    @if (memberFormError(); as msg) {
+      <p class="dialog-error" role="alert">{{ msg }}</p>
+    }
+    <div class="field">
+      <label for="mem-name">Nome completo</label>
+      <input
+        id="mem-name"
+        type="text"
+        maxlength="120"
+        [value]="memName()"
+        (input)="memName.set(inputValue($event))"
+        data-testid="mem-name-input"
+        required
+      />
+    </div>
+    <div class="two-cols">
+      <div class="field">
+        <label for="mem-age">Faixa etária</label>
+        <select id="mem-age" [value]="memAge()" (change)="onMemAgeChange($event)">
+          <option value="adult">Adulto</option>
+          <option value="child">Criança</option>
+          <option value="baby">Bebê</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="mem-phone">
+          WhatsApp com DDD {{ memAge() === 'adult' ? '(obrigatório)' : '(opcional)' }}
+        </label>
+        <input
+          id="mem-phone"
+          type="tel"
+          inputmode="tel"
+          [value]="memPhone()"
+          (input)="onMemPhoneInput($event)"
+          data-testid="mem-phone-input"
+        />
+      </div>
+    </div>
+    @if (editingMember()) {
+      <div class="field">
+        <label for="mem-rsvp">Situação de presença (permite reativar recusado)</label>
+        <select id="mem-rsvp" [value]="memRsvp()" (change)="onMemRsvpChange($event)">
+          <option value="pending">Pendente</option>
+          <option value="confirmed">Confirmado</option>
+          <option value="declined">Recusado</option>
+        </select>
+      </div>
+    }
+    <div class="field">
+      <label for="mem-diet">Restrição alimentar (opcional)</label>
+      <input
+        id="mem-diet"
+        type="text"
+        maxlength="300"
+        [value]="memDietary()"
+        (input)="memDietary.set(inputValue($event))"
+      />
+    </div>
+    <label class="check-row">
+      <input
+        type="checkbox"
+        [checked]="memIsHead()"
+        (change)="memIsHead.set(checkboxValue($event))"
+      />
+      <span>Responsável (Chefe da família)</span>
+    </label>
+    @if (editingMember()) {
+      <label class="check-row">
+        <input
+          type="checkbox"
+          [checked]="memOptOut()"
+          (change)="memOptOut.set(checkboxValue($event))"
+        />
+        <span>Opt-out de disparos no WhatsApp</span>
+      </label>
+    }
+  </form>
+  <button
+    pmDialogActions
+    pmButton
+    type="button"
+    variant="outlined"
+    (click)="memberDialogOpen.set(false)"
+  >
+    Cancelar
+  </button>
+  <button
+    pmDialogActions
+    pmButton
+    type="submit"
+    form="member-form"
+    [loading]="savingMember()"
+    data-testid="save-member-btn"
+  >
+    Salvar
+  </button>
+</pm-dialog>
+
+<pm-dialog heading="Confirmar exclusão?" data-testid="delete-guest-dialog" [(open)]="deleteOpen">
+  @if (deleteTarget(); as target) {
+    @if (target.kind === 'family') {
+      <p>
+        A família <strong dir="auto">{{ target.family.label }}</strong> e todos os seus convidados
+        serão removidos.
+      </p>
+    } @else {
+      <p>
+        <strong dir="auto">{{ target.member.full_name }}</strong> será removido desta família.
+      </p>
+    }
+  }
+  <button pmDialogActions pmButton type="button" variant="outlined" (click)="deleteOpen.set(false)">
+    Cancelar
+  </button>
+  <button
+    pmDialogActions
+    pmButton
+    type="button"
+    variant="danger"
+    [loading]="deleteBusy()"
+    (click)="confirmDelete()"
+  >
+    Excluir
+  </button>
+</pm-dialog>

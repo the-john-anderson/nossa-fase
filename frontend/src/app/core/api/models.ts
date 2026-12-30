@@ -414,3 +414,5 @@ export interface RefundRequest {
   readonly reason: RefundReason;
   readonly comment: string | null;
 }
+
+export * from './guest-models';

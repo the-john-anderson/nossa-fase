@@ -18,6 +18,7 @@ from psycopg.sql import SQL, Identifier, Placeholder
 from pydantic import BaseModel, Field, SecretStr
 
 from app.domain.errors import StorageError
+from app.domain.guests import AddedBy, AgeBracket, GuestFamilyId, GuestListStatus, RsvpStatus
 from app.domain.models import (
     PAYMENT_EMAILS,
     AdminRole,
@@ -41,6 +42,7 @@ from app.infra.db.admin import PostgresAdminRepository
 from app.infra.db.admin_login import PostgresAdminLoginRepository
 from app.infra.db.buyers import PostgresBuyerRepository
 from app.infra.db.database import Database
+from app.infra.db.guests import PostgresGuestRepository
 from app.infra.db.migrator import MIGRATIONS_DIR, migrate
 from app.infra.db.mural import PostgresMuralRepository
 from app.infra.db.orders import PostgresOrderRepository
@@ -67,7 +69,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.anyio
 
 type Schema = psycopg.Connection[DictRow]
-type Values = dict[str, Param]
+type Values = dict[str, Param | Decimal]
 
 
 # --- Migrações ----------------------------------------------------------------------------------------------------
@@ -291,9 +293,69 @@ _ERASED: Final[Values] = {
 }
 
 
+def _invite_code_for(order_id: UUID) -> str:
+    alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+    value = order_id.int
+    chars: list[str] = []
+    for _ in range(8):
+        chars.append(alphabet[value % len(alphabet)])
+        value //= len(alphabet)
+    return "".join(chars)
+
+
 def _family(order_id: UUID) -> dict[str, Values]:
     """Uma linha válida em cada tabela, todas do mesmo pedido, na ordem em que as chaves deixam gravar."""
+    round_id = uuid7()
+    family_id = uuid7()
     return {
+        "event_settings": {
+            "id": 1,
+            "target_capacity": 150,
+            "weight_adult": Decimal("1.00"),
+            "weight_child": Decimal("0.50"),
+            "weight_baby": Decimal("0.00"),
+            "age_label_baby": "Bebê (0 a 5 anos)",
+            "age_label_child": "Criança (6 a 10 anos)",
+            "age_label_adult": "Adulto (11+ anos)",
+            "updated_at": _AT,
+        },
+        "rsvp_rounds": {
+            "id": round_id,
+            "name": "Rodada 1",
+            "sort_order": 1,
+            "is_active": False,
+            "created_at": _AT,
+        },
+        "guest_families": {
+            "id": family_id,
+            "invite_code": _invite_code_for(order_id),
+            "qr_token": f"tok_{order_id.hex}",
+            "label": "Família da Silva",
+            "list_status": "invited",
+            "priority": 2,
+            "group_name": "Geral",
+            "max_slots": 4,
+            "internal_notes": None,
+            "promoted_at": None,
+            "created_at": _AT,
+            "updated_at": _AT,
+        },
+        "guest_members": {
+            "id": uuid7(),
+            "family_id": family_id,
+            "full_name": "Maria da Silva",
+            "phone": "21999999999",
+            "age_bracket": "adult",
+            "is_head": True,
+            "added_by": "admin",
+            "rsvp_status": "confirmed",
+            "last_confirmed_round_id": round_id,
+            "last_responded_at": _AT,
+            "dietary_restrictions": None,
+            "whatsapp_opt_out": False,
+            "created_at": _AT,
+            "updated_at": _AT,
+        },
         "orders": {
             "id": order_id,
             "idempotency_key": uuid7(),
@@ -366,6 +428,7 @@ def _family(order_id: UUID) -> dict[str, Values]:
         },
         "buyers": {
             "id": uuid7(),
+            "linked_family_id": family_id,
             "last_order_at": _AT,
             "created_at": _AT,
             "updated_at": _AT,
@@ -482,10 +545,50 @@ _REFUSED: Final[dict[str, tuple[tuple[str, Values], ...]]] = {
         ("buyers_phone_check", {"phone": "2199999999a"}),
         ("buyers_last_order_status_check", {"last_order_status": "approved"}),
     ),
+    "event_settings": (
+        ("event_settings_id_check", {"id": 2}),
+        ("event_settings_target_capacity_check", {"target_capacity": 0}),
+        ("event_settings_weight_adult_check", {"weight_adult": Decimal("-0.10")}),
+        ("event_settings_weight_child_check", {"weight_child": Decimal("2.50")}),
+        ("event_settings_weight_baby_check", {"weight_baby": Decimal("-0.01")}),
+        ("event_settings_age_label_baby_check", {"age_label_baby": ""}),
+        ("event_settings_age_label_child_check", {"age_label_child": "a" * 81}),
+        ("event_settings_age_label_adult_check", {"age_label_adult": ""}),
+    ),
+    "rsvp_rounds": (
+        ("rsvp_rounds_sort_order_check", {"sort_order": 0}),
+        ("rsvp_rounds_name_check", {"name": ""}),
+    ),
+    "guest_families": (
+        ("guest_families_max_slots_check", {"max_slots": 0}),
+        ("guest_families_priority_check", {"priority": 5}),
+        ("guest_families_invite_code_check", {"invite_code": "INVALID0"}),
+        ("guest_families_qr_token_check", {"qr_token": "curto"}),
+        ("guest_families_label_check", {"label": ""}),
+        ("guest_families_list_status_check", {"list_status": "vip"}),
+        ("guest_families_group_name_check", {"group_name": ""}),
+        ("guest_families_internal_notes_check", {"internal_notes": "a" * 1001}),
+    ),
+    "guest_members": (
+        ("guest_members_full_name_check", {"full_name": ""}),
+        ("guest_members_phone_check", {"age_bracket": "child", "phone": "123"}),
+        ("guest_members_age_bracket_check", {"age_bracket": "teen"}),
+        ("guest_members_added_by_check", {"added_by": "guest"}),
+        ("guest_members_rsvp_status_check", {"rsvp_status": "maybe"}),
+        ("guest_members_dietary_restrictions_check", {"dietary_restrictions": "a" * 301}),
+        ("guest_members_adult_phone_check", {"age_bracket": "adult", "phone": None}),
+    ),
 }
 
 # O que muda na segunda gravação da mesma linha. O que continua igual é o que não pode se repetir.
 _REPEATED: Final[tuple[tuple[str, str, Values], ...]] = (
+    ("event_settings", "event_settings_pkey", {}),
+    ("rsvp_rounds", "rsvp_rounds_pkey", {}),
+    ("guest_families", "guest_families_pkey", {"invite_code": "ABCDEFGH", "qr_token": "tok_" + "f" * 32}),
+    ("guest_families", "guest_families_invite_code_key", {"id": _OTHER, "qr_token": "tok_" + "e" * 32}),
+    ("guest_families", "guest_families_qr_token_key", {"id": _OTHER, "invite_code": "ABCDEFGJ"}),
+    ("guest_members", "guest_members_pkey", {"is_head": False}),
+    ("guest_members", "guest_members_one_head_per_family_key", {"id": _OTHER, "is_head": True}),
     ("orders", "orders_pkey", {"idempotency_key": _OTHER}),
     ("orders", "orders_idempotency_key_key", {"id": _OTHER}),
     ("order_lines", "order_lines_pkey", {"item_id": "air-fryer"}),
@@ -520,6 +623,7 @@ def schema_connection(postgres: PostgresServer) -> Generator[Schema]:
 def schema(schema_connection: Schema) -> Generator[Schema]:
     """O esquema sem nenhuma linha. O que cada teste muda é desfeito no fim dele."""
     with schema_connection.transaction(force_rollback=True):
+        _ = schema_connection.execute("DELETE FROM event_settings; DELETE FROM rsvp_rounds;")
         yield schema_connection
 
 
@@ -530,6 +634,15 @@ def _insert(schema: Schema, table: str, row: Values) -> None:
 
 def _insert_all(schema: Schema, rows: dict[str, Values]) -> None:
     for table, row in rows.items():
+        if table == "event_settings":
+            columns, values = SQL(", ").join(map(Identifier, row)), SQL(", ").join(map(Placeholder, row))
+            _ = schema.execute(
+                SQL("INSERT INTO {} ({}) VALUES ({}) ON CONFLICT (id) DO NOTHING").format(
+                    Identifier(table), columns, values
+                ),
+                row,
+            )
+            continue
         _insert(schema, table, row)
 
 
@@ -559,6 +672,34 @@ def test_the_schema_refuses_a_row_without_its_order(schema: Schema, table: str) 
     assert refused.value.diag.constraint_name == f"{table}_order_id_fkey"
 
 
+_EXTRA_FKS: Final[tuple[tuple[str, str, Values], ...]] = (
+    ("guest_members", "guest_members_family_id_fkey", {"last_confirmed_round_id": None}),
+    ("guest_members", "guest_members_last_confirmed_round_id_fkey", {"last_confirmed_round_id": _OTHER}),
+    ("buyers", "buyers_linked_family_id_fkey", {"linked_family_id": _OTHER}),
+)
+
+
+@pytest.mark.parametrize(("table", "constraint", "changes"), _EXTRA_FKS)
+def test_the_schema_refuses_orphan_guest_references(
+    schema: Schema, table: str, constraint: str, changes: Values
+) -> None:
+    family = _family(uuid7())
+    if constraint == "guest_members_last_confirmed_round_id_fkey":
+        _insert(schema, "guest_families", family["guest_families"])
+    with pytest.raises(psycopg.errors.ForeignKeyViolation) as refused:
+        _insert(schema, table, family[table] | changes)
+    assert refused.value.diag.constraint_name == constraint
+
+
+def test_only_one_rsvp_round_can_be_active(schema: Schema) -> None:
+    first = _family(uuid7())["rsvp_rounds"] | {"is_active": True}
+    second = first | {"id": uuid7(), "sort_order": 2}
+    _insert(schema, "rsvp_rounds", first)
+    with pytest.raises(psycopg.errors.UniqueViolation) as refused:
+        _insert(schema, "rsvp_rounds", second)
+    assert refused.value.diag.constraint_name == "rsvp_rounds_one_active_key"
+
+
 def test_every_constraint_has_a_case_above(schema: Schema) -> None:
     # O PostgreSQL também guarda ali cada NOT NULL, que é o tipo "n".
     found = schema.execute(
@@ -568,8 +709,11 @@ def test_every_constraint_has_a_case_above(schema: Schema) -> None:
         *(constraint for cases in _REFUSED.values() for constraint, _ in cases),
         *(constraint for _, constraint, _ in _REPEATED),
         *(f"{table}_order_id_fkey" for table in _CHILDREN),
+        *(constraint for _, constraint, _ in _EXTRA_FKS),
     }
-    assert {row["conname"] for row in found} == tested | {"schema_migrations_pkey"}
+    # Índices parciais únicos (`_one_head_per_family_key`) não entram em pg_constraint.
+    expected = tested - {"guest_members_one_head_per_family_key"}
+    assert {row["conname"] for row in found} == expected | {"schema_migrations_pkey"}
 
 
 @pytest.mark.parametrize(
@@ -611,6 +755,10 @@ def test_the_schema_accepts_what_the_site_writes(schema: Schema, table: str, cha
         ("refund_requests_reason_check", RefundReason),
         ("admin_sessions_role_check", AdminRole),
         ("buyers_last_order_status_check", OrderStatus),
+        ("guest_families_list_status_check", GuestListStatus),
+        ("guest_members_age_bracket_check", AgeBracket),
+        ("guest_members_added_by_check", AddedBy),
+        ("guest_members_rsvp_status_check", RsvpStatus),
     ],
 )
 def test_the_schema_and_the_domain_know_the_same_values(schema: Schema, constraint: str, known: type[StrEnum]) -> None:
@@ -726,6 +874,27 @@ _MONTHS_OF_ORDERS: Final = """
     SELECT id, at, at + interval '1 day', encode(sha256(id::text::bytea), 'hex'),
         'admin' || (n % 20) || '@example.com', CASE WHEN n % 2 = 0 THEN 'couple' ELSE 'planner' END
     FROM seeds;
+    INSERT INTO rsvp_rounds (id, sort_order, is_active, name, created_at)
+    SELECT id, n + 1, FALSE, 'Rodada ' || n, at FROM seeds WHERE n <= 20;
+    INSERT INTO guest_families (id, invite_code, qr_token, label, list_status, priority, group_name, max_slots,
+        created_at, updated_at)
+    SELECT id,
+        translate(upper(lpad(to_hex(n), 8, '0')), '0123456789ABCDEF', '23456789ABCDEFGH'),
+        encode(sha256(('qr_' || n)::bytea), 'hex'),
+        'Família ' || n,
+        CASE WHEN n % 50 = 0 THEN 'waitlist' ELSE 'invited' END,
+        ((n % 4) + 1)::smallint,
+        'Grupo ' || (n % 5),
+        4,
+        at, at
+    FROM seeds;
+    INSERT INTO guest_members (id, family_id, full_name, phone, age_bracket, is_head, added_by, rsvp_status,
+        last_confirmed_round_id, created_at, updated_at)
+    SELECT id, id, 'Convidado ' || n, '219' || lpad(n::text, 8, '0'), 'adult', TRUE, 'admin', 'confirmed',
+        CASE WHEN n <= 20 THEN id ELSE '01980000-0000-7000-8000-000000000001'::uuid END,
+        at, at
+    FROM seeds;
+    UPDATE buyers SET linked_family_id = id WHERE id IN (SELECT id FROM seeds WHERE n <= 100);
 """
 # O auto_explain manda para o cliente o plano de tudo o que a conexão executa, até do que uma chave estrangeira apaga.
 # Assim o plano é o da consulta que o repositório fez, e não o de uma cópia dela. Só um superusuário pode ligá-lo.
@@ -800,6 +969,12 @@ async def _forget_old(
     return True
 
 
+async def _delete_round(database: Database, round_id: UUID) -> bool:
+    async with database.transaction() as connection:
+        _ = await connection.execute("DELETE FROM rsvp_rounds WHERE id = %(id)s", {"id": round_id})
+    return True
+
+
 def _busy_queries(database: Database) -> tuple[tuple[str, Callable[[], Awaitable[object]]], ...]:
     """O que roda a cada visita, a cada aviso de pagamento e a cada ronda, e o índice que atende cada consulta."""
     now = datetime.now(UTC)
@@ -807,6 +982,7 @@ def _busy_queries(database: Database) -> tuple[tuple[str, Callable[[], Awaitable
     mural = PostgresMuralRepository(database)
     admin = PostgresAdminRepository(database)
     buyers = PostgresBuyerRepository(database)
+    guests = PostgresGuestRepository(database)
     login_repo = PostgresAdminLoginRepository(database)
     due_soon = {"due_on_or_before": (now + timedelta(days=8)).date(), "now": now}
     old_cutoff = now - timedelta(days=165)
@@ -872,6 +1048,26 @@ def _busy_queries(database: Database) -> tuple[tuple[str, Callable[[], Awaitable
         (
             "admin_sessions_expires_at_idx",
             partial(_forget_old, login_repo, codes_before=old_cutoff, sessions_before=old_cutoff + timedelta(days=2)),
+        ),
+        (
+            "guest_families_status_priority_idx",
+            partial(guests.list_families, list_status=GuestListStatus.WAITLIST),
+        ),
+        (
+            "guest_members_family_id_idx",
+            partial(guests.get_family, GuestFamilyId(UUID(int=3000))),
+        ),
+        (
+            "guest_members_phone_idx",
+            partial(guests.list_families, query="21900003000"),
+        ),
+        (
+            "guest_members_last_confirmed_round_id_idx",
+            partial(_delete_round, database, UUID(int=5)),
+        ),
+        (
+            "buyers_linked_family_id_idx",
+            partial(guests.delete_family, GuestFamilyId(UUID(int=50))),
         ),
     )
 

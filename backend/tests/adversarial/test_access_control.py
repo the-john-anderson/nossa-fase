@@ -93,8 +93,23 @@ _PUBLIC_ADMIN_AUTH = {
 }
 
 
+_PLANNER_ALLOWED_PREFIXES = (
+    "/api/admin/auth/",
+    "/api/admin/event-settings",
+    "/api/admin/rsvp-rounds",
+    "/api/admin/guests",
+)
+
+
 def _fill_path(path: str, value: str) -> str:
-    return path.replace("{entry_id}", value).replace("{order_id}", value).replace("{buyer_id}", value)
+    return (
+        path.replace("{entry_id}", value)
+        .replace("{order_id}", value)
+        .replace("{buyer_id}", value)
+        .replace("{family_id}", value)
+        .replace("{member_id}", value)
+        .replace("{round_id}", value)
+    )
 
 
 @pytest.mark.parametrize(
@@ -141,15 +156,39 @@ async def test_planner_is_forbidden_from_couple_only_routes(client: httpx.AsyncC
     couple_only = {
         (method.upper(), path)
         for path, operations in paths.items()
-        if path.startswith("/api/admin") and not path.startswith("/api/admin/auth/")
+        if path.startswith("/api/admin") and not path.startswith(_PLANNER_ALLOWED_PREFIXES)
         for method in operations
     }
-    assert len(couple_only) >= 7
+    assert len(couple_only) >= 10
     valid_id = str(uuid4())
     for method, path in sorted(couple_only):
         for target in (_fill_path(path, valid_id), _fill_path(path, "x") + "?limit=-1&before=x"):
             response = await client.request(method, target, headers=PLANNER_COOKIE, content=b"{")
             _ = assert_problem(response, 403, "forbidden")
+
+    # A cerimonialista acessa as rotas de convidados, rodadas e configurações.
+    for path in (
+        "/api/admin/event-settings",
+        "/api/admin/rsvp-rounds",
+        "/api/admin/guests/summary",
+        "/api/admin/guests/families",
+    ):
+        allowed = await client.get(path, headers=PLANNER_COOKIE)
+        assert allowed.status_code == 200, (path, allowed.text)
+
+
+async def test_invite_routes_never_expose_private_event_info_without_valid_session(client: httpx.AsyncClient) -> None:
+    for headers in ({}, {"Cookie": "nossafase_guest_session="}, {"Cookie": "nossafase_guest_session=lixo.assinatura"}):
+        for method, path in (
+            ("GET", "/api/invite/session"),
+            ("PUT", "/api/invite/rsvp"),
+            ("GET", "/api/invite/qr.png"),
+            ("GET", "/api/invite/qr.svg"),
+        ):
+            response = await client.request(method, path, headers=headers, content=b"{}")
+            _ = assert_problem(response, 401, "unauthorized")
+            assert "Espaço" not in response.text
+            assert "wa.me" not in response.text
 
 
 @pytest.mark.parametrize(

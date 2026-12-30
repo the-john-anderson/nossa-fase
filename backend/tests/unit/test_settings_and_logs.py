@@ -42,6 +42,7 @@ def _production(**changes: object) -> dict[str, object]:
         "planner_emails": "cerimonialista@example.com",
         "admin_auth_mode": "otp",
         "idempotency_secret": SecretStr(LONG_SECRET),
+        "event_info_path": Settings().event_info_path,
         "cookie_secure": True,
         "trusted_proxies": "10.0.0.0/8",
     }

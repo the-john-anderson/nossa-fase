@@ -24,6 +24,14 @@ export class BrowserStorage {
       // Sem persistência a Mochila continua valendo até a aba fechar.
     }
   }
+
+  remove(key: string): void {
+    try {
+      this.storage?.removeItem(key);
+    } catch {
+      // Ignora erro de armazenamento em modo restrito.
+    }
+  }
 }
 
 function openStorage(): Storage | null {

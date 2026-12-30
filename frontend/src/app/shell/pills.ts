@@ -17,11 +17,12 @@ import { type JSAnimation } from 'animejs';
 import { AudioService } from '../core/audio/audio-service';
 import { SectionScroller } from '../core/stage/section-scroller';
 import { type Section, SECTIONS, Stage } from '../core/stage/stage';
+import { GuestSessionStore } from '../core/state/guest-session.store';
 import { MochilaStore } from '../core/state/mochila.store';
 import { Icon, Motion, springFast } from '../shared';
 
-/** `home` é a página das seções, `bag` é a Mochila e `page`, qualquer outra. */
-export type Place = 'home' | 'bag' | 'page';
+/** `home` é a página das seções, `bag` é a Mochila, `invite` é /convite e `page`, qualquer outra. */
+export type Place = 'home' | 'bag' | 'invite' | 'page';
 
 const LABELS: Readonly<Record<Section, string>> = {
   historia: 'História',
@@ -46,6 +47,7 @@ export class Pills {
 
   protected readonly audio = inject(AudioService);
   protected readonly mochila = inject(MochilaStore);
+  protected readonly guestSession = inject(GuestSessionStore);
   private readonly stage = inject(Stage);
   private readonly scroller = inject(SectionScroller);
   private readonly motion = inject(Motion);

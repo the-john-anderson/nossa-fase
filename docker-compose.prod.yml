@@ -39,10 +39,14 @@ services:
       NOSSAFASE_ADMIN_AUTH_MODE: otp
       NOSSAFASE_PLANNER_EMAILS: ${NOSSAFASE_PLANNER_EMAILS:-}
       NOSSAFASE_IDEMPOTENCY_SECRET: ${NOSSAFASE_IDEMPOTENCY_SECRET:?defina NOSSAFASE_IDEMPOTENCY_SECRET no .env}
+      # Dados privados do local da festa e da cerimonialista, montados somente leitura fora da imagem.
+      NOSSAFASE_EVENT_INFO_PATH: /srv/data/event_info.json
       # Vazio = padrão do app: 10 pedidos, 10 devoluções e 20 logins a cada 10 minutos e 240 chamadas por minuto, por IP.
       NOSSAFASE_RATE_LIMIT_ORDERS: ""
       NOSSAFASE_RATE_LIMIT_REFUNDS: ""
       NOSSAFASE_RATE_LIMIT_REQUESTS: ""
+    volumes:
+      - ./backend/data/event_info.json:/srv/data/event_info.json:ro
     # "egress" dá saída para o banco, o Asaas e o Resend.
     networks: [internal, egress]
 

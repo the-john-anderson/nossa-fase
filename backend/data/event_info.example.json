@@ -1,0 +1,90 @@
+{
+  "venue_name": "Espaço Exemplo Eventos",
+  "address": "Rua das Acácias, nº 100 — Centro, Rio de Janeiro - RJ, CEP 20000-000",
+  "event_date": "2027-05-29",
+  "start_time": "15:00",
+  "end_time": "21:00",
+  "timezone": "America/Sao_Paulo",
+  "maps": {
+    "google_maps_url": "https://www.google.com/maps/search/?api=1&query=Rua+das+Acacias+100+Rio+de+Janeiro+RJ",
+    "waze_url": "https://waze.com/ul?q=Rua+das+Acacias+100+Rio+de+Janeiro+RJ",
+    "uber_url": "https://m.uber.com/ul/?action=setPickup&dropoff[formatted_address]=Rua+das+Acacias+100+Rio+de+Janeiro+RJ",
+    "nine_nine_url": "https://99app.com/"
+  },
+  "instagram": {
+    "handle": "espacoexemplo",
+    "profile_url": "https://www.instagram.com/espacoexemplo/",
+    "embed_url": "https://www.instagram.com/espacoexemplo/embed"
+  },
+  "parking": {
+    "description": "Estacionamento próprio do espaço com orientador para guiar os motoristas.",
+    "spots": null
+  },
+  "transit": [
+    {
+      "mode": "Trem",
+      "name": "Estação Exemplo (SuperVia)",
+      "distance": "~500 m (6 min a pé)"
+    },
+    {
+      "mode": "Ônibus",
+      "name": "Ponto Rua das Acácias, 120",
+      "distance": "~120 m (2 min a pé)"
+    }
+  ],
+  "hotels": [
+    {
+      "name": "Hotel Exemplo Centro",
+      "address": "Rua das Flores, 50 — Centro, RJ",
+      "phone": "(21) 99999-0001",
+      "price_range": null
+    },
+    {
+      "name": "Pousada Exemplo Jardim",
+      "address": "Av. Principal, 250 — Centro, RJ",
+      "phone": "(21) 3333-0002",
+      "price_range": null
+    }
+  ],
+  "dress_code": {
+    "style": "Esporte Fino",
+    "summary": "Elegante e confortável, sem apego excessivo. O local tem chão de grama e área coberta com tenda transparente — recomendamos evitar salto agulha fino.",
+    "reserved_colors": [
+      {
+        "role": "bride",
+        "label": "Noiva",
+        "color_name": "Branco / Off-white",
+        "hex": "#f7f4ec"
+      },
+      {
+        "role": "bridesmaids",
+        "label": "Madrinhas",
+        "color_name": "Rosa antigo",
+        "hex": "#c98e98"
+      },
+      {
+        "role": "groomsmen",
+        "label": "Padrinhos",
+        "color_name": "Cinza claro",
+        "hex": "#bfc6ce"
+      },
+      {
+        "role": "groom",
+        "label": "Noivo",
+        "color_name": "Cinza escuro",
+        "hex": "#383e47"
+      }
+    ]
+  },
+  "rules": [
+    "O espaço conta com parquinho infantil de eucalipto para os pequenos.",
+    "A piscina é exclusivamente decorativa: é proibido entrar e não leve vidros para perto dela.",
+    "Não é permitido papel picado nem confete no espaço.",
+    "Cerimônia unplugged: pedimos que evitem usar celulares no corredor durante a cerimônia."
+  ],
+  "planner": {
+    "name": "Assessoria Exemplo",
+    "whatsapp_phone": "21999990000",
+    "whatsapp_url": "https://wa.me/5521999990000"
+  }
+}

@@ -92,7 +92,13 @@ Renomeou um job do CI? Troque o nome aqui e na proteção: uma checagem que não
    ```bash
    cd nossa-fase
    cp .env.example .env && chmod 600 .env
+   cp backend/data/event_info.example.json backend/data/event_info.json && chmod 600 backend/data/event_info.json
    ```
+
+   Edite `backend/data/event_info.json` no servidor com o endereço real do espaço, links de mapa, handle do Instagram,
+   hotéis, regras e WhatsApp da cerimonialista. O arquivo fica fora do Git (`.gitignore`) e montado em modo somente
+   leitura (`:ro`) no `docker-compose.prod.yml` (via `NOSSAFASE_EVENT_INFO_PATH`), para que dados privados da festa não
+   fiquem expostos no repositório público.
 
 O `.env` é preenchido ao longo dos próximos passos. **Mantenha as aspas simples**: a chave do Asaas começa com `$` e, sem
 elas, chega errada ao site. Já gere os dois segredos aleatórios, um para cada variável:

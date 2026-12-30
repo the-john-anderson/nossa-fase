@@ -18,7 +18,7 @@ from app.infra.request_context import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Mapping
 
     from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -29,6 +29,7 @@ _ORDERS_PATH: Final = "/api/orders"
 _REFUNDS_PATH: Final = "/api/refund-requests"
 _LOGIN_REQUEST_PATH: Final = "/api/admin/auth/request-code"
 _LOGIN_VERIFY_PATH: Final = "/api/admin/auth/verify-code"
+_INVITE_ENTER_PATH: Final = "/api/invite/enter"
 # O webhook tem token próprio e não pode perder eventos: quem o inunda sem o token para no limite do nginx. O outro
 # não faz nada além de responder. Já o /api/ready consulta o banco, então conta como qualquer rota.
 _UNLIMITED_PATHS: Final = frozenset({"/api/webhooks/asaas", "/api/health"})
@@ -120,6 +121,7 @@ class RateLimitMiddleware:
             _REFUNDS_PATH: self._limits.refunds,
             _LOGIN_REQUEST_PATH: self._limits.login,
             _LOGIN_VERIFY_PATH: self._limits.login,
+            _INVITE_ENTER_PATH: self._limits.login,
         }.get(context.path)
         if scope["method"] != "POST" or strict is None or (wait := strict.hit(context.client_ip)) is None:
             return None
@@ -137,17 +139,19 @@ class RateLimitMiddleware:
 class BodyLimitMiddleware:
     """Conta os bytes que chegam de fato: o Content-Length pode faltar ou mentir."""
 
-    def __init__(self, app: ASGIApp, *, max_bytes: int) -> None:
+    def __init__(self, app: ASGIApp, *, max_bytes: int, path_limits: Mapping[str, int] | None = None) -> None:
         self._app: ASGIApp = app
         self._max_bytes: int = max_bytes
+        self._path_limits: dict[str, int] = dict(path_limits or {})
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or scope["method"] in {"GET", "HEAD", "OPTIONS"}:
             await self._app(scope, receive, send)
             return
+        limit = self._path_limits.get(cast("str", scope["path"]), self._max_bytes)
         declared = Headers(scope=scope).get("content-length", "0")
         # O int() recusa números com milhares de dígitos, então o tamanho do texto é conferido antes.
-        if declared.isdecimal() and (len(declared) > _MAX_LENGTH_DIGITS or int(declared) > self._max_bytes):
+        if declared.isdecimal() and (len(declared) > _MAX_LENGTH_DIGITS or int(declared) > limit):
             await domain_problem(PayloadTooLargeError())(scope, receive, send)
             return
         # O limite é pequeno, então o corpo inteiro cabe na memória e é entregue de uma vez.
@@ -158,7 +162,7 @@ class BodyLimitMiddleware:
             if message["type"] != "http.request":
                 return
             body += cast("bytes", message.get("body", b""))
-            if len(body) > self._max_bytes:
+            if len(body) > limit:
                 await domain_problem(PayloadTooLargeError())(scope, receive, send)
                 return
             more = cast("bool", message.get("more_body", False))

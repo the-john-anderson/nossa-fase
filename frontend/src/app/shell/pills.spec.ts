@@ -7,6 +7,7 @@ import { SilentAudio } from '../core/audio/silent-audio';
 import { cents } from '../core/money/money';
 import { SectionScroller } from '../core/stage/section-scroller';
 import { Stage } from '../core/stage/stage';
+import { GuestSessionStore } from '../core/state/guest-session.store';
 import { MOCHILA_STORAGE_KEY, MochilaStore } from '../core/state/mochila.store';
 import { Motion } from '../shared';
 import { Pills, type Place } from './pills';
@@ -188,5 +189,18 @@ describe('Pills', () => {
     open('bag');
     expect(named('a', 'Voltar ao site').getAttribute('href')).toBe('/');
     expect(root.querySelector('[data-testid="bag-pill"]')).toBeNull();
+  });
+
+  it('mostra o atalho Meu Convite & Info quando o convidado já validou o código, menos em /convite', () => {
+    open('home');
+    expect(root.querySelector('[data-testid="invite-pill"]')).toBeNull();
+    TestBed.inject(GuestSessionStore).markActive();
+    fixture.detectChanges();
+    const pill = root.querySelector<HTMLAnchorElement>('[data-testid="invite-pill"]');
+    expect(pill?.getAttribute('href')).toBe('/convite');
+    expect(pill?.textContent.replace(/\s+/g, ' ').trim()).toBe('Meu Convite & Info');
+    fixture.componentRef.setInput('place', 'invite');
+    fixture.detectChanges();
+    expect(root.querySelector('[data-testid="invite-pill"]')).toBeNull();
   });
 });

@@ -19,6 +19,13 @@ do código só conhece os contratos de `backend/app/domain/ports.py`.
 | `refund_requests` | O pedido de devolução, um por compra |
 | `email_outbox` | A fila de e-mails. O texto só é montado na hora do envio |
 | `webhook_events` | Os avisos do Asaas já recebidos, para nenhum valer duas vezes |
+| `admin_otp_codes` | Hashes (HMAC-SHA256) dos códigos temporários de 6 dígitos do login no painel |
+| `admin_sessions` | Sessões do painel (hashes de token, papel `couple` ou `planner`, validade de 24h) |
+| `buyers` | Base de compradores (nome, e-mail normalizado, WhatsApp e vínculo opcional `linked_family_id`) |
+| `event_settings` | Singleton (`id = 1`) com meta de vagas do buffet, pesos por faixa etária e rótulos |
+| `rsvp_rounds` | Rodadas de confirmação de presença (uma única ativa por vez) |
+| `guest_families` | Famílias convidadas, lista de espera e arquivadas, prioridade, cota de vagas, `invite_code` e `qr_token` |
+| `guest_members` | Convidados e acompanhantes de cada família, status RSVP, rodada confirmada e restrição alimentar |
 | `schema_migrations` | As migrações aplicadas |
 
 As tabelas de um pedido apontam para `orders` com `ON DELETE CASCADE`: apagar o pedido leva todas junto.
@@ -188,6 +195,12 @@ GRANT SELECT (order_id, state, requested_at, closed_at, next_attempt_at, attempt
 GRANT SELECT (type, received_at) ON webhook_events TO ai_readonly;
 GRANT SELECT (id, has_paid_order, orders_count, last_order_status, last_order_at, created_at, updated_at)
     ON buyers TO ai_readonly;
+GRANT SELECT ON event_settings, rsvp_rounds TO ai_readonly;
+GRANT SELECT (id, list_status, priority, group_name, max_slots, promoted_at, created_at, updated_at)
+    ON guest_families TO ai_readonly;
+GRANT SELECT (id, family_id, age_bracket, is_head, added_by, rsvp_status, last_confirmed_round_id,
+    last_responded_at, whatsapp_opt_out, created_at, updated_at)
+    ON guest_members TO ai_readonly;
 \password ai_readonly
 ```
 

@@ -479,6 +479,9 @@ permissão na rota: `403 forbidden`.
   se não existir)
 - `DELETE /api/admin/buyers/{buyer_id}` → `204 No Content` (`404` se não existir). Exclui o registro em `buyers` sem
   alterar pedidos históricos
+- `POST /api/admin/buyers/{buyer_id}/promote` `{ "list_status": "invited" | "waitlist", "priority": 1..4, "group_name": "...", "max_slots": 1..30, "internal_notes": null }`
+  → `201 Created` `{ "buyer_id", "linked_family_id", "family": AdminGuestFamily }`. Cria a família e o responsável a
+  partir do comprador e grava `buyers.linked_family_id`. Se já vinculado: `409 buyer-already-linked`
 - `DELETE /api/admin/orders/{id}/personal-data` → o `AdminOrder` já anonimizado. Atende o pedido do titular (LGPD,
   art. 18): apaga, sem volta, nome, e-mail, apelido, recado, código Pix, boleto, código do cliente no Asaas, a
   assinatura do corpo, a credencial de acompanhamento e os e-mails do pedido, tira o recado do mural e remove o registro
@@ -498,6 +501,58 @@ permissão na rota: `403 forbidden`.
 
   Dali em diante o cookie do convidado recebe `404`, e a chave de idempotência do pedido, `409`. Se o pagamento chegar
   depois, o pedido vira `paid` sem recado e sem recibo por e-mail; o casal é avisado, sem dados pessoais
+
+### Rotas compartilhadas (`role = couple` e `role = planner`)
+
+- `GET /api/admin/event-settings` → `EventSettings` (`target_capacity`, `weight_adult`, `weight_child`, `weight_baby`,
+  `age_label_baby`, `age_label_child`, `age_label_adult`, `updated_at`)
+- `PATCH /api/admin/event-settings` → atualiza capacidade, pesos decimais do buffet (`0.00..2.00`) e rótulos das faixas
+  etárias
+- `GET /api/admin/rsvp-rounds` → `{ "rounds": [RsvpRound] }`
+- `POST /api/admin/rsvp-rounds` `{ "name": "...", "activate": true | false }` → `201 Created` `RsvpRound`
+- `POST /api/admin/rsvp-rounds/{round_id}/activate` → `200` `RsvpRound` (torna a rodada ativa; confirmados em rodadas
+  anteriores passam a aparecer como aguardando reconfirmação)
+- `GET /api/admin/guests/summary` → `GuestSummary` com contadores duplos: vagas ponderadas pela regra do buffet
+  (`buffet_confirmed_slots`, `buffet_pending_slots`, `buffet_committed_slots`, `buffet_remaining_slots` vs.
+  `target_capacity`), total físico de pessoas (`physical_confirmed`, `physical_pending`, `physical_declined`,
+  `physical_total`), quebras por faixa (`adult`, `child`, `baby`), `awaiting_reconfirmation`, `waitlist_families`,
+  `waitlist_people` e `active_round`
+- `GET /api/admin/guests/families?list_status=&group=&priority=&q=&rsvp_status=&needs_reconfirmation=` →
+  `{ "families": [AdminGuestFamily], "active_round": RsvpRound, "settings": EventSettings }`
+- `POST /api/admin/guests/families` → `201 Created` `AdminGuestFamily` (gera `invite_code` único de 8 chars sem `0/O/1/I`
+  e `qr_token` opaco; `qr_token` nunca sai na API de listagem)
+- `PATCH /api/admin/guests/families/{family_id}` → `200` `AdminGuestFamily` (`409 slots-exceeded` se `max_slots` for
+  menor que a quantidade atual de membros)
+- `POST /api/admin/guests/families/{family_id}/promote` → `200` `AdminGuestFamily` (`waitlist` → `invited` + `promoted_at`)
+- `DELETE /api/admin/guests/families/{family_id}` → `204 No Content`
+- `POST /api/admin/guests/families/{family_id}/members` → `201 Created` `AdminGuestMember` (`409 slots-exceeded` ou
+  `409 head-already-exists`; adultos exigem telefone BR de 10–11 dígitos)
+- `PATCH /api/admin/guests/members/{member_id}` → `200` `AdminGuestMember` (permite reativar membro `declined`)
+- `DELETE /api/admin/guests/members/{member_id}` → `204 No Content`
+- `GET /api/admin/guests/template.xlsx` → planilha modelo pronta (`.xlsx`)
+- `POST /api/admin/guests/import/preview?filename=` → corpo bruto `.xlsx` ou `.csv` (até 5 MB no Nginx e no backend);
+  retorna `ImportPreview` (`rows_checked`, `new_families`, `updated_families`, `new_members`, `updated_members`,
+  `errors`) sem gravar (`422 invalid-spreadsheet` se corrompido ou formato inválido)
+- `POST /api/admin/guests/import/commit?filename=` → grava em transação única deduplicando por família/telefone e
+  retorna `ImportCommitResult`
+- `GET /api/admin/guests/export?format=xlsx|csv&list_status=&group=` → download `.xlsx` ou `.csv` (com proteção contra
+  injeção de fórmula em planilhas)
+
+## Convite privado (`/api/invite/*`)
+
+Os dados privados do evento (`backend/data/event_info.json`, carregado via `NOSSAFASE_EVENT_INFO_PATH`) só são entregues
+após validação do `invite_code` de uma família com `list_status = 'invited'`. A sessão usa cookie `nossafase_guest_session`
+(`HttpOnly`, `Secure` em produção, `SameSite=Lax`, `Path=/api/invite`, válido até `2027-05-30T23:59:59Z`).
+
+- `POST /api/invite/enter` `{ "invite_code": "K7M2P9Q4" }` → `200` `InviteSession` (`family`, `active_round`,
+  `age_labels`, `event_info`) + cookie `nossafase_guest_session`. Rate limit próprio (`NOSSAFASE_RATE_LIMIT_LOGIN`);
+  código inexistente ou família em `waitlist`/`archived` responde `404 not-found`
+- `POST /api/invite/logout` → `204 No Content` (limpa o cookie `nossafase_guest_session`)
+- `GET /api/invite/session` → `200` `InviteSession` (exige cookie válido; caso contrário `401 unauthorized`)
+- `PUT /api/invite/rsvp` `{ "actor_member_id": uuid | null, "responses": [{ "member_id", "rsvp_status": "confirmed" | "declined", "dietary_restrictions" }], "new_companions": [{ "full_name", "age_bracket", "phone", "dietary_restrictions" }] }`
+  → `200` `InviteSession`. Bloqueia com `409 rsvp-locked` tentativa de mudar membro já `declined` para `confirmed`, e com
+  `409 slots-exceeded` acompanhantes acima de `max_slots`
+- `GET /api/invite/qr.png` e `GET /api/invite/qr.svg` → QR Code da família em PNG ou SVG (exigem cookie válido)
 
 ## Só com gateway mock (`404` caso contrário)
 

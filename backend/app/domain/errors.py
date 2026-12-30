@@ -181,6 +181,33 @@ class ForbiddenError(DomainError):
     default_detail: ClassVar[str] = "Você não tem permissão para acessar esta área."
 
 
+class RsvpLockedError(DomainError):
+    slug: ClassVar[str] = "rsvp-locked"
+    default_detail: ClassVar[str] = (
+        "Sua vaga foi liberada — fale com a cerimonialista no WhatsApp para verificar disponibilidade."
+    )
+
+
+class SlotsExceededError(DomainError):
+    slug: ClassVar[str] = "slots-exceeded"
+    default_detail: ClassVar[str] = "Este convite já atingiu o limite de vagas disponíveis."
+
+
+class BuyerAlreadyLinkedError(DomainError):
+    slug: ClassVar[str] = "buyer-already-linked"
+    default_detail: ClassVar[str] = "Este comprador já está vinculado a uma família na lista."
+
+
+class HeadAlreadyExistsError(DomainError):
+    slug: ClassVar[str] = "head-already-exists"
+    default_detail: ClassVar[str] = "Esta família já possui um chefe definido."
+
+
+class InvalidSpreadsheetError(DomainError):
+    slug: ClassVar[str] = "invalid-spreadsheet"
+    default_detail: ClassVar[str] = "Não foi possível ler a planilha enviada. Use o modelo em .xlsx ou .csv."
+
+
 class EmailDeliveryError(Exception):
     def __init__(self, reason: str, *, retryable: bool) -> None:
         super().__init__(reason)

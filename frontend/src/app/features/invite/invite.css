@@ -1,0 +1,330 @@
+.gate-card,
+.guide-card,
+.member-card,
+.companions-box,
+.qr-panel {
+  display: grid;
+  gap: 0.875rem;
+  padding: 1.25rem;
+  border: 2px solid var(--md-outline-variant);
+  border-radius: var(--shape-lg);
+  background: var(--md-surface-container-low);
+}
+
+.gate-card {
+  max-width: 34rem;
+  margin-inline: auto;
+}
+
+.lead {
+  font-size: 1.0625rem;
+}
+
+.soft {
+  color: var(--md-on-surface-variant);
+  font-size: var(--text-caption);
+}
+
+.eyebrow {
+  color: var(--md-primary);
+  font-family: var(--font-display);
+  font-size: 1.125rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.invite-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.actor-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin-top: 1.25rem;
+  padding: 0.875rem 1rem;
+  border: 2px solid var(--md-outline-variant);
+  border-radius: var(--shape-md);
+  background: var(--md-surface-container-low);
+}
+
+.actor-label {
+  font-weight: 700;
+  font-size: var(--text-caption);
+}
+
+.actor-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.tabs {
+  display: flex;
+  overflow-x: auto;
+  gap: 0.25rem;
+  margin-top: 1.5rem;
+  border-bottom: 2px solid var(--md-outline-variant);
+  scrollbar-width: none;
+}
+
+.tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.tab-btn {
+  flex-shrink: 0;
+  min-height: var(--pm-touch);
+  padding: 0.625rem 1rem;
+  border: 0;
+  border-block-end: 3px solid transparent;
+  background: transparent;
+  color: var(--md-on-surface-variant);
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tab-btn[aria-selected='true'] {
+  border-block-end-color: var(--md-primary);
+  color: var(--md-on-surface);
+}
+
+.panel {
+  display: grid;
+  gap: 1rem;
+  margin-top: 1.5rem;
+}
+
+.code-form,
+.rsvp-form,
+.members-list {
+  display: grid;
+  gap: 1rem;
+}
+
+.field {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.field label {
+  font-weight: 700;
+  font-size: var(--text-caption);
+}
+
+.field input,
+.field select {
+  width: 100%;
+  min-height: 44px;
+  padding: 0.5rem 0.75rem;
+  border: 2px solid var(--md-outline);
+  border-radius: var(--shape-md);
+  background: var(--md-surface);
+  color: var(--md-on-surface);
+  font: inherit;
+  font-size: max(1rem, 1em);
+}
+
+.error-box {
+  padding: 0.75rem 1rem;
+  border: 2px solid var(--md-error);
+  border-radius: var(--shape-md);
+  background: var(--md-error-container);
+  color: var(--md-on-error-container);
+  font-weight: 600;
+}
+
+.reconfirm-banner,
+.success-banner {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1.125rem 1.25rem;
+  border: 2px solid var(--pm-ink);
+  border-radius: var(--shape-lg);
+}
+
+.reconfirm-banner {
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}
+
+.success-banner {
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+}
+
+.reconfirm-list,
+.cta-links,
+.action-buttons,
+.choice-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.625rem;
+}
+
+.member-head,
+.companions-head,
+.companion-draft-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+.member-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: var(--text-title);
+}
+
+.role-tag,
+.status-badge {
+  display: inline-block;
+  padding: 0.125rem 0.625rem;
+  border-radius: var(--shape-chip);
+  font-size: var(--text-caption);
+  font-weight: 700;
+}
+
+.role-tag {
+  background: var(--md-surface-container-highest);
+  color: var(--md-on-surface);
+}
+
+.status-badge[data-status='confirmed'] {
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+}
+
+.status-badge[data-status='pending'] {
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}
+
+.status-badge[data-status='declined'] {
+  background: var(--md-error-container);
+  color: var(--md-on-error-container);
+}
+
+.reconfirm-note {
+  color: var(--md-primary);
+  font-size: var(--text-caption);
+  font-weight: 700;
+}
+
+.locked-notice {
+  display: grid;
+  gap: 0.625rem;
+  justify-items: start;
+  padding: 0.875rem 1rem;
+  border: 2px solid var(--md-outline);
+  border-radius: var(--shape-md);
+  background: var(--md-surface);
+}
+
+.companion-draft {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1rem;
+  border: 2px dashed var(--md-outline);
+  border-radius: var(--shape-md);
+  background: var(--md-surface);
+}
+
+.draft-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 0.75rem;
+}
+
+.couple-note {
+  padding: 0.75rem 1rem;
+  border-radius: var(--shape-md);
+  background: var(--md-surface-container);
+  font-size: var(--text-caption);
+}
+
+.submit-row {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.guide-intro h2,
+.qr-panel h2 {
+  font-size: var(--text-headline);
+}
+
+.guide-card h3 {
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+}
+
+.mission-date {
+  text-transform: capitalize;
+}
+
+.venue-name {
+  font-size: 1.125rem;
+  font-weight: 700;
+}
+
+.info-list,
+.hotel-list {
+  display: grid;
+  gap: 0.5rem;
+  padding-left: 1.25rem;
+}
+
+.hotel-list {
+  list-style: none;
+  padding-left: 0;
+}
+
+.hotel-item {
+  display: grid;
+  gap: 0.125rem;
+  padding: 0.75rem;
+  border: 1px solid var(--md-outline-variant);
+  border-radius: var(--shape-md);
+  background: var(--md-surface);
+}
+
+.qr-panel {
+  justify-items: center;
+  text-align: center;
+  max-width: 32rem;
+  margin-inline: auto;
+}
+
+.qr-frame {
+  display: grid;
+  justify-items: center;
+  gap: 0.5rem;
+  padding: 1.25rem;
+  border: 3px solid var(--pm-ink);
+  border-radius: var(--shape-md);
+  background: #ffffff;
+  color: #180d12;
+}
+
+.qr-frame img {
+  display: block;
+  image-rendering: pixelated;
+}
+
+.qr-code-text {
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  letter-spacing: 0.08em;
+}

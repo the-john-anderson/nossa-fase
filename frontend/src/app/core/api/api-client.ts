@@ -8,6 +8,12 @@ import { type Decoder, object, oneOf } from './decode';
 import {
   adminBuyersDecoder,
   type AdminBuyersPage,
+  type AdminGuestFamily,
+  adminGuestFamilyDecoder,
+  type AdminGuestMember,
+  adminGuestMemberDecoder,
+  type AdminGuestsList,
+  adminGuestsListDecoder,
   type AdminMe,
   adminMeDecoder,
   type AdminMuralEntry,
@@ -20,23 +26,49 @@ import {
   type AdminOrdersPage,
   type AdminRefunds,
   adminRefundsDecoder,
+  type AdminRounds,
+  adminRoundsDecoder,
   type AdminSummary,
   adminSummaryDecoder,
   type Buyer,
   buyerDecoder,
+  buyerPromoteDecoder,
+  type BuyerPromoteView,
   type BuyerStatusFilter,
   type BuyerUpdateRequest,
   type Catalog,
   catalogDecoder,
+  type CreateGuestFamilyRequest,
+  type CreateGuestMemberRequest,
+  type CreateRsvpRoundRequest,
+  type EventSettings,
+  eventSettingsDecoder,
+  type EventSettingsUpdateRequest,
+  type GuestListStatus,
+  type GuestSummary,
+  guestSummaryDecoder,
+  importCommitDecoder,
+  type ImportCommitResult,
+  type ImportPreview,
+  importPreviewDecoder,
+  type InviteSession,
+  inviteSessionDecoder,
   type MuralPage,
   muralPageDecoder,
   type OrderRequest,
   type OrderView,
   orderViewDecoder,
   type PaymentRequest,
+  type PromoteBuyerRequest,
   type RefundAnswer,
   refundAnswerDecoder,
   type RefundRequest,
+  type RsvpRound,
+  rsvpRoundDecoder,
+  type RsvpStatus,
+  type SubmitRsvpRequest,
+  type UpdateGuestFamilyRequest,
+  type UpdateGuestMemberRequest,
 } from './models';
 
 export interface PageQuery {
@@ -47,6 +79,21 @@ export interface PageQuery {
 export interface BuyersQuery extends PageQuery {
   readonly q?: string | null;
   readonly status?: BuyerStatusFilter | null;
+}
+
+export interface GuestsQuery {
+  readonly list_status?: GuestListStatus | null;
+  readonly group?: string | null;
+  readonly priority?: number | null;
+  readonly q?: string | null;
+  readonly rsvp_status?: RsvpStatus | null;
+  readonly needs_reconfirmation?: boolean;
+}
+
+export interface GuestExportQuery {
+  readonly format: 'xlsx' | 'csv';
+  readonly list_status?: GuestListStatus | null;
+  readonly group?: string | null;
 }
 
 const READ_TIMEOUT_MS = 15_000;
@@ -169,6 +216,210 @@ export class ApiClient {
       }),
       () => null,
     );
+  }
+
+  promoteAdminBuyer(id: string, body: PromoteBuyerRequest): Promise<BuyerPromoteView> {
+    return send(
+      this.http.post<unknown>(`/api/admin/buyers/${encodeURIComponent(id)}/promote`, body, {
+        timeout: READ_TIMEOUT_MS,
+      }),
+      buyerPromoteDecoder,
+    );
+  }
+
+  enterInvite(inviteCode: string): Promise<InviteSession> {
+    return send(
+      this.http.post<unknown>(
+        '/api/invite/enter',
+        { invite_code: inviteCode },
+        { timeout: READ_TIMEOUT_MS },
+      ),
+      inviteSessionDecoder,
+    );
+  }
+
+  async logoutInvite(): Promise<void> {
+    await send(
+      this.http.post<unknown>('/api/invite/logout', null, { timeout: READ_TIMEOUT_MS }),
+      () => null,
+    );
+  }
+
+  getInviteSession(): Promise<InviteSession> {
+    return this.get('/api/invite/session', inviteSessionDecoder);
+  }
+
+  submitInviteRsvp(body: SubmitRsvpRequest): Promise<InviteSession> {
+    return send(
+      this.http.put<unknown>('/api/invite/rsvp', body, { timeout: READ_TIMEOUT_MS }),
+      inviteSessionDecoder,
+    );
+  }
+
+  getAdminEventSettings(): Promise<EventSettings> {
+    return this.get('/api/admin/event-settings', eventSettingsDecoder);
+  }
+
+  updateAdminEventSettings(body: EventSettingsUpdateRequest): Promise<EventSettings> {
+    return send(
+      this.http.patch<unknown>('/api/admin/event-settings', body, { timeout: READ_TIMEOUT_MS }),
+      eventSettingsDecoder,
+    );
+  }
+
+  getAdminRsvpRounds(): Promise<AdminRounds> {
+    return this.get('/api/admin/rsvp-rounds', adminRoundsDecoder);
+  }
+
+  createAdminRsvpRound(body: CreateRsvpRoundRequest): Promise<RsvpRound> {
+    return send(
+      this.http.post<unknown>('/api/admin/rsvp-rounds', body, { timeout: READ_TIMEOUT_MS }),
+      rsvpRoundDecoder,
+    );
+  }
+
+  activateAdminRsvpRound(roundId: string): Promise<RsvpRound> {
+    return send(
+      this.http.post<unknown>(
+        `/api/admin/rsvp-rounds/${encodeURIComponent(roundId)}/activate`,
+        null,
+        {
+          timeout: READ_TIMEOUT_MS,
+        },
+      ),
+      rsvpRoundDecoder,
+    );
+  }
+
+  getAdminGuestsSummary(): Promise<GuestSummary> {
+    return this.get('/api/admin/guests/summary', guestSummaryDecoder);
+  }
+
+  getAdminGuestFamilies(query: GuestsQuery = {}): Promise<AdminGuestsList> {
+    let params = new HttpParams();
+    if (query.list_status) {
+      params = params.set('list_status', query.list_status);
+    }
+    if (query.group?.trim()) {
+      params = params.set('group', query.group.trim());
+    }
+    if (query.priority !== null && query.priority !== undefined) {
+      params = params.set('priority', query.priority);
+    }
+    if (query.q?.trim()) {
+      params = params.set('q', query.q.trim());
+    }
+    if (query.rsvp_status) {
+      params = params.set('rsvp_status', query.rsvp_status);
+    }
+    if (query.needs_reconfirmation) {
+      params = params.set('needs_reconfirmation', 'true');
+    }
+    return send(
+      this.http.get<unknown>('/api/admin/guests/families', { params, timeout: READ_TIMEOUT_MS }),
+      adminGuestsListDecoder,
+    );
+  }
+
+  createAdminGuestFamily(body: CreateGuestFamilyRequest): Promise<AdminGuestFamily> {
+    return send(
+      this.http.post<unknown>('/api/admin/guests/families', body, { timeout: READ_TIMEOUT_MS }),
+      adminGuestFamilyDecoder,
+    );
+  }
+
+  updateAdminGuestFamily(id: string, body: UpdateGuestFamilyRequest): Promise<AdminGuestFamily> {
+    return send(
+      this.http.patch<unknown>(`/api/admin/guests/families/${encodeURIComponent(id)}`, body, {
+        timeout: READ_TIMEOUT_MS,
+      }),
+      adminGuestFamilyDecoder,
+    );
+  }
+
+  promoteAdminGuestFamily(id: string): Promise<AdminGuestFamily> {
+    return send(
+      this.http.post<unknown>(
+        `/api/admin/guests/families/${encodeURIComponent(id)}/promote`,
+        null,
+        {
+          timeout: READ_TIMEOUT_MS,
+        },
+      ),
+      adminGuestFamilyDecoder,
+    );
+  }
+
+  async deleteAdminGuestFamily(id: string): Promise<void> {
+    await send(
+      this.http.delete<unknown>(`/api/admin/guests/families/${encodeURIComponent(id)}`, {
+        timeout: READ_TIMEOUT_MS,
+      }),
+      () => null,
+    );
+  }
+
+  addAdminGuestMember(familyId: string, body: CreateGuestMemberRequest): Promise<AdminGuestMember> {
+    return send(
+      this.http.post<unknown>(
+        `/api/admin/guests/families/${encodeURIComponent(familyId)}/members`,
+        body,
+        { timeout: READ_TIMEOUT_MS },
+      ),
+      adminGuestMemberDecoder,
+    );
+  }
+
+  updateAdminGuestMember(
+    memberId: string,
+    body: UpdateGuestMemberRequest,
+  ): Promise<AdminGuestMember> {
+    return send(
+      this.http.patch<unknown>(`/api/admin/guests/members/${encodeURIComponent(memberId)}`, body, {
+        timeout: READ_TIMEOUT_MS,
+      }),
+      adminGuestMemberDecoder,
+    );
+  }
+
+  async deleteAdminGuestMember(memberId: string): Promise<void> {
+    await send(
+      this.http.delete<unknown>(`/api/admin/guests/members/${encodeURIComponent(memberId)}`, {
+        timeout: READ_TIMEOUT_MS,
+      }),
+      () => null,
+    );
+  }
+
+  previewGuestsImport(file: Blob, filename: string): Promise<ImportPreview> {
+    return send(
+      this.http.post<unknown>('/api/admin/guests/import/preview', file, {
+        params: new HttpParams().set('filename', filename),
+        timeout: ORDER_TIMEOUT_MS,
+      }),
+      importPreviewDecoder,
+    );
+  }
+
+  commitGuestsImport(file: Blob, filename: string): Promise<ImportCommitResult> {
+    return send(
+      this.http.post<unknown>('/api/admin/guests/import/commit', file, {
+        params: new HttpParams().set('filename', filename),
+        timeout: ORDER_TIMEOUT_MS,
+      }),
+      importCommitDecoder,
+    );
+  }
+
+  guestExportUrl(query: GuestExportQuery): string {
+    const params = new URLSearchParams({ format: query.format });
+    if (query.list_status) {
+      params.set('list_status', query.list_status);
+    }
+    if (query.group?.trim()) {
+      params.set('group', query.group.trim());
+    }
+    return `/api/admin/guests/export?${params.toString()}`;
   }
 
   getAdminSummary(): Promise<AdminSummary> {

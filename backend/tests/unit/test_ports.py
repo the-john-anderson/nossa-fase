@@ -13,6 +13,7 @@ from app.domain import ports
 from app.infra.db.admin import PostgresAdminRepository
 from app.infra.db.admin_login import PostgresAdminLoginRepository
 from app.infra.db.buyers import PostgresBuyerRepository
+from app.infra.db.guests import PostgresGuestRepository
 from app.infra.db.mural import PostgresMuralRepository
 from app.infra.db.orders import PostgresOrderRepository, PostgresPaymentEventTransaction
 from app.infra.db.outbox import PostgresEmailOutbox
@@ -22,7 +23,9 @@ from app.infra.email.services import MockEmailService, ResendEmailService
 from app.infra.notifier import InProcessNotifier
 from app.infra.payments.asaas import AsaasPaymentGateway
 from app.infra.payments.mock import MockPaymentGateway
+from app.infra.qrcode import SegnoQrCodeRenderer
 from app.infra.security.rate_limit import SlidingWindowCardBrake
+from app.infra.spreadsheets import GuestSpreadsheetCodec
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -39,6 +42,9 @@ ADAPTERS: Final[list[tuple[type, type]]] = [
     (ports.AdminRepository, PostgresAdminRepository),
     (ports.AdminLoginRepository, PostgresAdminLoginRepository),
     (ports.BuyerRepository, PostgresBuyerRepository),
+    (ports.GuestRepository, PostgresGuestRepository),
+    (ports.SpreadsheetCodec, GuestSpreadsheetCodec),
+    (ports.QrCodeRenderer, SegnoQrCodeRenderer),
     (ports.EmailOutbox, PostgresEmailOutbox),
     (ports.OrderNotifier, InProcessNotifier),
     (ports.Wakeable, EmailOutboxWorker),
