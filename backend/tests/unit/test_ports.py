@@ -18,6 +18,7 @@ from app.infra.db.mural import PostgresMuralRepository
 from app.infra.db.orders import PostgresOrderRepository, PostgresPaymentEventTransaction
 from app.infra.db.outbox import PostgresEmailOutbox
 from app.infra.db.refunds import PostgresRefundRepository
+from app.infra.db.whatsapp import PostgresWhatsAppRepository
 from app.infra.email.composer import ThemedEmailComposer
 from app.infra.email.services import MockEmailService, ResendEmailService
 from app.infra.notifier import InProcessNotifier
@@ -26,6 +27,8 @@ from app.infra.payments.mock import MockPaymentGateway
 from app.infra.qrcode import SegnoQrCodeRenderer
 from app.infra.security.rate_limit import SlidingWindowCardBrake
 from app.infra.spreadsheets import GuestSpreadsheetCodec
+from app.infra.whatsapp.meta import MetaWhatsAppGateway
+from app.infra.whatsapp.mock import MockWhatsAppGateway
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -45,6 +48,9 @@ ADAPTERS: Final[list[tuple[type, type]]] = [
     (ports.GuestRepository, PostgresGuestRepository),
     (ports.SpreadsheetCodec, GuestSpreadsheetCodec),
     (ports.QrCodeRenderer, SegnoQrCodeRenderer),
+    (ports.WhatsAppGateway, MetaWhatsAppGateway),
+    (ports.WhatsAppGateway, MockWhatsAppGateway),
+    (ports.WhatsAppRepository, PostgresWhatsAppRepository),
     (ports.EmailOutbox, PostgresEmailOutbox),
     (ports.OrderNotifier, InProcessNotifier),
     (ports.Wakeable, EmailOutboxWorker),

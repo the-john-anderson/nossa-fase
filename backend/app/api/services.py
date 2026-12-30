@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from starlette.datastructures import Headers
 
 from app.domain.models import Catalog, PaymentCapabilities, PaymentEvent
+from app.domain.whatsapp import WhatsAppWebhookPayload
 
 if TYPE_CHECKING:
     from contextlib import AbstractAsyncContextManager
@@ -25,10 +26,12 @@ if TYPE_CHECKING:
     from app.application.orders import OrderQueries
     from app.application.payment_events import PaymentEventService
     from app.application.refunds import RefundService
+    from app.application.whatsapp import WhatsAppService
     from app.infra.security.rate_limit import ClientLimiter
 
 type ClientIpResolver = Callable[[str | None, Headers], str]
 type WebhookParser = Callable[[bytes], PaymentEvent]
+type WhatsAppWebhookParser = Callable[[bytes], WhatsAppWebhookPayload]
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,6 +42,8 @@ class ApiOptions:
     max_body_bytes: int
     max_import_bytes: int
     webhook_token: SecretStr
+    whatsapp_app_secret: SecretStr | None = None
+    whatsapp_verify_token: SecretStr | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,7 +75,9 @@ class Services:
     buyers: BuyerService
     guests: GuestService
     invite: InviteService
+    whatsapp: WhatsAppService
     parse_webhook: WebhookParser
+    parse_whatsapp_webhook: WhatsAppWebhookParser
     resolve_client_ip: ClientIpResolver
     rate_limits: RateLimits
     is_ready: Callable[[], Awaitable[bool]]

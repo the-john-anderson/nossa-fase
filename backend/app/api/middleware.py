@@ -32,7 +32,7 @@ _LOGIN_VERIFY_PATH: Final = "/api/admin/auth/verify-code"
 _INVITE_ENTER_PATH: Final = "/api/invite/enter"
 # O webhook tem token próprio e não pode perder eventos: quem o inunda sem o token para no limite do nginx. O outro
 # não faz nada além de responder. Já o /api/ready consulta o banco, então conta como qualquer rota.
-_UNLIMITED_PATHS: Final = frozenset({"/api/webhooks/asaas", "/api/health"})
+_UNLIMITED_PATHS: Final = frozenset({"/api/webhooks/asaas", "/api/webhooks/whatsapp", "/api/health"})
 
 
 class RequestContextMiddleware:

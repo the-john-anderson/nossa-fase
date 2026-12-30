@@ -197,6 +197,12 @@ class Settings(BaseSettings):
     admin_auth_mode: Literal["dev", "otp"] = "dev"
     planner_emails: Annotated[tuple[Email, ...], NoDecode, BeforeValidator(_split_commas)] = ()
 
+    whatsapp_provider: Literal["mock", "meta"] = "mock"
+    meta_wa_token: HeaderSecret | None = None
+    meta_wa_phone_id: Annotated[str | None, StringConstraints(pattern=r"^[0-9]{4,32}$")] = None
+    meta_wa_app_secret: HeaderSecret | None = None
+    meta_wa_verify_token: HeaderSecret | None = None
+
     idempotency_secret: SecretStr = Field(default_factory=_random_secret)
     cookie_secure: bool = False
     trusted_proxies: Annotated[tuple[Network, ...], NoDecode, BeforeValidator(_parse_networks)] = ()
@@ -233,7 +239,12 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _check_combinations(self) -> Self:
-        problems = [*self._payment_problems(), *self._email_problems(), *self._admin_problems()]
+        problems = [
+            *self._payment_problems(),
+            *self._email_problems(),
+            *self._admin_problems(),
+            *self._whatsapp_problems(),
+        ]
         if self.db_pool_min_size > self.db_pool_max_size:
             problems.append("DB_POOL_MIN_SIZE não pode passar de DB_POOL_MAX_SIZE")
         if _is_short(self.asaas_webhook_token, _MIN_SECRET_LENGTH):
@@ -265,6 +276,20 @@ class Settings(BaseSettings):
             problems.append("o mesmo e-mail não pode estar em COUPLE_EMAILS e PLANNER_EMAILS")
         if self.admin_auth_mode == "otp" and not (couple or planner):
             problems.append("ADMIN_AUTH_MODE=otp exige COUPLE_EMAILS ou PLANNER_EMAILS")
+        return problems
+
+    def _whatsapp_problems(self) -> list[str]:
+        if self.whatsapp_provider != "meta":
+            return []
+        problems: list[str] = []
+        if _is_short(self.meta_wa_token, _MIN_API_KEY_LENGTH):
+            problems.append("WHATSAPP_PROVIDER=meta exige META_WA_TOKEN")
+        if not self.meta_wa_phone_id:
+            problems.append("WHATSAPP_PROVIDER=meta exige META_WA_PHONE_ID")
+        if _is_short(self.meta_wa_app_secret, _MIN_API_KEY_LENGTH):
+            problems.append("WHATSAPP_PROVIDER=meta exige META_WA_APP_SECRET")
+        if _is_short(self.meta_wa_verify_token, _MIN_API_KEY_LENGTH):
+            problems.append("WHATSAPP_PROVIDER=meta exige META_WA_VERIFY_TOKEN")
         return problems
 
     def _production_problems(self) -> list[str]:

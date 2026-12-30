@@ -147,6 +147,19 @@ export const SERVICE_ROWS: readonly LegalRow[] = [
     ],
   },
   {
+    title: 'Meta (WhatsApp Cloud API)',
+    note: 'Envio de convites, lembretes de presença e QR Code pelo WhatsApp',
+    cells: [
+      [
+        'Recebe o número de telefone, o nome do convidado e o link individual do convite para enviar convites, lembretes de confirmação, o QR Code da véspera e avisos ao chefe da família.',
+        'Devolve ao site apenas a situação de entrega e solicitações de descadastro (palavra-chave PARAR).',
+      ],
+      [
+        'Estados Unidos e infraestrutura global da Meta. Você pode interromper os envios automáticos a qualquer momento respondendo PARAR no WhatsApp.',
+      ],
+    ],
+  },
+  {
     title: 'Cloudflare',
     note: 'Entrega e proteção do site',
     cells: [

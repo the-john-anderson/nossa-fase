@@ -66,6 +66,14 @@ if TYPE_CHECKING:
         UnconfirmedOrder,
         UpdateBuyer,
     )
+    from app.domain.whatsapp import (
+        NewWhatsAppMessage,
+        WhatsAppMessage,
+        WhatsAppMessageCursor,
+        WhatsAppMessageStatus,
+        WhatsAppSendRequest,
+        WhatsAppSendResult,
+    )
 
 
 class PaymentGateway(Protocol):
@@ -502,3 +510,33 @@ class QrCodeRenderer(Protocol):
     def render_png(self, payload: str) -> bytes: ...
 
     def render_svg(self, payload: str) -> bytes: ...
+
+
+class WhatsAppGateway(Protocol):
+    async def send_template(self, request: WhatsAppSendRequest) -> WhatsAppSendResult:
+        """Envia o template pela Meta Cloud API ou levanta `WhatsAppDeliveryError`."""
+        ...
+
+
+class WhatsAppRepository(Protocol):
+    async def record_message(self, message: NewWhatsAppMessage) -> None: ...
+
+    async def update_status_by_meta_id(
+        self,
+        meta_message_id: str,
+        *,
+        status: WhatsAppMessageStatus,
+        error_detail: str | None,
+        at: datetime,
+    ) -> bool: ...
+
+    async def list_messages(
+        self,
+        *,
+        before: WhatsAppMessageCursor | None,
+        limit: int,
+        family_id: GuestFamilyId | None = None,
+        status: WhatsAppMessageStatus | None = None,
+    ) -> tuple[WhatsAppMessage, ...]: ...
+
+    async def mark_opt_out_by_phone(self, phones: Sequence[str], *, at: datetime) -> int: ...

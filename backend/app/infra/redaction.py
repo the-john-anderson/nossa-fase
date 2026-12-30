@@ -40,6 +40,8 @@ _SENSITIVE_KEYS: Final = (
     "qrtoken",
     "dietary",
     "internalnotes",
+    "hubverifytoken",
+    "xhubsignature",
 )
 _SAFE_KEYS: Final = frozenset({"emailid"})
 
@@ -59,7 +61,7 @@ _SECRETS: Final = re.compile(
     # JWT. Só começa no início de um trecho: recomeçar a cada "eyJ" custaria o quadrado do tamanho do texto.
     r"|(?<![\w-])(?=[\w-]*?eyJ)[\w-]++\.[\w-]++\.[\w-]*+"
     r"|(?i:\bbearer\s+)[\w.~+/=-]+"
-    r"|(?i:\b(?:order_token|nossafase_admin_session|nossafase_admin_login|nossafase_guest_session|access_token|asaas-access-token|authorization)\b[\"']?\s*[=:]\s*[\"']?)[^\s\"',;]+",
+    r"|(?i:\b(?:order_token|nossafase_admin_session|nossafase_admin_login|nossafase_guest_session|access_token|asaas-access-token|x-hub-signature-256|hub\.verify_token|authorization)\b[\"']?\s*[=:]\s*[\"']?)[^\s\"',;&]+",
     re.ASCII,
 )
 

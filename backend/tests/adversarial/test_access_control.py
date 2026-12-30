@@ -98,6 +98,7 @@ _PLANNER_ALLOWED_PREFIXES = (
     "/api/admin/event-settings",
     "/api/admin/rsvp-rounds",
     "/api/admin/guests",
+    "/api/admin/whatsapp",
 )
 
 
@@ -166,12 +167,13 @@ async def test_planner_is_forbidden_from_couple_only_routes(client: httpx.AsyncC
             response = await client.request(method, target, headers=PLANNER_COOKIE, content=b"{")
             _ = assert_problem(response, 403, "forbidden")
 
-    # A cerimonialista acessa as rotas de convidados, rodadas e configurações.
+    # A cerimonialista acessa as rotas de convidados, rodadas, configurações e WhatsApp.
     for path in (
         "/api/admin/event-settings",
         "/api/admin/rsvp-rounds",
         "/api/admin/guests/summary",
         "/api/admin/guests/families",
+        "/api/admin/whatsapp/messages",
     ):
         allowed = await client.get(path, headers=PLANNER_COOKIE)
         assert allowed.status_code == 200, (path, allowed.text)
@@ -209,3 +211,16 @@ async def test_webhook_refuses_before_reading_the_event(
         response = await client.post("/api/webhooks/asaas", content=body, headers=headers)
         _ = assert_problem(response, 401, "unauthorized")
     assert world.signals.notified == []
+
+
+@pytest.mark.parametrize("signature", [None, "", "sha256=0000", "md5=abcd"])
+async def test_whatsapp_webhook_refuses_before_reading_body(client: httpx.AsyncClient, signature: str | None) -> None:
+    headers = {} if signature is None else {"X-Hub-Signature-256": signature}
+    for body in ('{"object":"whatsapp_business_account"}', "lixo"):
+        response = await client.post("/api/webhooks/whatsapp", content=body, headers=headers)
+        _ = assert_problem(response, 401, "unauthorized")
+    bad_verify = await client.get(
+        "/api/webhooks/whatsapp",
+        params={"hub.mode": "subscribe", "hub.verify_token": "errado", "hub.challenge": "abc123"},
+    )
+    _ = assert_problem(bad_verify, 401, "unauthorized")

@@ -248,9 +248,15 @@ ignore_names = [
     "waze_url",
     "whatsapp_phone",
     "whatsapp_url",
+    # Campos dos resultados de disparo de WhatsApp lidos apenas na serialização JSON.
+    "skipped_declined",
+    "skipped_no_phone",
+    "skipped_opt_out",
+    "targeted",
     # Valores de enum que chegam pelo banco, pelo JSON do evento ou pelo ambiente.
     "BRIDE",
     "BRIDESMAIDS",
+    "CONVITE_INICIAL",
     "GROOM",
     "GROOMSMEN",
     "TEST",

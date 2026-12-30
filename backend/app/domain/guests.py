@@ -124,8 +124,8 @@ def _format_decimal(value: Decimal) -> str:
 GuestLabel = Annotated[str, StringConstraints(max_length=200), AfterValidator(_normalize_label)]
 ShortLabel = Annotated[str, StringConstraints(max_length=120), AfterValidator(_normalize_short_label)]
 InviteCode = Annotated[str, StringConstraints(max_length=32), AfterValidator(_normalize_invite_code)]
-InternalNotes = Annotated[str | None, AfterValidator(_normalize_notes)]
-DietaryNotes = Annotated[str | None, AfterValidator(_normalize_dietary)]
+InternalNotes = Annotated[Annotated[str, StringConstraints(max_length=1000)] | None, AfterValidator(_normalize_notes)]
+DietaryNotes = Annotated[Annotated[str, StringConstraints(max_length=300)] | None, AfterValidator(_normalize_dietary)]
 SlotWeight = Annotated[
     Decimal,
     BeforeValidator(_parse_weight),

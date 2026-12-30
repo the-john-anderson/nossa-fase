@@ -13,6 +13,7 @@ import { AdminProblem } from './admin-problem';
 import { AdminRefundsView } from './admin-refunds';
 import { AdminSummaryView } from './admin-summary';
 import { AdminSummaryState } from './admin-summary-state';
+import { AdminWhatsApp } from './admin-whatsapp';
 
 const COUPLE_VIEWS = [
   { id: 'summary', label: 'Resumo' },
@@ -21,9 +22,13 @@ const COUPLE_VIEWS = [
   { id: 'mural', label: 'Mural' },
   { id: 'buyers', label: 'Compradores' },
   { id: 'guests', label: 'Convidados' },
+  { id: 'whatsapp', label: 'WhatsApp' },
 ] as const;
 
-const PLANNER_VIEWS = [{ id: 'guests', label: 'Convidados' }] as const;
+const PLANNER_VIEWS = [
+  { id: 'guests', label: 'Convidados' },
+  { id: 'whatsapp', label: 'WhatsApp' },
+] as const;
 
 type ViewId = (typeof COUPLE_VIEWS)[number]['id'];
 
@@ -38,6 +43,7 @@ type ViewId = (typeof COUPLE_VIEWS)[number]['id'];
     AdminProblem,
     AdminRefundsView,
     AdminSummaryView,
+    AdminWhatsApp,
     Button,
     Chip,
   ],
@@ -126,6 +132,9 @@ type ViewId = (typeof COUPLE_VIEWS)[number]['id'];
           }
           @case ('guests') {
             <app-admin-guests />
+          }
+          @case ('whatsapp') {
+            <app-admin-whatsapp />
           }
         }
       }
