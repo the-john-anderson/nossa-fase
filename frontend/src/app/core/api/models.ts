@@ -36,6 +36,8 @@ const calendarDate = matching(/^\d{4}-\d{2}-\d{2}$/, 'data AAAA-MM-DD');
 const slug = matching(/^[a-z\d]+(?:-[a-z\d]+)*$/, 'slug');
 
 export const ORDER_STATUSES = ['pending', 'paid', 'declined', 'expired', 'refunded'] as const;
+/** De onde veio o pedido: da lojinha ou do Quadro dos Apoiadores (`/quadro`). */
+export const ORDER_ORIGINS = ['shop', 'quadro'] as const;
 export const PAYMENT_METHODS = [
   'pix',
   'credit_card',
@@ -77,6 +79,7 @@ export const BUYER_STATUS_FILTERS = ['paid', 'unpaid'] as const;
 
 export type RefundReason = (typeof REFUND_REASONS)[number];
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
+export type OrderOrigin = (typeof ORDER_ORIGINS)[number];
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 export type PixAutoAuthStatus = (typeof PIX_AUTO_AUTH_STATUSES)[number];
 export type InstallmentStatus = (typeof INSTALLMENT_STATUSES)[number];
@@ -176,6 +179,9 @@ export const orderStatusDecoder = object({ status: oneOf(ORDER_STATUSES) });
 export const orderViewDecoder = object({
   id: uuid,
   status: oneOf(ORDER_STATUSES),
+  origin: oneOf(ORDER_ORIGINS),
+  /** O texto do convidado para o quadro. Nulo na lojinha e em quem deixou em branco. */
+  frame_name: nullable(string),
   total: money,
   gifts_total: money,
   immortal_total: money,
@@ -234,6 +240,9 @@ export const adminSummaryDecoder = object({
 export const adminOrderDecoder = object({
   id: uuid,
   status: oneOf(ORDER_STATUSES),
+  origin: oneOf(ORDER_ORIGINS),
+  /** Some junto com os outros dados pessoais. */
+  frame_name: nullable(string),
   /** Sem recado, ou com recado sem apelido. */
   nickname: nullable(string),
   /** Nome e e-mail somem quando os dados do pedido são anonimizados. */
@@ -407,6 +416,19 @@ export interface OrderRequest {
   readonly payer: PayerRequest;
   readonly payment: PaymentRequest;
 }
+
+/** Corpo de `POST /api/orders/quadro`: um valor livre, sem itens nem recado. */
+export interface QuadroOrderRequest {
+  readonly amount: Cents;
+  /** Nulo se o convidado deixou em branco. */
+  readonly frame_name: string | null;
+  readonly privacy_version: string;
+  readonly payer: PayerRequest;
+  readonly payment: QuadroPaymentRequest;
+}
+
+/** O quadro aceita só Pix e um cartão de crédito. */
+export type QuadroPaymentRequest = { readonly method: 'pix' } | CreditCardRequest;
 
 export interface RefundRequest {
   readonly order_id: string;

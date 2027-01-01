@@ -14,7 +14,7 @@ from app.api.application import create_app
 from app.composition import build_services
 from app.infra.config import Settings
 from tests.adversarial.production import Production, running_production
-from tests.adversarial.support import assert_problem, order_id_of, order_token_of
+from tests.adversarial.support import QUADRO, SHOP, Door, assert_problem, both_doors, order_id_of, order_token_of
 from tests.factories import pix_payload
 from tests.live_server import live_server
 
@@ -31,11 +31,11 @@ type Headers = list[tuple[str, str]]
 type Address = tuple[str, int]
 
 
-async def _codes(shop: Production, attempts: list[Headers]) -> list[int]:
+async def _codes(shop: Production, door: Door, attempts: list[Headers]) -> list[int]:
     return [
         (
             await shop.client.post(
-                "/api/orders", json=pix_payload(), headers=[*headers, ("Idempotency-Key", str(uuid4()))]
+                door.path, json=door.payload(), headers=[*headers, ("Idempotency-Key", str(uuid4()))]
             )
         ).status_code
         for headers in attempts
@@ -43,17 +43,19 @@ async def _codes(shop: Production, attempts: list[Headers]) -> list[int]:
 
 
 @pytest.mark.anyio
-async def test_a_direct_visitor_cannot_choose_the_address(database_url: SecretStr) -> None:
+@both_doors
+async def test_a_direct_visitor_cannot_choose_the_address(database_url: SecretStr, door: Door) -> None:
     spoofed: list[Headers] = [
         [("CF-Connecting-IP", f"203.0.113.{turn}"), ("X-Forwarded-For", f"203.0.113.{turn}")] for turn in range(5)
     ]
     async with running_production(database_url, peer="192.0.2.66", rate_limit_orders=LIMIT) as shop:
-        assert await _codes(shop, spoofed) == [201] * LIMIT + [429] * 2
+        assert await _codes(shop, door, spoofed) == [201] * LIMIT + [429] * 2
 
 
 @pytest.mark.anyio
+@both_doors
 @pytest.mark.parametrize("name", ["cloudflare", "sem Cloudflare", "cabeçalho repetido", "vizinhos IPv6"])
-async def test_a_guest_behind_the_proxy_cannot_escape_the_limit(database_url: SecretStr, name: str) -> None:
+async def test_a_guest_behind_the_proxy_cannot_escape_the_limit(database_url: SecretStr, door: Door, name: str) -> None:
     attempts: dict[str, list[Headers]] = {
         "cloudflare": [[("CF-Connecting-IP", GUEST), ("X-Forwarded-For", f"203.0.113.{turn}")] for turn in range(5)],
         "sem Cloudflare": [[("X-Forwarded-For", f"203.0.113.{turn}, {GUEST}")] for turn in range(5)],
@@ -63,30 +65,70 @@ async def test_a_guest_behind_the_proxy_cannot_escape_the_limit(database_url: Se
         "vizinhos IPv6": [[("CF-Connecting-IP", str(ip_address("2001:db8::") + turn))] for turn in range(5)],
     }
     async with running_production(database_url, rate_limit_orders=LIMIT) as shop:
-        assert await _codes(shop, attempts[name]) == [201] * LIMIT + [429] * 2
+        assert await _codes(shop, door, attempts[name]) == [201] * LIMIT + [429] * 2
         # Quem vem de outro endereço não paga pelo abuso.
-        assert await _codes(shop, [[("CF-Connecting-IP", "198.51.100.8")]]) == [201]
+        assert await _codes(shop, door, [[("CF-Connecting-IP", "198.51.100.8")]]) == [201]
 
 
 @pytest.mark.anyio
-async def test_another_spelling_of_the_path_has_the_same_limit(database_url: SecretStr) -> None:
+@pytest.mark.parametrize(("first", "then"), [(SHOP, QUADRO), (QUADRO, SHOP)], ids=["no quadro", "na lojinha"])
+async def test_the_shop_and_the_quadro_spend_the_same_limit(database_url: SecretStr, first: Door, then: Door) -> None:
+    """Com um contador para cada um, quem testa cartões teria o dobro de tentativas."""
+    guest: Headers = [("CF-Connecting-IP", GUEST)]
+    neighbor: Headers = [("CF-Connecting-IP", "198.51.100.8")]
+    async with running_production(database_url, rate_limit_orders=LIMIT) as shop:
+        assert await _codes(shop, first, [guest] * (LIMIT - 1)) == [201] * (LIMIT - 1)
+        assert await _codes(shop, then, [guest] * 2) == [201, 429]
+        assert await _codes(shop, first, [guest]) == [429]
+        assert shop.charges() == LIMIT
+        assert await _codes(shop, then, [neighbor]) + await _codes(shop, first, [neighbor]) == [201] * 2
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("door", "same", "other"),
+    [
+        (
+            SHOP,
+            ("/api/%6Frders", "/%61pi/orders", "/api/order%73", "/api/%6F%72ders"),
+            ("/api/orders/", "/api//orders", "/API/orders"),
+        ),
+        (
+            QUADRO,
+            ("/api/orders/%71uadro", "/api/orders%2Fquadro", "/%61pi/orders/quadr%6F", "/api%2Forders%2F%71uadro"),
+            ("/api/orders/quadro/", "/api/orders%2Fquadro%2F", "/api//orders/quadro", "/API/orders/quadro"),
+        ),
+    ],
+    ids=["lojinha", "quadro"],
+)
+async def test_another_spelling_of_the_path_has_the_same_limit(
+    database_url: SecretStr, door: Door, same: tuple[str, ...], other: tuple[str, ...]
+) -> None:
     async with running_production(database_url, rate_limit_orders=LIMIT) as shop:
         codes = [
-            (await shop.client.post(path, json=pix_payload(), headers={"Idempotency-Key": str(uuid4())})).status_code
-            for path in ("/api/%6Frders", "/%61pi/orders", "/api/order%73", "/api/%6F%72ders")
+            (await shop.client.post(path, json=door.payload(), headers={"Idempotency-Key": str(uuid4())})).status_code
+            for path in same
         ]
         assert codes == [201] * LIMIT + [429]
-        for path in ("/api/orders/", "/api//orders", "/API/orders"):
-            _ = assert_problem(await shop.client.post(path, json=pix_payload()), 404, "not-found")
+        for path in other:
+            _ = assert_problem(await shop.client.post(path, json=door.payload()), 404, "not-found")
 
 
 @pytest.mark.anyio
-async def test_failed_attempts_also_count(database_url: SecretStr) -> None:
+@pytest.mark.parametrize(
+    ("door", "field", "refused", "slug"),
+    [(SHOP, "lines", [], "validation"), (QUADRO, "amount", "4.99", "below-floor")],
+    ids=["lojinha", "quadro"],
+)
+async def test_failed_attempts_also_count(
+    database_url: SecretStr, door: Door, field: str, refused: object, slug: str
+) -> None:
     """Testar cartões roubados é justamente mandar pedidos que falham."""
     async with running_production(database_url, rate_limit_orders=LIMIT) as shop:
         for _ in range(LIMIT):
-            _ = assert_problem(await shop.order(lines=[]), 422, "validation")
-        blocked = await shop.order()
+            failed = await door.submit(shop.client, key=str(uuid4()), **{field: refused})
+            _ = assert_problem(failed, 422, slug)
+        blocked = await door.submit(shop.client)
         _ = assert_problem(blocked, 429, "rate-limited")
         assert int(blocked.headers["retry-after"]) > 0
 
@@ -150,11 +192,12 @@ def test_dropped_streams_give_their_places_back(address: Address) -> None:
         time.sleep(0.05)
 
 
-def test_an_endless_upload_is_cut_early(address: Address) -> None:
+@both_doors
+def test_an_endless_upload_is_cut_early(address: Address, door: Door) -> None:
     """O corpo não declara tamanho e nunca termina: a recusa vem assim que passa do limite."""
     with _connect(address) as connection:
         connection.sendall(
-            b"POST /api/orders HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n"
+            f"POST {door.path} HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n".encode()
             + f"Idempotency-Key: {uuid4()}\r\nTransfer-Encoding: chunked\r\n\r\n".encode()
         )
         for _ in range(5):

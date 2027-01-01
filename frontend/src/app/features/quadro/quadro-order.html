@@ -1,0 +1,125 @@
+<section class="page order" aria-labelledby="order-title">
+  @if (order(); as current) {
+    @if (current.status === 'paid') {
+      <app-quadro-celebration [order]="current" [fresh]="fresh()" />
+    } @else if (current.status === 'pending') {
+      <div class="payment-surface sheet" data-testid="order-pending">
+        <header>
+          <h1 id="order-title" #title tabindex="-1">
+            {{
+              current.method === 'pix'
+                ? 'Aguardando pagamento via Pix'
+                : 'Processando pagamento no cartão'
+            }}
+          </h1>
+          <p class="secure">
+            <app-pay-icon name="lock" />
+            <span>Processado via Asaas • Atualização automática</span>
+          </p>
+        </header>
+
+        <div class="progress">
+          <div class="track" role="progressbar" aria-label="Aguardando a confirmação"></div>
+          <p role="status" [class.trouble]="error()">
+            {{
+              error()
+                ? 'Não foi possível consultar o pagamento agora. Tentaremos novamente em instantes.'
+                : current.method === 'pix'
+                  ? 'Aguardando a confirmação do Pix pelo banco.'
+                  : 'Aguardando a confirmação da operadora do cartão.'
+            }}
+          </p>
+        </div>
+
+        @if (current.pix; as pix) {
+          <app-pix-payment [pix]="pix" [total]="current.total" />
+        } @else if (current.method === 'pix') {
+          <div class="no-code" role="status">
+            @if (codeIsLate()) {
+              <p>
+                O código Pix está demorando mais do que o normal. Sem o código não é possível pagar
+                este pedido, então nada foi cobrado. Aguarde nesta página ou volte ao quadro para
+                gerar um novo código.
+              </p>
+              <button pmButton type="button" variant="outlined" (click)="startOver()">
+                Voltar ao quadro
+              </button>
+            } @else {
+              <p>O código Pix está sendo gerado e aparecerá aqui em instantes.</p>
+            }
+          </div>
+        } @else {
+          <p>
+            A confirmação costuma levar alguns segundos e pode chegar a alguns minutos. Mantenha
+            esta página aberta: ela mostra o resultado automaticamente. Não é necessário realizar um
+            novo pagamento.
+          </p>
+        }
+
+        @if (catalog.sandbox()) {
+          <div class="sandbox">
+            <p>Ambiente de teste: nenhuma cobrança real é feita.</p>
+            <button
+              pmButton
+              type="button"
+              variant="outlined"
+              [loading]="simulating()"
+              (click)="simulate(current.id)"
+            >
+              Simular pagamento
+            </button>
+            @if (simulateFailed()) {
+              <p role="alert">Não foi possível simular o pagamento. Tente novamente.</p>
+            }
+          </div>
+        }
+
+        <dl class="resume" data-testid="quadro-resume">
+          <div>
+            <dt>Valor</dt>
+            <dd>{{ current.total | brl }}</dd>
+          </div>
+          <div>
+            <dt>Nome no quadro</dt>
+            <dd>{{ current.frame_name ?? 'Sem nome personalizado' }}</dd>
+          </div>
+        </dl>
+      </div>
+    }
+  }
+
+  @if (ending(); as end) {
+    <div class="payment-surface sheet ending" data-testid="order-ending">
+      <app-pay-icon [name]="end.icon" />
+      <h1 id="order-title" #title tabindex="-1">{{ end.title }}</h1>
+      <p role="status">{{ end.text }}</p>
+      <a pmButton size="lg" routerLink="/quadro">Voltar ao quadro</a>
+    </div>
+  } @else if (!order()) {
+    <div class="payment-surface sheet" data-testid="order-loading">
+      <h1 id="order-title">Acompanhamento do pedido</h1>
+      @if (closed() && error()) {
+        <div class="no-code">
+          <p role="alert">
+            Não foi possível carregar o pedido. Se você já pagou, não pague novamente: o recibo é
+            enviado por e-mail quando o pagamento é confirmado.
+          </p>
+          <button pmButton type="button" variant="outlined" (click)="retry()">
+            Tentar novamente
+          </button>
+        </div>
+      } @else {
+        <div class="progress">
+          <div class="track" role="progressbar" aria-label="Consultando o pedido"></div>
+          <p role="status" [class.trouble]="error()">
+            {{
+              error()
+                ? 'Não foi possível consultar o pedido agora. Tentaremos novamente em instantes.'
+                : 'Consultando o pedido.'
+            }}
+          </p>
+        </div>
+      }
+    </div>
+  }
+</section>

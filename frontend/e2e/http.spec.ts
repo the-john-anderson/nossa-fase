@@ -3,17 +3,28 @@ import { createHash } from 'node:crypto';
 import { type APIResponse, expect, test } from '@playwright/test';
 
 import { PRIVACY_VERSION } from '../src/app/core/legal/legal';
+import { openQuadro } from './support';
 
-/** Superfície HTTP como o convidado a recebe, já depois do nginx: cabeçalhos, CORS e cookies. */
+/** As únicas páginas que os buscadores podem mostrar. */
+const PUBLIC = ['/quadro', '/quadro/pedido/0198a5b2-1111-7000-8000-000000000001'];
+/** Superfície HTTP como o convidado a recebe, já depois do nginx: cabeçalhos, buscadores, CORS e cookies. */
 const PAGES = [
   '/',
   '/lojinha',
   '/mural',
   '/mochila',
+  ...PUBLIC,
   '/privacidade',
   '/termos',
   '/devolucao',
   '/nao-existe',
+];
+/** O painel dos noivos e o pedido de um convidado: também ficam fora dos buscadores. */
+const PRIVATE = ['/admin', '/pedido/0198a5b2-1111-7000-8000-000000000001'];
+/** Caminhos quebrados sob /quadro/pedido/: caem no shell com noindex, não em quadro.csr.html. */
+const NOT_INDEXED_QUADRO = [
+  '/quadro/pedido/',
+  '/quadro/pedido/0198a5b2-1111-7000-8000-000000000001/extra',
 ];
 const API = ['/api/catalog', '/api/mural', '/api/nao-existe'];
 const ASSETS = ['/assets/og-image.png', '/favicon.svg'];
@@ -34,6 +45,13 @@ const ORDER = {
     phone: '11999998888',
   },
   payment: { method: 'pix' },
+};
+const QUADRO_ORDER = {
+  amount: '30.00',
+  frame_name: null,
+  privacy_version: PRIVACY_VERSION,
+  payer: ORDER.payer,
+  payment: ORDER.payment,
 };
 
 const FIXED_HEADERS = {
@@ -56,6 +74,19 @@ function contentSecurityPolicy(response: APIResponse): ReadonlyMap<string, reado
 
 function corsHeaders(response: APIResponse): readonly string[] {
   return Object.keys(response.headers()).filter((name) => name.startsWith('access-control-'));
+}
+
+/** Lê o robots.txt como os buscadores (RFC 9309): vale a regra mais longa e, no empate, a que libera. */
+function robotsRules(text: string): (path: string) => boolean {
+  const rules = [...text.matchAll(/^(Allow|Disallow):[ \t]*(\S+)/gm)].map(
+    ([, kind, pattern = '']) => ({
+      allows: kind === 'Allow',
+      length: pattern.length,
+      matches: new RegExp(`^${pattern.replace(/[.+?^{}()|[\]\\]/g, '\\$&').replaceAll('*', '.*')}`),
+    }),
+  );
+  rules.sort((a, b) => b.length - a.length || Number(b.allows) - Number(a.allows));
+  return (path) => rules.find(({ matches }) => matches.test(path))?.allows ?? true;
 }
 
 for (const path of [...PAGES, ...API, ...ASSETS]) {
@@ -117,6 +148,56 @@ for (const path of PAGES) {
   });
 }
 
+for (const path of [...PAGES, ...PRIVATE, ...NOT_INDEXED_QUADRO]) {
+  const isPublic = PUBLIC.includes(path);
+  test(`${path} ${isPublic ? 'pode' : 'não pode'} aparecer em buscadores, e o HTML já diz isso`, async ({
+    request,
+  }) => {
+    const html = await (await request.get(path)).text();
+    const robots = [...html.matchAll(/<meta\b[^>]*\bname="robots"[^>]*>/g)].map(
+      ([tag]) => /\bcontent="([^"]*)"/.exec(tag)?.[1],
+    );
+    expect(robots).toEqual([isPublic ? 'index, follow' : 'noindex, nofollow']);
+  });
+}
+
+test('o robots.txt libera só o quadro e o que ele precisa para aparecer', async ({
+  page,
+  request,
+}) => {
+  const robots = await request.get('/robots.txt');
+  expect(robots.status()).toBe(200);
+  expect(robots.headers()['content-type']).toContain('text/plain');
+  const text = await robots.text();
+  expect(text.match(/^User-agent:.*$/gm)).toEqual(['User-agent: *']);
+  const isAllowed = robotsRules(text);
+
+  const loaded: string[] = [];
+  page.on('request', (sent) => loaded.push(new URL(sent.url()).pathname));
+  await openQuadro(page);
+  await page.evaluate(() => document.fonts.ready);
+  // Sem o catálogo a página se desenha igual, só não diz em quantas vezes o cartão divide.
+  const files = loaded.filter((path) => path !== '/api/catalog');
+  for (const kind of [/\.js$/, /\.css$/, /\.woff2$/]) {
+    expect(files.filter((path) => kind.test(path))).not.toEqual([]);
+  }
+  expect([...PUBLIC, ...files, '/assets/og-image.png'].filter((path) => !isAllowed(path))).toEqual(
+    [],
+  );
+  const guests = PAGES.filter((path) => !PUBLIC.includes(path));
+  expect([...guests, ...PRIVATE, ...API].filter(isAllowed)).toEqual([]);
+});
+
+test('o link do quadro tem a prévia dele, já no HTML', async ({ request, baseURL }) => {
+  const html = await (await request.get('/quadro')).text();
+  const content = (name: string): string | undefined =>
+    new RegExp(`<meta (?:property|name)="${name}" content="([^"]*)"`).exec(html)?.[1];
+  expect(content('og:title')).toBe('Quadro dos Apoiadores | John &amp; Laila');
+  expect(content('og:description')).toContain('no quadro da casa dos dois');
+  expect(content('og:url')).toBe(new URL('/quadro', baseURL).href);
+  expect(content('og:image')).toBe(new URL('/assets/og-image.png', baseURL).href);
+});
+
 test('outro site não consegue ler nem escrever na API', async ({ request }) => {
   for (const path of API) {
     const response = await request.get(path, { headers: { Origin: FOREIGN_ORIGIN } });
@@ -124,6 +205,7 @@ test('outro site não consegue ler nem escrever na API', async ({ request }) => 
   }
   for (const [method, path] of [
     ['POST', '/api/orders'],
+    ['POST', '/api/orders/quadro'],
     ['PATCH', '/api/admin/mural/0198a5b2-2222-7000-8000-000000000001'],
     ['DELETE', '/api/admin/orders/0198a5b2-1111-7000-8000-000000000001/personal-data'],
   ] as const) {
@@ -139,23 +221,32 @@ test('outro site não consegue ler nem escrever na API', async ({ request }) => 
   }
 });
 
-test('o único cookie do site é o do pedido, fechado para scripts e para outros sites', async ({
-  request,
-}) => {
-  const created = await request.post('/api/orders', {
-    headers: { 'Idempotency-Key': crypto.randomUUID() },
-    data: ORDER,
+for (const [path, order] of [
+  ['/api/orders', ORDER],
+  ['/api/orders/quadro', QUADRO_ORDER],
+] as const) {
+  test(`${path}: o único cookie do site é o do pedido, fechado para scripts e para outros sites`, async ({
+    request,
+  }) => {
+    const created = await request.post(path, {
+      headers: { 'Idempotency-Key': crypto.randomUUID() },
+      data: order,
+    });
+    expect(created.status()).toBe(201);
+    const { id } = (await created.json()) as { readonly id: string };
+    const cookies = created
+      .headersArray()
+      .filter(({ name }) => name.toLowerCase() === 'set-cookie');
+    expect(cookies).toHaveLength(1);
+    const attributes = (cookies[0]?.value ?? '')
+      .split(';')
+      .map((part) => part.trim().toLowerCase());
+    expect(attributes[0]).toMatch(/^order_token=.{32,}$/);
+    expect(attributes).toEqual(
+      expect.arrayContaining(['httponly', 'samesite=strict', `path=/api/orders/${id}`]),
+    );
   });
-  expect(created.status()).toBe(201);
-  const { id } = (await created.json()) as { readonly id: string };
-  const cookies = created.headersArray().filter(({ name }) => name.toLowerCase() === 'set-cookie');
-  expect(cookies).toHaveLength(1);
-  const attributes = (cookies[0]?.value ?? '').split(';').map((part) => part.trim().toLowerCase());
-  expect(attributes[0]).toMatch(/^order_token=.{32,}$/);
-  expect(attributes).toEqual(
-    expect.arrayContaining(['httponly', 'samesite=strict', `path=/api/orders/${id}`]),
-  );
-});
+}
 
 test('sem o cookie do pedido, ninguém lê o pedido de outra pessoa', async ({
   playwright,

@@ -29,13 +29,15 @@ AdminSessionId = NewType("AdminSessionId", UUID)
 BuyerId = NewType("BuyerId", UUID)
 
 # Versão vigente dos Termos de Uso e da Política de Privacidade. Muda junto com a do frontend (core/legal/legal.ts).
-PRIVACY_VERSION: Final = "2026-12-31"
+PRIVACY_VERSION: Final = "2027-01-01"
 # Assina o recado de quem não informou apelido. O nome civil do pagador nunca entra no lugar.
 ANONYMOUS_NICKNAME: Final = "Anônimo"
 # O Asaas aceita até 21 parcelas em Visa e Mastercard e até 12 nas outras bandeiras.
 MAX_INSTALLMENTS: Final = 21
 MAX_INSTALLMENTS_OTHER_BRANDS: Final = 12
 MAX_PIX_AUTOMATIC_INSTALLMENTS: Final = 12
+# O nome do quadro físico, contado depois da limpeza.
+FRAME_NAME_MAX_LENGTH: Final = 60
 # Teto do texto cru, antes da normalização; o limite real (280/40) é contado depois dela.
 _RAW_TEXT_MAX: Final = 2000
 _CATALOG_SIZE: Final = range(12, 33)
@@ -60,6 +62,13 @@ class OrderStatus(StrEnum):
 
 
 FINAL_STATUSES: Final = frozenset({OrderStatus.PAID, OrderStatus.DECLINED, OrderStatus.EXPIRED, OrderStatus.REFUNDED})
+
+
+class OrderOrigin(StrEnum):
+    """Por onde o presente entrou: a lojinha ou o Quadro dos Apoiadores, a página do dia da festa."""
+
+    SHOP = "shop"
+    QUADRO = "quadro"
 
 
 class PaymentMethod(StrEnum):
@@ -464,6 +473,33 @@ class PlaceOrder(DomainModel):
         return self.payment.installments if isinstance(self.payment, CardPayment | PixAutomaticPayment) else 1
 
 
+class PlaceQuadroOrder(DomainModel):
+    """Presente de valor livre: não tem itens, recado nem apelido, e por isso nunca vai para o mural."""
+
+    amount: Money
+    # Em branco vale como ausente. O limite de 60 é contado depois da limpeza (domain/frame_name.py).
+    frame_name: Annotated[str, StringConstraints(max_length=_RAW_TEXT_MAX)] | None = None
+    privacy_version: Annotated[str, StringConstraints(min_length=1, max_length=64)]
+    payer: Payer
+    payment: Annotated[PixPayment | CardPayment, Field(discriminator="method")]
+
+    @property
+    def method(self) -> PaymentMethod:
+        return PaymentMethod(self.payment.method)
+
+    @property
+    def installments(self) -> int:
+        return self.payment.installments if isinstance(self.payment, CardPayment) else 1
+
+    @property
+    def expected_total(self) -> Decimal:
+        """Quem escolhe o valor é o convidado, então o que a tela mostrou é sempre o que ele enviou."""
+        return self.amount
+
+
+type OrderCommand = PlaceOrder | PlaceQuadroOrder
+
+
 class AskRefund(DomainModel):
     order_id: UUID
     # O do pagamento: junto com o código do pedido, é o que identifica quem pede.
@@ -621,6 +657,9 @@ class Order(DomainModel):
     id: OrderId
     status: OrderStatus
     charge_state: ChargeState
+    origin: OrderOrigin
+    # Só nos pedidos do quadro, e só quando o convidado preencheu. O nome civil do pagador nunca entra no lugar.
+    frame_name: str | None
     nickname: str | None
     message: str | None
     immortal_tier: ImmortalTier

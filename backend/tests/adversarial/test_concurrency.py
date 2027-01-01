@@ -7,9 +7,11 @@ travado o pedido antes.
 import asyncio
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import TYPE_CHECKING, LiteralString
 from uuid import uuid4
 
+import httpx
 import pytest
 
 from app.domain.errors import StorageError
@@ -38,12 +40,21 @@ from app.infra.db.database import Database
 from app.infra.db.guests import PostgresGuestRepository
 from app.infra.db.order_rules import lock_order
 from app.infra.db.rows import fetch_all
-from tests.adversarial.support import ScriptedGateway, as_object, order_id_of, place, submit
+from tests.adversarial.support import (
+    QUADRO,
+    SHOP,
+    Door,
+    ScriptedGateway,
+    as_object,
+    both_doors,
+    order_id_of,
+    place,
+    submit,
+)
 from tests.conftest import WEBHOOK_TOKEN, World, build_world
 from tests.factories import (
     WITHOUT_MESSAGE,
     PaymentEventFactory,
-    PlaceOrderFactory,
     card_payment,
     order_with,
     pix_automatic_payment,
@@ -53,7 +64,6 @@ from tests.postgres import PostgresServer, query
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Coroutine
 
-    import httpx
     from pydantic import SecretStr
 
     from app.domain.guests import GuestFamily
@@ -93,9 +103,10 @@ async def _count(world: World, table: str) -> int:
     return int(str(rows[0]["n"]))
 
 
-async def test_a_burst_of_the_same_webhook_pays_once(client: httpx.AsyncClient, world: World) -> None:
-    order = await place(world)
-    body = PaymentEventFactory.build(order_id=order.id).model_dump_json()
+@both_doors
+async def test_a_burst_of_the_same_webhook_pays_once(client: httpx.AsyncClient, world: World, door: Door) -> None:
+    order = await door.place(world)
+    body = PaymentEventFactory.build(order_id=order.id, value=order.total).model_dump_json()
     headers = {"asaas-access-token": WEBHOOK_TOKEN}
     responses = await asyncio.gather(
         *(client.post("/api/webhooks/asaas", content=body, headers=headers) for _ in range(BURST))
@@ -104,14 +115,18 @@ async def test_a_burst_of_the_same_webhook_pays_once(client: httpx.AsyncClient, 
     assert world.signals.notified == [order.id]
     assert await _count(world, "webhook_events") == 1
     assert await _count(world, "email_outbox") == len(PAYMENT_EMAILS)
-    assert await _count(world, "mural_entries") == 1
+    # O presente do quadro nunca vai para o mural.
+    assert await _count(world, "mural_entries") == (1 if door is SHOP else 0)
 
 
-async def test_different_events_for_one_payment_across_processes_pay_once(twins: tuple[World, World]) -> None:
-    order = await place(twins[0])
+@both_doors
+async def test_different_events_for_one_payment_across_processes_pay_once(
+    twins: tuple[World, World], door: Door
+) -> None:
+    order = await door.place(twins[0])
     results = await asyncio.gather(
         *(
-            twins[index % 2].payment_events.handle(PaymentEventFactory.build(order_id=order.id))
+            twins[index % 2].payment_events.handle(PaymentEventFactory.build(order_id=order.id, value=order.total))
             for index in range(BURST)
         )
     )
@@ -133,34 +148,49 @@ async def test_payment_racing_a_refund_always_ends_refunded(twins: tuple[World, 
     assert await _count(twins[0], "mural_entries") == 0
 
 
-async def test_a_burst_of_the_same_order_charges_once(
-    database: Database, catalog: Catalog, capabilities: PaymentCapabilities
-) -> None:
-    async def linger(_order: Order) -> None:
-        await asyncio.sleep(0.02)
+async def _slow_bank(_order: Order) -> None:
+    """Demora mais do que a rajada leva no banco de dados: quem não esperasse a cobrança sairia sem o código do Pix."""
+    await asyncio.sleep(0.3)
 
-    gateway = ScriptedGateway(capabilities, before_charge=linger)
+
+@both_doors
+async def test_a_burst_of_the_same_order_charges_once(
+    database: Database, catalog: Catalog, capabilities: PaymentCapabilities, door: Door
+) -> None:
+    gateway = ScriptedGateway(capabilities, before_charge=_slow_bank)
     world = build_world(database, catalog, gateway)
     key = uuid4()
-    command = PlaceOrderFactory.build()
-    orders = await asyncio.gather(*(place(world, command, key=key) for _ in range(BURST)))
+    orders = await asyncio.gather(*(door.place(world, key=key) for _ in range(BURST)))
     assert len({order.id for order in orders}) == 1
     assert all(order.pix is not None for order in orders)
     assert len(gateway.attempts) == 1
     assert await _count(world, "orders") == 1
 
 
-async def test_the_same_order_across_processes_charges_once(twins: tuple[World, World]) -> None:
+@both_doors
+async def test_many_taps_on_the_button_are_one_order(
+    database: Database, catalog: Catalog, capabilities: PaymentCapabilities, door: Door
+) -> None:
+    gateway = ScriptedGateway(capabilities, before_charge=_slow_bank)
+    world = build_world(database, catalog, gateway)
+    key = str(uuid4())
+    transport = httpx.ASGITransport(app=world.app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        answers = await asyncio.gather(*(door.submit(client, key=key) for _ in range(BURST)))
+    assert {answer.status_code for answer in answers} == {201}
+    assert len({order_id_of(answer) for answer in answers}) == 1
+    assert all(as_object(answer)["pix"] is not None for answer in answers)
+    assert len(gateway.attempts) == 1
+    assert await _count(world, "orders") == 1
+
+
+@both_doors
+async def test_the_same_order_across_processes_charges_once(twins: tuple[World, World], door: Door) -> None:
     gateway = twins[0].gateway
     assert isinstance(gateway, ScriptedGateway)
-
-    async def linger(_order: Order) -> None:
-        await asyncio.sleep(0.02)
-
-    gateway.before_charge = linger
+    gateway.before_charge = _slow_bank
     key = uuid4()
-    command = PlaceOrderFactory.build()
-    orders = await asyncio.gather(*(place(twins[index % 2], command, key=key) for index in range(BURST)))
+    orders = await asyncio.gather(*(door.place(twins[index % 2], key=key) for index in range(BURST)))
     assert len({order.id for order in orders}) == 1
     assert len(gateway.attempts) == 1
     stored = await twins[0].orders.get(orders[0].id)
@@ -170,22 +200,35 @@ async def test_the_same_order_across_processes_charges_once(twins: tuple[World, 
 
 
 @pytest.mark.parametrize(
-    "bodies",
+    ("door", "bodies"),
     [
-        ({"nickname": "Convidado 0"}, {"nickname": "Convidado 1"}),
+        (SHOP, ({"nickname": "Convidado 0"}, {"nickname": "Convidado 1"})),
         # Preços diferentes: a cobrança sai pelo valor de um dos dois, e só uma vez.
-        ({"immortal_tier": "gold"}, WITHOUT_MESSAGE),
+        (SHOP, ({"immortal_tier": "gold"}, WITHOUT_MESSAGE)),
+        (QUADRO, ({"frame_name": "Convidado 0"}, {"frame_name": "Convidado 1"})),
+        (QUADRO, ({"amount": "50.00"}, {"amount": "900.00"})),
     ],
 )
 async def test_one_key_with_two_bodies_has_one_winner(
-    client: httpx.AsyncClient, world: World, bodies: tuple[dict[str, object], dict[str, object]]
+    client: httpx.AsyncClient, world: World, door: Door, bodies: tuple[dict[str, object], dict[str, object]]
 ) -> None:
     key = str(uuid4())
-    responses = await asyncio.gather(*(submit(client, key=key, **bodies[index % 2]) for index in range(BURST)))
+    responses = await asyncio.gather(*(door.submit(client, key=key, **bodies[index % 2]) for index in range(BURST)))
     assert sorted({response.status_code for response in responses}) == [201, 409]
     winners = [response for response in responses if response.status_code == 201]
     assert len({order_id_of(response) for response in winners}) == 1
     assert len({str(as_object(response)["total"]) for response in winners}) == 1
+    assert len(world.gateway.charges) == 1
+
+
+async def test_one_key_at_the_shop_and_at_the_quadro_has_one_winner(client: httpx.AsyncClient, world: World) -> None:
+    key = str(uuid4())
+    responses = await asyncio.gather(*((SHOP, QUADRO)[index % 2].submit(client, key=key) for index in range(BURST)))
+    winners = [response for response in responses if response.status_code == 201]
+    assert len(winners) == BURST // 2
+    assert {response.status_code for response in responses} == {201, 409}
+    assert len({(order_id_of(response), str(as_object(response)["origin"])) for response in winners}) == 1
+    assert await _count(world, "orders") == 1
     assert len(world.gateway.charges) == 1
 
 
@@ -208,6 +251,23 @@ async def test_parallel_different_orders_do_not_mix(client: httpx.AsyncClient, w
         assert stored is not None
         assert stored.nickname == f"Convidado {index}"
     assert await _count(world, "order_lines") == BURST
+
+
+async def test_parallel_quadro_orders_do_not_mix(client: httpx.AsyncClient, world: World) -> None:
+    """Um nome trocado aqui iria para a parede no lugar do de quem pagou."""
+    responses = await asyncio.gather(
+        *(
+            QUADRO.submit(client, amount=f"{index + 10}.00", frame_name=f"Convidado {index}", payment=card_payment())
+            for index in range(BURST)
+        )
+    )
+    for index, response in enumerate(responses):
+        assert response.status_code == 201
+        shown = as_object(response)
+        assert (shown["total"], shown["frame_name"]) == (f"{index + 10}.00", f"Convidado {index}")
+        stored = await world.orders.get(order_id_of(response))
+        assert stored is not None
+        assert (stored.total, stored.frame_name) == (Decimal(index + 10), f"Convidado {index}")
 
 
 @asynccontextmanager
@@ -393,6 +453,7 @@ async def test_two_copies_of_the_site_starting_together_migrate_once(postgres: P
             {"version": 3},
             {"version": 4},
             {"version": 5},
+            {"version": 6},
         ]
         for database in databases:
             await database.close()

@@ -23,6 +23,7 @@ from app.domain.models import (
     InstallmentStatus,
     MuralEntry,
     Order,
+    OrderOrigin,
     OrderStatus,
     PaymentCapabilities,
     PaymentMethod,
@@ -174,6 +175,9 @@ class PixAutomaticView(DomainModel):
 class OrderView(DomainModel):
     id: UUID
     status: OrderStatus
+    origin: OrderOrigin
+    # O que o convidado escreveu para o quadro. Vazio fica nulo: o nome do pagador não aparece aqui.
+    frame_name: str | None
     total: Money
     gifts_total: Money
     immortal_total: Money
@@ -194,6 +198,8 @@ class OrderView(DomainModel):
         return cls(
             id=order.id,
             status=order.status,
+            origin=order.origin,
+            frame_name=order.frame_name,
             total=order.total,
             gifts_total=order.gifts_total,
             immortal_total=order.immortal_total,
@@ -253,6 +259,8 @@ class AdminRefundView(RefundView):
 class AdminOrderView(DomainModel):
     id: UUID
     status: OrderStatus
+    origin: OrderOrigin
+    frame_name: str | None
     nickname: str | None
     payer_name: str | None
     payer_email: str | None
@@ -278,6 +286,8 @@ class AdminOrderView(DomainModel):
         return cls(
             id=order.id,
             status=order.status,
+            origin=order.origin,
+            frame_name=order.frame_name,
             nickname=order.nickname,
             payer_name=order.payer_name,
             payer_email=order.payer_email,

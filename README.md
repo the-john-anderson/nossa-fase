@@ -2,8 +2,9 @@
 
 Lista de presentes simbólicos e mural de recados do casamento de **John & Laila, 29 de Maio de 2027**. A história dos
 dois em três fases de pixel art, um mural sem filtro (quase), uma lojinha sem nenhuma seriedade e um pagamento por Pix
-(à vista ou parcelado com Pix Automático), boleto ou cartão com toda a seriedade do mundo. O endereço é
-<https://nossafase.live>.
+(à vista ou parcelado com Pix Automático), boleto ou cartão com toda a seriedade do mundo. Na festa, um QR code leva ao
+Quadro dos Apoiadores (`/quadro`): um presente de valor livre e um lugar, com nome gigante, no quadro da casa dos dois.
+O endereço é <https://nossafase.live>.
 
 ## Rodar
 

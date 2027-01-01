@@ -78,6 +78,7 @@ import {
   orderViewDecoder,
   type PaymentRequest,
   type PromoteBuyerRequest,
+  type QuadroOrderRequest,
   type RefundAnswer,
   refundAnswerDecoder,
   type RefundRequest,
@@ -153,13 +154,13 @@ export class ApiClient {
       lines: order.lines.map(({ item_id, amount }) => ({ item_id, amount: toApiMoney(amount) })),
       payment: paymentBody(order.payment),
     };
-    return send(
-      this.http.post<unknown>('/api/orders', body, {
-        headers: new HttpHeaders({ 'Idempotency-Key': idempotencyKey }),
-        timeout: ORDER_TIMEOUT_MS,
-      }),
-      orderViewDecoder,
-    );
+    return this.placeOrder('/api/orders', body, idempotencyKey);
+  }
+
+  /** Presente do Quadro dos Apoiadores. A chave vale como em `createOrder`. */
+  createQuadroOrder(order: QuadroOrderRequest, idempotencyKey: string): Promise<OrderView> {
+    const body = { ...order, amount: toApiMoney(order.amount) };
+    return this.placeOrder('/api/orders/quadro', body, idempotencyKey);
   }
 
   getOrder(id: string): Promise<OrderView> {
@@ -583,6 +584,16 @@ export class ApiClient {
         timeout: READ_TIMEOUT_MS,
       }),
       () => null,
+    );
+  }
+
+  private placeOrder(url: string, body: object, idempotencyKey: string): Promise<OrderView> {
+    return send(
+      this.http.post<unknown>(url, body, {
+        headers: new HttpHeaders({ 'Idempotency-Key': idempotencyKey }),
+        timeout: ORDER_TIMEOUT_MS,
+      }),
+      orderViewDecoder,
     );
   }
 

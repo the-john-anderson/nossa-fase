@@ -1,0 +1,151 @@
+/* A chuva de pixels e a faixa do nome passam da borda no celular e fariam a página rolar de lado. */
+:host {
+  display: block;
+  overflow-x: clip;
+}
+
+.quadro {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.25rem;
+  padding-block: 1rem 3.5rem;
+}
+
+/* Divide a primeira linha com o controle de som, que fica no canto. */
+h1 {
+  padding-right: 7rem;
+}
+
+@media (width < 23rem) {
+  h1 {
+    font-size: 2rem;
+  }
+}
+
+.waiting {
+  --icon-size: 1.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+  margin-bottom: 1.25rem;
+  padding: 1rem 1.25rem;
+  border-radius: 0.5rem 1.5rem 0.5rem 1.5rem;
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}
+
+.waiting p {
+  flex: 1 1 12rem;
+}
+
+.choose,
+.gift {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.choose {
+  gap: 1.25rem;
+}
+
+.gift {
+  gap: 1.25rem;
+}
+
+/* A fala dos dois, saindo do quadro logo acima. */
+.speech {
+  position: relative;
+  display: grid;
+  align-items: center;
+  /* Cabem três linhas: trocar de fala não empurra o campo que está sendo digitado. */
+  min-height: 6.25rem;
+  padding: 0.75rem 1rem;
+  border: 3px solid var(--pm-ink);
+  border-radius: 0.5rem;
+  background: var(--md-inverse-surface);
+  color: var(--md-inverse-on-surface);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.speech::before {
+  position: absolute;
+  top: -0.75rem;
+  left: calc(50% - 0.75rem);
+  border: solid transparent;
+  border-width: 0 0.75rem 0.75rem;
+  border-bottom-color: var(--pm-ink);
+  content: '';
+}
+
+.speech[data-tier='below'] {
+  background: var(--md-error-container);
+  color: var(--md-on-error-container);
+}
+
+.speech[data-tier='legendary'] {
+  background: linear-gradient(#ffe08a, #ffc24b);
+}
+
+.ways {
+  --icon-size: 1.25rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem 1.25rem;
+  margin-top: 0.5rem;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.ways li {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.ways app-pay-icon {
+  color: var(--md-secondary);
+}
+
+.go {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.note {
+  color: var(--md-on-surface-variant);
+  font-size: var(--text-caption);
+  line-height: 1.45;
+  text-align: center;
+}
+
+@media (width >= 60rem) {
+  .quadro {
+    gap: 2rem;
+    padding-block: 2.5rem 5rem;
+  }
+
+  .speech {
+    min-height: 5rem;
+  }
+
+  .choose {
+    grid-template-columns: minmax(0, 30rem) minmax(0, 1fr);
+    align-items: center;
+    gap: 3.5rem;
+  }
+
+  /* O quadro fica à esquerda: a fala aponta para ele. */
+  .speech::before {
+    top: calc(50% - 0.75rem);
+    left: -0.75rem;
+    border-width: 0.75rem 0.75rem 0.75rem 0;
+    border-color: transparent var(--pm-ink) transparent transparent;
+  }
+
+  app-story-invite {
+    max-width: 30rem;
+  }
+}

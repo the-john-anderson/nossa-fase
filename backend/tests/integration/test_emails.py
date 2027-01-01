@@ -38,7 +38,7 @@ from app.infra.email.composer import ThemedEmailComposer
 from app.infra.email.services import MockEmailService, ResendEmailService
 from tests.adversarial.production import running_production
 from tests.adversarial.support import order_id_of
-from tests.factories import OrderFactory
+from tests.factories import OrderFactory, QuadroOrderFactory
 from tests.fake_http import FakeHttp, Reply, body_of, reply
 
 pytestmark = pytest.mark.anyio
@@ -210,8 +210,9 @@ def test_the_receipt_never_singles_out_an_address(name: str) -> None:
 @pytest.mark.parametrize("method", PaymentMethod)
 def test_no_receipt_celebrates_a_returned_gift(method: PaymentMethod) -> None:
     """O envio pode falhar por dias, e a devolução sair antes da nova tentativa."""
-    order = OrderFactory.build(method=method, status=OrderStatus.REFUNDED)
-    assert COMPOSER.compose(_queued(EmailKind.GUEST_RECEIPT), order) is None
+    for factory in (OrderFactory, QuadroOrderFactory):
+        order = factory.build(method=method, status=OrderStatus.REFUNDED)
+        assert COMPOSER.compose(_queued(EmailKind.GUEST_RECEIPT), order) is None
 
 
 @pytest.mark.parametrize("name", ["Ganhou acesse golpe.com", "https://golpe.example Maria", "Pix: bit.ly/abc"])
@@ -227,6 +228,131 @@ def test_a_payer_name_never_carries_an_address(name: str) -> None:
     assert "\nObrigado!\n" in receipt.text
     assert "Deu tudo certo! Recebemos" in receipt.html
     assert "Alguém que pôs um endereço de site no lugar do nome enviou um presente" in alert.text
+
+
+def _quadro_receipt(frame_name: str | None) -> EmailMessage:
+    receipt = COMPOSER.compose(_queued(EmailKind.GUEST_RECEIPT), QuadroOrderFactory.build(frame_name=frame_name))
+    assert receipt is not None
+    return receipt
+
+
+# Tudo o que identifica quem pagou no pedido de teste. O recibo do quadro não pode trazer nada disto.
+CIVIL_NAME = re.compile("Maria|Silva", re.IGNORECASE)
+
+
+@pytest.mark.parametrize(
+    ("method", "installments", "label"),
+    [(PaymentMethod.PIX, 1, "Pix"), (PaymentMethod.CREDIT_CARD, 3, "Cartão de crédito em 3x")],
+)
+def test_the_quadro_receipt_thanks_and_confirms_the_exact_text(
+    method: PaymentMethod, installments: int, label: str
+) -> None:
+    order = QuadroOrderFactory.build(
+        gifts_total=Decimal("1234.50"),
+        method=method,
+        installments=installments,
+        paid_at=datetime(2027, 5, 30, 1, 5, tzinfo=UTC),
+    )
+    composer = ThemedEmailComposer(couple_emails=COUPLE, site_url=SITE, contact_email="contato@casamento.example.com")
+    receipt = composer.compose(_queued(EmailKind.GUEST_RECEIPT), order)
+    assert receipt is not None
+    assert receipt.to == ("maria@example.com",)
+    # Agradece a presença e o presente, e guarda a palavra que o site usa ao mandar procurar este e-mail.
+    assert receipt.subject == "Obrigado pela presença e pelo presente! Recibo do quadro de John & Laila"
+    for body in (receipt.html, receipt.text):
+        assert "Obrigado por celebrar este dia com a gente!" in body
+        assert "Este é o texto exato que reservamos para o quadro da nossa casa:" in body
+        assert "Tio Carlos e Tia Ana" in body
+        assert "R$ 1.234,50" in body
+        assert label in body
+        assert "29/05/2027 às 22:05" in body
+        assert str(order.id) in body
+        assert "contribuição simbólica em dinheiro" in body
+        assert "não é documento fiscal" in body
+        assert "contato@casamento.example.com" in body
+        # Nada da lojinha: nem itens, nem recado, nem mural.
+        for absent in ("lista", "Recado", "recado", "mural", "Fase concluída"):
+            assert absent.casefold() not in body.casefold()
+    assert "<th " not in receipt.html
+    assert not CIVIL_NAME.search(receipt.subject + receipt.html.replace("maria@", "") + receipt.text)
+
+
+def test_a_blank_quadro_name_never_falls_back_to_the_payer() -> None:
+    receipt = _quadro_receipt(None)
+    for body in (receipt.html, receipt.text):
+        assert "seu nome já está garantido no quadro da nossa casa" in body
+        assert "texto exato" not in body
+        assert "None" not in body
+        assert not CIVIL_NAME.search(body)
+    assert not CIVIL_NAME.search(receipt.subject)
+
+
+def test_the_quadro_receipt_leads_back_to_the_order_without_the_credential() -> None:
+    """O endereço do e-mail ninguém conferiu: o acompanhamento só abre no navegador que pagou, e o e-mail avisa."""
+    composer = ThemedEmailComposer(couple_emails=COUPLE, site_url=SITE)
+    order = QuadroOrderFactory.build()
+    receipt = composer.compose(_queued(EmailKind.GUEST_RECEIPT), order)
+    assert receipt is not None
+    page = f"{SITE}/quadro/pedido/{order.id}"
+    assert _links(receipt.html) == [page, page, SITE, f"{SITE}/privacidade", f"{SITE}/devolucao#{order.id}"]
+    note = "O quadro abre no mesmo navegador em que você fez o presente, por até 7 dias."
+    assert f"Ver o meu quadro: {page}\n{note}\n" in receipt.text
+    assert note in receipt.html
+    # Sem o endereço do site não há botão, e a observação ficaria solta.
+    plain = _quadro_receipt("Tio Carlos e Tia Ana")
+    for absent in ("Ver o meu quadro", note, "<a "):
+        assert absent not in plain.html
+        assert absent not in plain.text
+
+
+def test_the_quadro_receipt_escapes_the_name() -> None:
+    receipt = _quadro_receipt('<b>Tio</b> & "Ana" <img src=x onerror=alert(1)>')
+    assert "&lt;b&gt;Tio&lt;/b&gt; &amp; &quot;Ana&quot; &lt;img src=x onerror=alert(1)&gt;" in receipt.html
+    assert "<b>" not in receipt.html
+    assert "<img" not in receipt.html
+    assert '\n<b>Tio</b> & "Ana" <img src=x onerror=alert(1)>\n' in receipt.text
+
+
+@pytest.mark.parametrize("name", ["Ganhou! acesse golpe.com", "https://golpe.example", "Pix em bit.ly/abc"])
+def test_a_quadro_name_never_carries_an_address(name: str) -> None:
+    """Vale o mesmo que para o nome de quem pagou: o recibo sairia do domínio do casal com a isca de um golpe."""
+    receipt = _quadro_receipt(name)
+    alert = COMPOSER.compose(_queued(EmailKind.COUPLE_ALERT), QuadroOrderFactory.build(frame_name=name))
+    assert alert is not None
+    for text in (receipt.subject, receipt.text, receipt.html, alert.subject, alert.text, alert.html):
+        assert not re.search(r"golpe|bit\.ly|https?://", text)
+    assert "seu nome já está garantido no quadro da nossa casa" in receipt.text
+    assert "Nome no quadro: O texto parece trazer um endereço de site. Leiam no painel /admin." in alert.text
+
+
+@pytest.mark.parametrize(
+    ("frame_name", "shown"),
+    [
+        ("Tio Carlos e Tia Ana", "Tio Carlos e Tia Ana"),
+        (None, "Em branco. O site avisou, antes do pagamento, que vocês podem usar o nome de quem pagou."),
+    ],
+)
+def test_the_couple_learns_what_to_write_on_the_quadro(frame_name: str | None, shown: str) -> None:
+    alert = COMPOSER.compose(_queued(EmailKind.COUPLE_ALERT), QuadroOrderFactory.build(frame_name=frame_name))
+    assert alert is not None
+    assert alert.to == COUPLE
+    assert alert.subject == "Novo presente no quadro: R$ 150,00 de Maria da Silva"
+    assert "Maria da Silva enviou um presente para vocês pelo Quadro dos Apoiadores." in alert.text
+    assert f"\nNome no quadro: {shown}\n" in alert.text
+    for absent in ("PRESENTES", "RECADO", "mural"):
+        assert absent not in alert.text
+
+
+def test_an_erased_quadro_order_has_no_receipt_and_no_name() -> None:
+    erased = QuadroOrderFactory.build(
+        payer_name=None, payer_email=None, frame_name=None, anonymized_at=datetime(2027, 6, 2, 12, 0, tzinfo=UTC)
+    )
+    assert COMPOSER.compose(_queued(EmailKind.GUEST_RECEIPT), erased) is None
+    alert = COMPOSER.compose(_queued(EmailKind.COUPLE_ALERT), erased)
+    assert alert is not None
+    assert alert.subject == "Novo presente no quadro: R$ 150,00"
+    assert "já tinham sido apagados" in alert.text
+    assert "Nome no quadro" not in alert.text
 
 
 def test_emails_handle_without_message_anonymous_and_anonymized_orders() -> None:
@@ -698,6 +824,25 @@ def test_refund_emails_say_what_happens_next(method: PaymentMethod) -> None:
         method is PaymentMethod.BOLETO
     )
     assert "O seu recado saiu do mural" in texts[EmailKind.REFUND_DONE]
+
+
+@pytest.mark.parametrize("frame_name", ["Tio Carlos e Tia Ana", None])
+def test_the_refund_emails_of_the_quadro_do_not_name_the_payer(frame_name: str | None) -> None:
+    """Como no recibo: ao convidado do quadro, o nome civil não aparece em e-mail nenhum."""
+    order = QuadroOrderFactory.build(frame_name=frame_name, status=OrderStatus.PAID, refund=_refund())
+    shop = OrderFactory.build(status=OrderStatus.PAID, refund=_refund())
+    for kind in (EmailKind.REFUND_RECEIVED, EmailKind.REFUND_DONE):
+        email = COMPOSER.compose(_queued(kind), order)
+        assert email is not None
+        assert email.to == ("maria@example.com",)
+        for body in (email.text, email.html):
+            assert "Olá." in body
+            assert "R$ 150,00" in body
+            assert "mural" not in body
+            assert not CIVIL_NAME.search(body)
+        greeted = COMPOSER.compose(_queued(kind), shop)
+        assert greeted is not None
+        assert "Olá, Maria da Silva." in greeted.text
 
 
 def test_a_link_in_the_comment_or_in_the_name_stays_out_of_the_couple_mailbox() -> None:

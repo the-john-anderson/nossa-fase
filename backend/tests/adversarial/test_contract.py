@@ -14,7 +14,7 @@ from app.api.application import create_app
 from app.composition import build_services
 from app.domain.models import ImmortalTier
 from app.infra.config import Settings
-from tests.factories import WITHOUT_MESSAGE, card_payment, pix_payload
+from tests.factories import WITHOUT_MESSAGE, card_payment, pix_payload, quadro_payload
 from tests.live_server import live_server
 
 if TYPE_CHECKING:
@@ -27,6 +27,7 @@ if TYPE_CHECKING:
 
 WEBHOOK_TOKEN: Final = "token-do-contrato-com-mais-de-32-caracteres"
 PLACE_ORDER: Final = "POST /api/orders"
+PLACE_QUADRO_ORDER: Final = "POST /api/orders/quadro"
 WITHOUT_INPUT: Final = (
     "GET /api/health",
     "GET /api/ready",
@@ -88,6 +89,7 @@ WITH_INPUT: Final = (
     "PATCH /api/admin/refunds/{order_id}",
     "PATCH /api/admin/mural/{entry_id}",
     PLACE_ORDER,
+    PLACE_QUADRO_ORDER,
     "POST /api/webhooks/asaas",
     "GET /api/webhooks/whatsapp",
     "POST /api/webhooks/whatsapp",
@@ -183,6 +185,7 @@ def test_valid_requests(operations: dict[str, Operation], label: str) -> None:
     # Um CPF, telefone ou código sorteado segue o esquema e ainda assim é recusado; os aceitos têm teste próprio.
     refusals_by_label = {
         PLACE_ORDER: {422},
+        PLACE_QUADRO_ORDER: {422},
         "POST /api/invite/enter": {404, 422},
         "GET /api/invite/session": {401},
         "PUT /api/invite/rsvp": {401, 422},
@@ -236,6 +239,22 @@ def test_accepted_orders_answer_as_published(operations: dict[str, Operation]) -
         assert _send(make_case(headers=headers, body=body, media_type="application/json")) == 201
 
     buy()
+
+
+def test_accepted_quadro_orders_answer_as_published(operations: dict[str, Operation]) -> None:
+    make_case = operations[PLACE_QUADRO_ORDER].Case
+
+    @given(
+        amount=AMOUNTS,
+        payment=st.sampled_from(({"method": "pix"}, card_payment(), card_payment(installments=2))),
+        frame_name=st.sampled_from(["Tio Carlos e Tia Ana", "", None]),
+    )
+    def give(amount: str, payment: object, frame_name: str | None) -> None:
+        body = quadro_payload(amount=amount, payment=payment, frame_name=frame_name)
+        headers = {"Idempotency-Key": str(uuid4())}
+        assert _send(make_case(headers=headers, body=body, media_type="application/json")) == 201
+
+    give()
 
 
 @pytest.mark.parametrize("label", WITH_INPUT)

@@ -1,6 +1,6 @@
 // Passo final do build estático: grava a URL pública nas metatags Open Graph (o WhatsApp exige URL absoluta),
-// anuncia no HTML o código da página inicial, confere os arquivos que o nginx espera e se as páginas legais
-// dizem a verdade sobre este build.
+// anuncia no HTML o código de cada página de entrada, separa o que os buscadores podem mostrar, confere os
+// arquivos que o nginx espera e se as páginas legais dizem a verdade sobre este build.
 // Por último, atualiza no manifesto do service worker o hash do HTML trocado aqui.
 // As variáveis de ambiente estão descritas em site-config.mjs.
 import { createHash } from 'node:crypto';
@@ -10,12 +10,18 @@ import { fileURLToPath } from 'node:url';
 import { legal, missingLegal, SITE_URL_PLACEHOLDER, siteUrl } from './site-config.mjs';
 
 const CSR_FALLBACK = 'index.csr.html';
+/** O mesmo fallback, sem o noindex: o nginx o serve em /quadro/pedido/. */
+const QUADRO_FALLBACK = 'quadro.csr.html';
 const PRIVACY = 'privacidade/index.html';
 const TERMS = 'termos/index.html';
-const HOME_PAGES = ['index.html', 'lojinha/index.html', 'mural/index.html'];
-const PRERENDERED = [...HOME_PAGES, PRIVACY, TERMS];
-/** Seletor do componente da página inicial, que o Angular mantém no JavaScript do build. */
-const HOME_MARK = /\[\[["'`]app-home["'`]\]\]/;
+const QUADRO = 'quadro/index.html';
+/** Páginas de entrada, pelo seletor do componente, que o Angular mantém no JavaScript do build. */
+const ENTRIES = new Map([
+  ['app-home', ['index.html', 'lojinha/index.html', 'mural/index.html']],
+  ['app-quadro', [QUADRO]],
+]);
+const PRERENDERED = [...[...ENTRIES.values()].flat(), PRIVACY, TERMS];
+const ROBOTS = /<meta name="robots" content="([^"]*)"\s*\/?>/g;
 const outDir = fileURLToPath(new URL('../dist/nossa-fase/browser/', import.meta.url));
 
 const files = (await readdir(outDir, { recursive: true })).map((file) =>
@@ -54,33 +60,55 @@ for (const file of files.filter((name) => name.endsWith('.js'))) {
   scripts.set(file, await readFile(outDir + file, 'utf8'));
 }
 
-// A página inicial é um pedaço à parte, que o navegador só descobriria depois de baixar e rodar o principal.
-// Anunciado no HTML, ele baixa junto, e o PRESS START responde antes.
-const homeScripts = [...scripts.keys()].filter((file) => HOME_MARK.test(scripts.get(file)));
-if (homeScripts.length !== 1) {
-  throw new Error(`Esperava um arquivo com a página inicial e achei ${homeScripts.length}.`);
-}
-const preloads = new Set(homeScripts);
-for (const file of preloads) {
-  for (const [, name] of scripts
-    .get(file)
-    .matchAll(/(?:from|import)\s*["']\.\/([\w.-]+\.js)["']/g)) {
-    if (!name.startsWith('main-')) {
-      preloads.add(name);
+// Cada página é um pedaço à parte, que o navegador só descobriria depois de baixar e rodar o principal.
+// Anunciado no HTML, ele baixa junto: o PRESS START e o campo de valor do quadro respondem antes.
+for (const [selector, pagesOfEntry] of ENTRIES) {
+  const mark = new RegExp(`\\[\\[["'\`]${selector}["'\`]\\]\\]`);
+  const entryScripts = [...scripts.keys()].filter((file) => mark.test(scripts.get(file)));
+  if (entryScripts.length !== 1) {
+    throw new Error(`Esperava um arquivo com ${selector} e achei ${entryScripts.length}.`);
+  }
+  const preloads = new Set(entryScripts);
+  for (const file of preloads) {
+    for (const [, name] of scripts
+      .get(file)
+      .matchAll(/(?:from|import)\s*["']\.\/([\w.-]+\.js)["']/g)) {
+      if (!name.startsWith('main-')) {
+        preloads.add(name);
+      }
     }
   }
-}
-for (const file of HOME_PAGES) {
-  const html = await readFile(outDir + file, 'utf8');
-  const links = [...preloads]
-    .filter((name) => !html.includes(`rel="modulepreload" href="${name}"`))
-    .map((name) => `<link rel="modulepreload" href="${name}">`)
-    .join('');
-  const [before, after, ...rest] = html.split('</title>');
-  if (after === undefined || rest.length > 0) {
-    throw new Error(`Não achei onde anunciar o código da página inicial em ${file}.`);
+  for (const file of pagesOfEntry) {
+    const html = await readFile(outDir + file, 'utf8');
+    const links = [...preloads]
+      .filter((name) => !html.includes(`rel="modulepreload" href="${name}"`))
+      .map((name) => `<link rel="modulepreload" href="${name}">`)
+      .join('');
+    const [before, after, ...rest] = html.split('</title>');
+    if (after === undefined || rest.length > 0) {
+      throw new Error(`Não achei onde anunciar o código de ${selector} em ${file}.`);
+    }
+    await writeFile(outDir + file, `${before}</title>${links}${after}`);
   }
-  await writeFile(outDir + file, `${before}</title>${links}${after}`);
+}
+
+// Só o quadro aparece em buscadores. Eles leem o HTML antes do JavaScript, então a marca certa sai daqui.
+for (const file of [CSR_FALLBACK, ...PRERENDERED]) {
+  const html = await readFile(outDir + file, 'utf8');
+  const expected = file === QUADRO ? 'index, follow' : 'noindex, nofollow';
+  const found = [...html.matchAll(ROBOTS)].map(([, content]) => content);
+  if (found.join(' | ') !== expected) {
+    throw new Error(
+      `${file} deveria sair com robots "${expected}" e saiu com "${found.join(' | ')}".`,
+    );
+  }
+  if (file === CSR_FALLBACK) {
+    await writeFile(
+      outDir + QUADRO_FALLBACK,
+      html.replace(ROBOTS, '<meta name="robots" content="index, follow">'),
+    );
+    files.push(QUADRO_FALLBACK);
+  }
 }
 
 // A Política de Privacidade promete a lista completa do que o site grava no navegador.

@@ -58,7 +58,7 @@ from tests.postgres import dump
 if TYPE_CHECKING:
     from uuid import UUID
 
-    from app.domain.models import Catalog, Charge, PaymentCapabilities
+    from app.domain.models import Catalog, Charge, OrderCommand, PaymentCapabilities
     from app.infra.db.database import Database
     from tests.adversarial.support import Hook
 
@@ -79,7 +79,7 @@ class TwoCardsGateway(ScriptedGateway):
     calls: list[str] = field(default_factory=list)
 
     @override
-    async def create_charge(self, order: Order, command: PlaceOrder, *, client_ip: str) -> Charge:
+    async def create_charge(self, order: Order, command: OrderCommand, *, client_ip: str) -> Charge:
         self.calls.append("reserve")
         return await super().create_charge(order, command, client_ip=client_ip)
 

@@ -12,6 +12,7 @@ import {
   gate,
   mockCatalog,
   openBag,
+  openQuadro,
   startButton,
 } from './support';
 
@@ -180,8 +181,11 @@ async function spokenText(page: Page): Promise<string> {
   });
 }
 
+/** Dica do campo do nome no quadro. Ali "Ex.:" abrevia "exemplo", e é o único lugar em que ele cabe. */
+const EXAMPLE = 'Ex.: João e Maria / Família Silva';
+
 async function expectEditorial(page: Page): Promise<void> {
-  const text = await spokenText(page);
+  const text = (await spokenText(page)).replaceAll(EXAMPLE, '');
   expect(text.length).toBeGreaterThan(200);
   expect(text.match(FORBIDDEN) ?? []).toEqual([]);
 }
@@ -259,6 +263,32 @@ test('nem a Mochila, o pagamento e a confirmação do pedido', async ({ page }) 
 
   await page.getByRole('radio', { name: /^Não/ }).check();
   await page.getByRole('radio', { name: /^Pix QR Code/ }).check();
+  await fillPayer(page);
+  await page.getByTestId('pay').click();
+  await expect(page.getByRole('button', { name: 'Simular pagamento' })).toBeVisible();
+  await expectEditorial(page);
+  await confirmPayment(page);
+  await expectEditorial(page);
+});
+
+test('nem o Quadro dos Apoiadores, em nenhum valor e em nenhum passo', async ({ page }) => {
+  await openQuadro(page);
+  await expectEditorial(page);
+  for (const [amount, tier] of [
+    ['2', 'below'],
+    ['5', 'roots'],
+    ['50', 'hearts'],
+    ['150', 'party'],
+    ['500', 'boss'],
+    ['1000', 'legendary'],
+  ] as const) {
+    await page.getByLabel('Quanto você quer dar?').fill(amount);
+    await expect(page.getByTestId('reaction')).toHaveAttribute('data-tier', tier);
+    await expectEditorial(page);
+  }
+  await page.getByTestId('continue').click();
+  await expect(page.getByTestId('pay')).toBeVisible();
+  await expectEditorial(page);
   await fillPayer(page);
   await page.getByTestId('pay').click();
   await expect(page.getByRole('button', { name: 'Simular pagamento' })).toBeVisible();

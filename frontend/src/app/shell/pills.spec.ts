@@ -172,6 +172,19 @@ describe('Pills', () => {
     }
   });
 
+  it('guarda a escolha de som quando a pílula muda de lugar entre as páginas', () => {
+    open();
+    named('button', 'Mudo').click();
+    for (const place of ['page', 'bag', 'home'] satisfies Place[]) {
+      fixture.componentRef.setInput('place', place);
+      fixture.detectChanges();
+      const states = Array.from(root.querySelectorAll('[aria-label="Som"] button'), (button) =>
+        button.getAttribute('aria-pressed'),
+      );
+      expect([place, ...states]).toEqual([place, 'true', 'false']);
+    }
+  });
+
   it('fora da inicial vira um caminho de volta para a última seção vista', () => {
     open();
     const stage = TestBed.inject(Stage);

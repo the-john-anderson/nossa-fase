@@ -1,12 +1,13 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from typing import TYPE_CHECKING
 from uuid import uuid4, uuid7
 
 import httpx
 import pytest
 
-from app.api.schemas import AdminOrdersView
+from app.api.schemas import AdminOrdersView, MuralView
 from app.application.mural import MuralService
 from app.domain.models import (
     PAYMENT_EMAILS,
@@ -15,14 +16,19 @@ from app.domain.models import (
     ImmortalTier,
     Order,
     OrderId,
+    OrderOrigin,
     OrderStatus,
     PaymentEventKind,
     PlaceOrder,
 )
 from app.infra.db.mural import PostgresMuralRepository
 from app.infra.db.rows import fetch_all
+from tests.adversarial.support import place_quadro
 from tests.conftest import ADMIN_COOKIE, WEBHOOK_TOKEN, World
-from tests.factories import CardPaymentFactory, PaymentEventFactory, PlaceOrderFactory
+from tests.factories import CardPaymentFactory, PaymentEventFactory, PlaceOrderFactory, quadro_order_with
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
 
 pytestmark = pytest.mark.anyio
 
@@ -45,6 +51,13 @@ async def _due_kinds(world: World) -> list[EmailKind]:
     return sorted(email.kind for email in due)
 
 
+async def _supporters(world: World) -> list[object]:
+    """Quem o casal encontra na hora de montar o quadro da casa."""
+    async with world.database.connection() as connection:
+        rows = await fetch_all(connection, "SELECT order_id FROM v_quadro_apoiadores", {})
+    return [row["order_id"] for row in rows]
+
+
 async def test_payment_publishes_and_queues_emails_once(client: httpx.AsyncClient, world: World) -> None:
     order = await _place(world)
     assert "Tia do Pavê" not in (await client.get("/api/mural")).text
@@ -58,8 +71,15 @@ async def test_payment_publishes_and_queues_emails_once(client: httpx.AsyncClien
     assert world.signals.wakes == 1
     mural = await client.get("/api/mural")
     assert mural.text.count("Tia do Pavê") == 1
-    assert "320" not in mural.text
     assert str(order.id) not in mural.text
+    # Sem procurar "320" no texto todo: o id e a hora são sorteados e podem trazer esses números.
+    (entry,) = MuralView.model_validate_json(mural.content).entries
+    assert entry.model_dump(exclude={"id", "published_at"}) == {
+        "nickname": "Tia do Pavê",
+        "message": "Felicidades!",
+        "item_names": ("Sofá da Soneca Lendária",),
+        "tier": ImmortalTier.COMMON,
+    }
 
 
 async def test_a_paid_order_without_message_is_only_missing_from_the_mural(
@@ -78,10 +98,34 @@ async def test_a_paid_order_without_message_is_only_missing_from_the_mural(
     assert (listed.payer_name, listed.payer_email) == ("Maria da Silva", "maria@example.com")
 
 
-async def test_refund_is_final_and_leaves_the_mural(client: httpx.AsyncClient, world: World) -> None:
-    order = await _place(world)
+@pytest.mark.parametrize("frame_name", ["Tio Carlos e Tia Ana", None])
+async def test_a_paid_quadro_gift_never_reaches_the_mural(
+    client: httpx.AsyncClient, world: World, frame_name: str | None
+) -> None:
+    """Confirma, avisa e manda os e-mails como qualquer pedido, mas o site não mostra nem o nome nem o valor."""
+    order = await place_quadro(world, quadro_order_with(frame_name=frame_name))
+    event = PaymentEventFactory.build(order_id=order.id, value=order.total)
+    results = await asyncio.gather(*(world.payment_events.handle(event) for _ in range(5)))
+    assert sorted(results, key=str) == [None] * 4 + [OrderStatus.PAID]
+    later = PaymentEventFactory.build(order_id=order.id, value=order.total, type="PAYMENT_RECEIVED")
+    assert await world.payment_events.handle(later) is None
+    assert await _due_kinds(world) == sorted(PAYMENT_EMAILS)
+    assert world.signals.notified == [order.id]
+    assert world.signals.wakes == 1
+    assert (await client.get("/api/mural")).json() == {"hall_of_fame": [], "entries": [], "next_before": None}
+    assert (await client.get("/api/admin/mural", headers=ADMIN)).json() == {"entries": [], "next_before": None}
+    async with world.database.connection() as connection:
+        assert await fetch_all(connection, "SELECT id FROM mural_entries", {}) == []
+
+
+@pytest.mark.parametrize("place_order", [_place, place_quadro])
+async def test_refund_is_final_and_leaves_the_mural(
+    client: httpx.AsyncClient, world: World, place_order: Callable[[World], Awaitable[Order]]
+) -> None:
+    order = await place_order(world)
     assert await _pay(world, order) is OrderStatus.PAID
-    refund = PaymentEventFactory.build(order_id=order.id, kind=PaymentEventKind.REFUNDED)
+    assert await _supporters(world) == [order.id]
+    refund = PaymentEventFactory.build(order_id=order.id, kind=PaymentEventKind.REFUNDED, value=order.total)
     assert await world.payment_events.handle(refund) is OrderStatus.REFUNDED
     assert await _pay(world, order) is None
     assert await world.orders.get_status(order.id) is OrderStatus.REFUNDED
@@ -89,6 +133,9 @@ async def test_refund_is_final_and_leaves_the_mural(client: httpx.AsyncClient, w
     # A consulta pública também filtra pelo status; aqui, a linha sai do banco de verdade.
     async with world.database.connection() as connection:
         assert await fetch_all(connection, "SELECT id FROM mural_entries", {}) == []
+    # Quem recebeu o dinheiro de volta também não vai para a parede.
+    assert await _supporters(world) == []
+    assert await _due_kinds(world) == sorted([*PAYMENT_EMAILS, EmailKind.REFUND_DONE])
 
 
 async def test_a_payment_after_the_refund_warns_the_couple(world: World, caplog: pytest.LogCaptureFixture) -> None:
@@ -205,6 +252,31 @@ async def test_admin_totals_and_orders(client: httpx.AsyncClient, world: World) 
     assert '"privacy_accepted_at":null' not in orders.text
     assert '"anonymized_at":null' in orders.text
     assert '"next_before":null' not in orders.text
+
+
+async def test_admin_tells_the_quadro_gifts_apart(client: httpx.AsyncClient, world: World) -> None:
+    shop, named = await _place(world), await place_quadro(world)
+    for order in (shop, named):
+        assert await _pay(world, order) is OrderStatus.PAID
+    unpaid = await place_quadro(world, quadro_order_with(frame_name=None))
+    page = AdminOrdersView.model_validate_json((await client.get("/api/admin/orders", headers=ADMIN)).content)
+    assert [(order.id, order.origin, order.frame_name, len(order.lines)) for order in page.orders] == [
+        (unpaid.id, OrderOrigin.QUADRO, None, 0),
+        (named.id, OrderOrigin.QUADRO, "Tio Carlos e Tia Ana", 0),
+        (shop.id, OrderOrigin.SHOP, None, 1),
+    ]
+    # O valor livre é presente, e não venda de um item.
+    assert (await client.get("/api/admin/summary", headers=ADMIN)).json() == {
+        "paid_total": "471.00",
+        "received_total": "471.00",
+        "gifts_total": "470.00",
+        "immortal_total": "1.00",
+        "paid_orders": 2,
+        "pending_orders": 1,
+        "refunded_orders": 0,
+        "open_refunds": 0,
+        "items": [{"item_id": "sofa-soneca", "name": "Sofá da Soneca Lendária", "total": "320.00", "contributions": 1}],
+    }
 
 
 async def test_admin_hides_and_restores(client: httpx.AsyncClient, world: World) -> None:

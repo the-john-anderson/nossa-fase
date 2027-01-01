@@ -22,9 +22,10 @@ from tests.adversarial.support import (
     order_id_of,
     order_token_of,
     place,
+    place_quadro,
 )
 from tests.conftest import ADMIN_COOKIE, World, build_world, post_order
-from tests.factories import PaymentEventFactory, PlaceOrderFactory
+from tests.factories import PaymentEventFactory, PlaceOrderFactory, quadro_order_with
 from tests.postgres import dump, query
 
 if TYPE_CHECKING:
@@ -157,6 +158,35 @@ async def test_only_that_order_loses_its_data(
     assert ("Vizinho" in (await client.get("/api/mural")).text) is (status is OrderStatus.PAID)
     # Os valores ficam: o painel soma o mesmo de antes.
     assert (await client.get("/api/admin/summary", headers=ADMIN)).json() == summary.json()
+
+
+async def test_the_quadro_forgets_only_that_name(
+    client: httpx.AsyncClient, world: World, database_url: SecretStr
+) -> None:
+    """A linha e o valor ficam: o casal ainda precisa saber que alguém contribuiu, mas não quem."""
+    target, neighbor = await place_quadro(world), await place_quadro(world, quadro_order_with(frame_name="Vizinho"))
+    for order in (target, neighbor):
+        paid = PaymentEventFactory.build(order_id=order.id, value=order.total)
+        assert await world.payment_events.handle(paid) is OrderStatus.PAID
+    untouched = await _stored(world, neighbor.id)
+
+    erased = await _erase(client, target.id)
+    assert erased.status_code == 200, erased.text
+    body = as_object(erased)
+    assert (body["origin"], body["status"], body["total"]) == ("quadro", "paid", "150.00")
+    assert [body[field] for field in ("frame_name", "payer_name", "payer_email")] == [None] * 3
+    assert (await _stored(world, target.id)).frame_name is None
+    assert await _stored(world, neighbor.id) == untouched
+    assert untouched.frame_name == "Vizinho"
+
+    rows = query(
+        database_url, "SELECT order_id, payer_name, frame_name, nome_sugerido, amount_cents FROM v_quadro_apoiadores"
+    )
+    assert [tuple(row.values()) for row in rows] == [
+        (target.id, None, None, None, 15000),
+        (neighbor.id, "Maria da Silva", "Vizinho", "Vizinho", 15000),
+    ]
+    assert "Tio Carlos" not in str(dump(database_url))
 
 
 async def test_an_erased_order_that_is_paid_later_stays_private(client: httpx.AsyncClient, world: World) -> None:

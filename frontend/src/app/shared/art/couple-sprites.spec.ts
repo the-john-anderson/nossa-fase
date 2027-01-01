@@ -6,7 +6,16 @@ import { COUPLE_FRAME, COUPLE_PALETTE, JOHN, LAILA } from './couple-sprites';
 import { type PixelRows } from './pixel-art';
 
 const WALK = ['walk-1', 'walk-2', 'walk-3', 'walk-4'] as const;
-const JOHN_POSES = [...WALK, 'front', 'blink', 'hold', 'hold-blink', 'kneel', 'cheer'] as const;
+const JOHN_POSES = [
+  ...WALK,
+  'front',
+  'blink',
+  'hold',
+  'hold-blink',
+  'kneel',
+  'surprised',
+  'cheer',
+] as const;
 const LAILA_POSES = [
   ...WALK,
   'front',
@@ -52,7 +61,7 @@ describe('quadros dos noivos', () => {
     expect(Object.keys(COUPLE_PALETTE).filter((color) => !used.has(color))).toEqual([]);
   });
 
-  it.each(['front', 'blink', 'hold', 'hold-blink', 'cheer', ...WALK] as const)(
+  it.each(['front', 'blink', 'hold', 'hold-blink', 'surprised', 'cheer', ...WALK] as const)(
     '%s: John é 4 pixels mais alto que Laila',
     (pose) => {
       expect(top(LAILA[pose]) - top(JOHN[pose])).toBe(4);
@@ -93,6 +102,12 @@ describe('quadros dos noivos', () => {
       expect(rows.length).toBeLessThanOrEqual(5);
     }
   });
+
+  it('John se espanta mexendo só no rosto', () => {
+    const rows = changedRows(JOHN.front, JOHN.surprised);
+    expect(Math.min(...rows)).toBeGreaterThan(top(JOHN.front));
+    expect(Math.max(...rows)).toBeLessThan(COUPLE_FRAME.height / 2);
+  });
 });
 
 describe('pm-couple', () => {
@@ -104,7 +119,7 @@ describe('pm-couple', () => {
   it('desenha os dois em cada pose, sem falar com o leitor de tela', async () => {
     const fixture = TestBed.createComponent(Host);
     const seen = new Set<string>();
-    for (const pose of ['front', 'hold', 'cheer'] as const) {
+    for (const pose of ['front', 'hold', 'cheer', 'surprised'] as const) {
       fixture.componentInstance.pose.set(pose);
       await fixture.whenStable();
       const host = (fixture.nativeElement as HTMLElement).querySelector('pm-couple');
@@ -114,6 +129,6 @@ describe('pm-couple', () => {
       const paths = [...(host?.querySelectorAll('path') ?? [])];
       seen.add(paths.map((path) => path.getAttribute('d')).join());
     }
-    expect(seen.size).toBe(3);
+    expect(seen.size).toBe(4);
   });
 });

@@ -1,5 +1,7 @@
 """Quem não tem a credencial não vê nada, nem descobre se o recurso existe."""
 
+import json
+from decimal import Decimal
 from typing import TYPE_CHECKING
 from uuid import uuid4, uuid7
 
@@ -7,9 +9,21 @@ import pytest
 from pydantic import TypeAdapter
 
 from app.api.routers.admin import ADMIN_SESSION_COOKIE
-from tests.adversarial.support import as_object, assert_problem, order_id_of, order_token_of, submit
+from tests.adversarial.support import (
+    JSON,
+    QUADRO,
+    SHOP,
+    Door,
+    as_object,
+    assert_problem,
+    both_doors,
+    order_id_of,
+    order_token_of,
+    raw_request,
+    submit,
+)
 from tests.conftest import ADMIN_SESSION, PLANNER_COOKIE, PLANNER_EMAIL, WEBHOOK_TOKEN
-from tests.factories import PaymentEventFactory
+from tests.factories import PaymentEventFactory, quadro_payload
 
 if TYPE_CHECKING:
     import httpx
@@ -28,11 +42,19 @@ def _shape(response: httpx.Response) -> dict[str, object]:
 
 
 @pytest.mark.parametrize("suffix", ["", "/events"])
-async def test_orders_are_isolated_from_each_other(client: httpx.AsyncClient, world: World, suffix: str) -> None:
-    mine, theirs = await submit(client), await submit(client)
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [(SHOP, SHOP), (SHOP, QUADRO), (QUADRO, SHOP), (QUADRO, QUADRO)],
+    ids=["lojinha e lojinha", "lojinha e quadro", "quadro e lojinha", "quadro e quadro"],
+)
+async def test_orders_are_isolated_from_each_other(
+    client: httpx.AsyncClient, world: World, first: Door, second: Door, suffix: str
+) -> None:
+    mine, theirs = await first.submit(client), await second.submit(client)
     client.cookies.clear()
     # Com o pedido pago, o SSE de quem tem a credencial termina sozinho.
-    assert await world.payment_events.handle(PaymentEventFactory.build(order_id=order_id_of(mine)))
+    paid = PaymentEventFactory.build(order_id=order_id_of(mine), value=Decimal(first.total))
+    assert await world.payment_events.handle(paid)
     path = f"/api/orders/{order_id_of(mine)}{suffix}"
     missing = f"/api/orders/{uuid7()}{suffix}"
     refused = [
@@ -56,18 +78,20 @@ async def test_orders_are_isolated_from_each_other(client: httpx.AsyncClient, wo
     assert '"status":"paid"' in own.text
 
 
-async def test_the_token_hash_is_not_a_credential(client: httpx.AsyncClient, world: World) -> None:
-    order_id = order_id_of(await submit(client))
+@both_doors
+async def test_the_token_hash_is_not_a_credential(client: httpx.AsyncClient, world: World, door: Door) -> None:
+    order_id = order_id_of(await door.submit(client))
     client.cookies.clear()
     (stored,) = await world.orders.token_hashes(order_id)
     response = await client.get(f"/api/orders/{order_id}", headers={"Cookie": f"order_token={stored}"})
     _ = assert_problem(response, 404, "not-found")
 
 
-async def test_replays_do_not_pile_up_credentials(client: httpx.AsyncClient, world: World) -> None:
+@both_doors
+async def test_replays_do_not_pile_up_credentials(client: httpx.AsyncClient, world: World, door: Door) -> None:
     """Toda consulta ao pedido lê as credenciais dele: sem teto, um pedido só viraria uma leitura cara para sempre."""
     key = str(uuid4())
-    answers = [await submit(client, key=key) for _ in range(25)]
+    answers = [await door.submit(client, key=key) for _ in range(25)]
     order_id = order_id_of(answers[0])
     assert len(await world.orders.token_hashes(order_id)) == 10
     client.cookies.clear()
@@ -76,14 +100,94 @@ async def test_replays_do_not_pile_up_credentials(client: httpx.AsyncClient, wor
         assert (await client.get(f"/api/orders/{order_id}", headers=cookie)).status_code == status
 
 
-async def test_a_replay_with_other_data_gives_no_access(client: httpx.AsyncClient) -> None:
+@pytest.mark.parametrize(("door", "field"), [(SHOP, "message"), (QUADRO, "frame_name")], ids=["lojinha", "quadro"])
+async def test_a_replay_with_other_data_gives_no_access(client: httpx.AsyncClient, door: Door, field: str) -> None:
     key = str(uuid4())
-    created = await submit(client, key=key)
+    created = await door.submit(client, key=key)
     client.cookies.clear()
-    conflict = await submit(client, key=key, message="Quero ver o pedido alheio")
+    conflict = await door.submit(client, key=key, **{field: "Quero ver o pedido alheio"})
     _ = assert_problem(conflict, 409, "idempotency-conflict")
     assert "set-cookie" not in conflict.headers
     assert str(order_id_of(created)) not in conflict.text
+
+
+@pytest.mark.parametrize(("first", "then"), [(SHOP, QUADRO), (QUADRO, SHOP)], ids=["no quadro", "na lojinha"])
+async def test_the_key_of_one_door_gives_no_access_at_the_other(
+    client: httpx.AsyncClient, world: World, first: Door, then: Door
+) -> None:
+    key = str(uuid4())
+    created = await first.submit(client, key=key)
+    client.cookies.clear()
+    conflict = await then.submit(client, key=key)
+    _ = assert_problem(conflict, 409, "idempotency-conflict")
+    assert "set-cookie" not in conflict.headers
+    assert str(order_id_of(created)) not in conflict.text
+    assert len(world.gateway.charges) == 1
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/orders/quadro/",
+        "/api/orders//quadro",
+        "//api/orders/quadro",
+        "/API/orders/quadro",
+        "/api/orders/Quadro",
+        "/api/orders/QUADRO",
+        "/api/orders/\uff51uadro",
+        "/api/orders/./quadro",
+        "/api/orders/../orders/quadro",
+        "/api/orders/quadro/.",
+        "/api/orders/quadro/../quadro",
+        "/api/orders/quadro/quadro",
+        "/api/orders/quadro/events",
+        "/api/orders/quadro;x=1",
+        "/api/orders/quadro?x=1",
+        "/api/orders/quadro\n",
+        "/api/orders/quadro\x00",
+        "/api/orders/quadro ",
+        "/api/orders%2Fquadro",
+        "/api/orders\\quadro",
+    ],
+)
+async def test_quadro_path_variants_create_nothing(world: World, path: str) -> None:
+    """O limite estrito compara o caminho exato: se a rota aceitasse uma variante, ela criaria pedidos sem limite.
+
+    O caminho entra já decodificado, como o servidor o entrega ao app: aqui, `%2F` foi codificado duas vezes.
+    """
+    headers = [(b"content-type", JSON.encode()), (b"idempotency-key", str(uuid4()).encode())]
+    response = await raw_request(world.app, path, headers=headers, chunks=[json.dumps(quadro_payload()).encode()])
+    # Outra rota de pedidos responderia 201 ou 422.
+    assert response.status in {404, 405}
+    assert world.gateway.charges == {}
+
+
+@pytest.mark.parametrize(
+    ("target", "status", "slug"),
+    [
+        ("", 422, "validation"),
+        ("?limit=50", 422, "validation"),
+        ("/events", 422, "validation"),
+        ("/", 404, "not-found"),
+    ],
+)
+async def test_the_quadro_address_lists_nothing(client: httpx.AsyncClient, target: str, status: int, slug: str) -> None:
+    created = await QUADRO.submit(client)
+    client.cookies.clear()
+    cookie = {"Cookie": f"order_token={order_token_of(created)}"}
+    answer = await client.get(f"{QUADRO.path}{target}", headers=cookie)
+    _ = assert_problem(answer, status, slug)
+    assert "set-cookie" not in answer.headers
+    for private in (str(order_id_of(created)), "Tio Carlos", "Maria"):
+        assert private not in answer.text
+
+
+@pytest.mark.parametrize("method", ["HEAD", "OPTIONS", "PUT", "PATCH", "DELETE"])
+async def test_only_post_reaches_the_quadro(client: httpx.AsyncClient, world: World, method: str) -> None:
+    headers = {"Idempotency-Key": str(uuid4())}
+    refused = await client.request(method, QUADRO.path, json=quadro_payload(), headers=headers)
+    assert (refused.status_code, refused.headers["allow"]) == (405, "POST")
+    assert world.gateway.charges == {}
 
 
 _PUBLIC_ADMIN_AUTH = {

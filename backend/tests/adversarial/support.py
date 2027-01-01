@@ -3,17 +3,18 @@
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import TYPE_CHECKING, Final, override
+from typing import TYPE_CHECKING, Final, Protocol, override
 from uuid import UUID, uuid4
 
+import pytest
 from pydantic import TypeAdapter
 
 from app.application.email_worker import EmailOutboxWorker
-from app.domain.models import Charge, EmailMessage, Order, OrderId, PaymentCapabilities, PlaceOrder
+from app.domain.models import Charge, EmailMessage, Order, OrderId, PaymentCapabilities, PlaceOrder, PlaceQuadroOrder
 from app.infra.db.rows import fetch_all
 from app.infra.email.composer import ThemedEmailComposer
 from app.infra.payments.mock import MockPaymentGateway
-from tests.factories import PlaceOrderFactory, pix_payload
+from tests.factories import PlaceOrderFactory, pix_payload, quadro_order_with, quadro_payload
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -21,8 +22,10 @@ if TYPE_CHECKING:
     import httpx
     from starlette.types import ASGIApp, Message
 
+    from app.domain.models import OrderCommand
     from app.domain.ports import EmailOutbox
     from tests.conftest import World
+    from tests.factories import Json
 
 PROBLEM: Final = "application/problem+json"
 JSON: Final = "application/json"
@@ -30,6 +33,7 @@ JSON: Final = "application/json"
 type Hook = Callable[[Order], Awaitable[None]]
 
 _objects: TypeAdapter[dict[str, object]] = TypeAdapter(dict[str, object])
+_errors: TypeAdapter[list[dict[str, str]]] = TypeAdapter(list[dict[str, str]])
 
 
 def as_object(response: httpx.Response) -> dict[str, object]:
@@ -44,6 +48,11 @@ def assert_problem(response: httpx.Response, status: int, slug: str) -> dict[str
     assert problem["status"] == status
     assert problem["request_id"] == response.headers["x-request-id"]
     return problem
+
+
+def error_fields(problem: dict[str, object]) -> list[str]:
+    """Os campos que o erro aponta."""
+    return [error["field"] for error in _errors.validate_python(problem["errors"])]
 
 
 def order_id_of(response: httpx.Response) -> OrderId:
@@ -61,6 +70,13 @@ def order_token_of(response: httpx.Response) -> str:
 async def place(world: World, command: PlaceOrder | None = None, *, key: UUID | None = None) -> Order:
     placed = await world.checkout.place_order(
         command or PlaceOrderFactory.build(), idempotency_key=key or uuid4(), client_ip="203.0.113.7"
+    )
+    return placed.order
+
+
+async def place_quadro(world: World, command: PlaceQuadroOrder | None = None, *, key: UUID | None = None) -> Order:
+    placed = await world.checkout.place_quadro_order(
+        command or quadro_order_with(), idempotency_key=key or uuid4(), client_ip="203.0.113.7"
     )
     return placed.order
 
@@ -112,7 +128,7 @@ class ScriptedGateway(MockPaymentGateway):
         super().__init__(self.limits)
 
     @override
-    async def create_charge(self, order: Order, command: PlaceOrder, *, client_ip: str) -> Charge:
+    async def create_charge(self, order: Order, command: OrderCommand, *, client_ip: str) -> Charge:
         self.attempts.append(order.id)
         if self.before_charge is not None:
             await self.before_charge(order)
@@ -164,6 +180,29 @@ async def raw_request(
     return RawResponse(status, b"".join(TypeAdapter(bytes).validate_python(m.get("body", b"")) for m in received[1:]))
 
 
+class Place(Protocol):
+    async def __call__(self, world: World, /, *, key: UUID | None = None) -> Order: ...
+
+
+@dataclass(frozen=True)
+class Door:
+    """Um dos dois caminhos que criam cobrança, com o corpo padrão e o total que ele cobra."""
+
+    path: str
+    payload: Callable[..., Json]
+    place: Place
+    total: str
+
+    async def submit(self, client: httpx.AsyncClient, *, key: str | None = None, **changes: object) -> httpx.Response:
+        headers = {"Idempotency-Key": key or str(uuid4())}
+        return await client.post(self.path, json=self.payload(**changes), headers=headers)
+
+
+SHOP: Final = Door("/api/orders", pix_payload, place, "321.00")
+QUADRO: Final = Door("/api/orders/quadro", quadro_payload, place_quadro, "150.00")
+# Para o que precisa valer igual na lojinha e no quadro.
+both_doors: Final = pytest.mark.parametrize("door", [SHOP, QUADRO], ids=["lojinha", "quadro"])
+
+
 async def submit(client: httpx.AsyncClient, *, key: str | None = None, **changes: object) -> httpx.Response:
-    headers = {"Idempotency-Key": key or str(uuid4())}
-    return await client.post("/api/orders", json=pix_payload(**changes), headers=headers)
+    return await SHOP.submit(client, key=key, **changes)

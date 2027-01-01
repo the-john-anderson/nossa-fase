@@ -41,6 +41,11 @@ tbody th {
   overflow-wrap: anywhere;
 }
 
+/* Cabe inteiro o nome de cada chave. */
+:where(.technical) tbody th {
+  width: 36%;
+}
+
 .title,
 .note {
   display: block;

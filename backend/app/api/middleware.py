@@ -25,7 +25,8 @@ if TYPE_CHECKING:
     from app.api.services import ClientIpResolver, RateLimits
 
 _MAX_LENGTH_DIGITS: Final = 18
-_ORDERS_PATH: Final = "/api/orders"
+# Os dois criam cobrança: o limite estrito vale para a soma deles.
+_ORDER_PATHS: Final = frozenset({"/api/orders", "/api/orders/quadro"})
 _REFUNDS_PATH: Final = "/api/refund-requests"
 _LOGIN_REQUEST_PATH: Final = "/api/admin/auth/request-code"
 _LOGIN_VERIFY_PATH: Final = "/api/admin/auth/verify-code"
@@ -118,16 +119,16 @@ class RateLimitMiddleware:
             # Aqui não se consulta o banco: este limite existe para que uma enxurrada custe quase nada.
             return RateLimitedError(retry_after=wait)
         strict = {
-            _ORDERS_PATH: self._limits.orders,
+            **dict.fromkeys(_ORDER_PATHS, self._limits.orders),
             _REFUNDS_PATH: self._limits.refunds,
             _LOGIN_REQUEST_PATH: self._limits.login,
             _LOGIN_VERIFY_PATH: self._limits.login,
             _INVITE_ENTER_PATH: self._limits.invite,
             _CHECKIN_AUTH_PATH: self._limits.login,
         }.get(context.path)
+        is_order = context.path in _ORDER_PATHS
         if scope["method"] != "POST" or strict is None or (wait := strict.hit(context.client_ip)) is None:
             return None
-        is_order = context.path == _ORDERS_PATH
         return RateLimitedError(retry_after=wait, not_charged=is_order and await self._was_not_charged(scope))
 
     async def _was_not_charged(self, scope: Scope) -> bool:

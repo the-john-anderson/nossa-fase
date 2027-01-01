@@ -20,6 +20,7 @@ from app.domain.models import (
     Order,
     OrderId,
     OrderLine,
+    OrderOrigin,
     OrderStatus,
     Payer,
     PaymentEvent,
@@ -27,6 +28,7 @@ from app.domain.models import (
     PaymentMethod,
     PixPayment,
     PlaceOrder,
+    PlaceQuadroOrder,
 )
 
 VALID_CPF: Final = "52998224725"
@@ -97,6 +99,8 @@ class PlaceOrderFactory(ModelFactory[PlaceOrder]):
 class OrderFactory(ModelFactory[Order]):
     status = OrderStatus.PENDING
     charge_state = ChargeState.IN_FLIGHT
+    origin = OrderOrigin.SHOP
+    frame_name = None
     nickname = "Tia do Pavê"
     message = "Felicidades!"
     immortal_tier = ImmortalTier.COMMON
@@ -132,6 +136,19 @@ class OrderFactory(ModelFactory[Order]):
         return OrderId(uuid7())
 
 
+class QuadroOrderFactory(OrderFactory):
+    """Presente de R$ 150,00 do Quadro dos Apoiadores, com o nome que vai para a parede."""
+
+    origin = OrderOrigin.QUADRO
+    frame_name = "Tio Carlos e Tia Ana"
+    nickname = None
+    message = None
+    immortal_tier = ImmortalTier.NONE
+    lines = ()
+    gifts_total = Decimal("150.00")
+    immortal_total = Decimal("0.00")
+
+
 class PaymentEventFactory(ModelFactory[PaymentEvent]):
     type = "PAYMENT_CONFIRMED"
     kind = PaymentEventKind.PAID
@@ -163,6 +180,22 @@ def pix_payload(**changes: object) -> Json:
         "nickname": "Tia do Pavê",
         "privacy_version": PRIVACY_VERSION,
         "lines": [{"item_id": "sofa-soneca", "amount": "320.00"}],
+        "payer": {
+            "full_name": "Maria da Silva",
+            "cpf": VALID_CPF,
+            "email": "maria@example.com",
+            "phone": VALID_PHONE,
+        },
+        "payment": {"method": "pix"},
+    }
+    return payload | changes
+
+
+def quadro_payload(**changes: object) -> Json:
+    payload: Json = {
+        "amount": "150.00",
+        "frame_name": "Tio Carlos e Tia Ana",
+        "privacy_version": PRIVACY_VERSION,
         "payer": {
             "full_name": "Maria da Silva",
             "cpf": VALID_CPF,
@@ -212,3 +245,8 @@ def pix_automatic_payment(installments: int = 3) -> Json:
 def order_with(payment: Json, **changes: object) -> PlaceOrder:
     """O comando que a API montaria a partir deste pagamento."""
     return PlaceOrder.model_validate_json(json.dumps(pix_payload(payment=payment, **changes)))
+
+
+def quadro_order_with(**changes: object) -> PlaceQuadroOrder:
+    """O mesmo para o presente do quadro."""
+    return PlaceQuadroOrder.model_validate_json(json.dumps(quadro_payload(**changes)))

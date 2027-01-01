@@ -10,8 +10,9 @@ from app.api.openapi import ORDER_TOKEN, problems, requires
 from app.api.order_events import MEDIA_TYPE, OrderEventsResponse
 from app.api.schemas import OrderView
 from app.api.services import Services
+from app.application.checkout import PlacedOrder
 from app.domain.errors import IdempotencyKeyMissingError
-from app.domain.models import OrderId, PaymentMethod, PlaceOrder
+from app.domain.models import OrderId, PaymentMethod, PlaceOrder, PlaceQuadroOrder
 from app.infra.request_context import current_request_context
 
 _COOKIE: Final = "order_token"
@@ -20,6 +21,7 @@ _COOKIE_MAX_AGE: Final = 7 * _DAY
 # O banco pode confirmar o boleto muitos dias depois do vencimento.
 _BOLETO_COOKIE_MAX_AGE: Final = 30 * _DAY
 _commands: TypeAdapter[PlaceOrder] = TypeAdapter(PlaceOrder)
+_quadro_commands: TypeAdapter[PlaceQuadroOrder] = TypeAdapter(PlaceQuadroOrder)
 
 OrderToken = Annotated[str | None, Cookie(include_in_schema=False)]
 
@@ -27,27 +29,34 @@ OrderToken = Annotated[str | None, Cookie(include_in_schema=False)]
 def build_orders_router(services: Services) -> APIRouter:
     router = APIRouter(prefix="/orders", responses=problems("validation", "rate-limited"))
     follow_errors = problems("not-found")
-
-    @router.post(
-        "",
-        status_code=201,
-        responses=problems(
-            "idempotency-key-missing",
-            "payment-declined",
-            "idempotency-conflict",
-            "payload-too-large",
-            "payment-unavailable",
-        ),
+    place_errors = problems(
+        "idempotency-key-missing",
+        "payment-declined",
+        "idempotency-conflict",
+        "payload-too-large",
+        "payment-unavailable",
     )
+
+    @router.post("", status_code=201, responses=place_errors)
     async def place_order(
         request: Request, response: Response, idempotency_key: Annotated[str | None, Header()] = None
     ) -> OrderView:
         key = _parse_key(idempotency_key)
         command = await read_json(request, _commands)
-        context = current_request_context()
-        placed = await services.checkout.place_order(
-            command, idempotency_key=key, client_ip=context.client_ip if context else ""
-        )
+        placed = await services.checkout.place_order(command, idempotency_key=key, client_ip=_client_ip())
+        return _follow(response, placed)
+
+    @router.post("/quadro", status_code=201, responses=place_errors)
+    async def place_quadro_order(
+        request: Request, response: Response, idempotency_key: Annotated[str | None, Header()] = None
+    ) -> OrderView:
+        key = _parse_key(idempotency_key)
+        command = await read_json(request, _quadro_commands)
+        placed = await services.checkout.place_quadro_order(command, idempotency_key=key, client_ip=_client_ip())
+        return _follow(response, placed)
+
+    def _follow(response: Response, placed: PlacedOrder) -> OrderView:
+        """Entrega a credencial que deixa este navegador, e só ele, acompanhar o pedido."""
         response.set_cookie(
             _COOKIE,
             placed.token,
@@ -73,9 +82,7 @@ def build_orders_router(services: Services) -> APIRouter:
     )
     async def order_events(order_id: UUID, order_token: OrderToken = None) -> OrderEventsResponse:
         await services.order_queries.authorize(OrderId(order_id), order_token)
-        context = current_request_context()
-        client_ip = context.client_ip if context else ""
-        return OrderEventsResponse(services.order_streams, OrderId(order_id), client_ip=client_ip)
+        return OrderEventsResponse(services.order_streams, OrderId(order_id), client_ip=_client_ip())
 
     return router
 
@@ -88,6 +95,11 @@ def build_dev_router(services: Services) -> APIRouter:
         await services.payment_events.simulate_confirmation(order_id)
 
     return router
+
+
+def _client_ip() -> str:
+    context = current_request_context()
+    return context.client_ip if context else ""
 
 
 def _parse_key(value: str | None) -> UUID:

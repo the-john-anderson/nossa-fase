@@ -41,6 +41,10 @@ footer {
   font-size: var(--text-caption);
 }
 
+.quadro {
+  justify-self: start;
+}
+
 .links,
 .legal {
   display: flex;
@@ -49,6 +53,7 @@ footer {
   gap: 0.25rem 1.25rem;
 }
 
+.quadro,
 .links a {
   display: inline-flex;
   align-items: center;
@@ -102,6 +107,7 @@ footer {
     background: var(--md-primary);
   }
 
+  .quadro:hover,
   .links a:hover {
     color: var(--md-primary);
   }

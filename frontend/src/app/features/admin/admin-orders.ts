@@ -10,7 +10,12 @@ import {
 
 import { ApiClient } from '../../core/api/api-client';
 import { type ApiError, toApiError } from '../../core/api/api-error';
-import { type AdminOrder, type ImmortalTierId, type OrderStatus } from '../../core/api/models';
+import {
+  type AdminOrder,
+  type ImmortalTierId,
+  type OrderOrigin,
+  type OrderStatus,
+} from '../../core/api/models';
 import { pixAutoPlanStatusLabel } from '../../core/api/pix-automatic-labels';
 import { CalendarDatePipe, FullDatePipe } from '../../core/dates/dates';
 import { BACKUP_RETENTION_DAYS } from '../../core/legal/legal';
@@ -27,6 +32,10 @@ const STATUS_LABELS: Readonly<Record<OrderStatus, string>> = {
   declined: 'Recusado',
   expired: 'Expirado',
   refunded: 'Estornado',
+};
+const ORIGIN_LABELS: Readonly<Record<OrderOrigin, string>> = {
+  shop: 'Loja',
+  quadro: 'Quadro',
 };
 const TIER_LABELS: Readonly<Record<ImmortalTierId, string>> = {
   none: 'Recado',
@@ -69,6 +78,7 @@ export class AdminOrders {
   } | null>(null);
   protected readonly announcement = signal('');
   protected readonly statusLabels = STATUS_LABELS;
+  protected readonly originLabels = ORIGIN_LABELS;
   protected readonly tierLabels = TIER_LABELS;
   protected readonly methodLabel = paymentLabel;
   protected readonly split = cardSplit;
@@ -198,6 +208,8 @@ export class AdminOrders {
     try {
       const erased = await this.api.anonymizeOrder(id);
       this.orders.update(id, () => erased);
+      // O diálogo, já fechado, ainda teria o nome de quem pagou.
+      this.candidate.update((order) => (order?.id === id ? null : order));
       this.announcement.set(`Dados pessoais apagados do ${this.reference(erased)}.`);
       this.keepFocusOn(id);
     } catch (cause) {

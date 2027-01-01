@@ -1,7 +1,12 @@
 import { expect, type Page, test } from '@playwright/test';
 
 import { PRIVACY_VERSION } from '../src/app/core/legal/legal';
-import { ORDER_ID, orderJson, pixAutomaticPlanJson } from '../src/app/testing/fixtures';
+import {
+  ORDER_ID,
+  orderJson,
+  pixAutomaticPlanJson,
+  quadroOrderJson,
+} from '../src/app/testing/fixtures';
 import {
   CARDS,
   chooseItem,
@@ -296,6 +301,8 @@ function orderView(id: string, status: string, method: string): object {
   return {
     id,
     status,
+    origin: 'shop',
+    frame_name: null,
     total: '50.00',
     gifts_total: '50.00',
     immortal_total: '0.00',
@@ -414,3 +421,39 @@ test('Pix Automático em tela de 320 px: situação de cada parcela visível, se
   expect(overflowing).toEqual([]);
   await expectHealthy(page);
 });
+
+for (const status of ['pending', 'paid'] as const) {
+  test(`presente do quadro (${status}) aberto em /pedido vai para a tela dele sem piscar erro`, async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      const seen: string[] = [];
+      Object.assign(window, { flashedAlerts: seen });
+      new MutationObserver(() => {
+        for (const alert of document.querySelectorAll('[role="alert"]')) {
+          const text = alert.textContent.trim();
+          if (text !== '') {
+            seen.push(text);
+          }
+        }
+      }).observe(document, { childList: true, subtree: true });
+    });
+    await page.route(`**/api/orders/${ORDER_ID}`, (route) =>
+      route.fulfill({
+        json:
+          status === 'paid'
+            ? { ...quadroOrderJson, status: 'paid', pix: null, paid_at: '2027-01-01T00:05:00Z' }
+            : quadroOrderJson,
+      }),
+    );
+    await page.goto(`/pedido/${ORDER_ID}`);
+    await expect(page).toHaveURL(new RegExp(`/quadro/pedido/${ORDER_ID}$`));
+    await expect(
+      status === 'paid'
+        ? page.getByRole('heading', { name: /Você está no quadro!/ })
+        : page.getByTestId('order-pending'),
+    ).toBeVisible();
+    await expect(page.getByTestId('pills')).toHaveCount(0);
+    expect(await page.evaluate(() => Reflect.get(window, 'flashedAlerts') as string[])).toEqual([]);
+  });
+}

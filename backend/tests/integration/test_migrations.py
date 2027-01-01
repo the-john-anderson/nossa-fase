@@ -33,6 +33,7 @@ from app.domain.models import (
     ImmortalTier,
     InstallmentStatus,
     OrderId,
+    OrderOrigin,
     OrderStatus,
     PaymentMethod,
     PixAutoAuthStatus,
@@ -60,9 +61,17 @@ from app.infra.db.refunds import PostgresRefundRepository
 from app.infra.db.rows import fetch_all
 from app.infra.db.whatsapp import PostgresWhatsAppRepository
 from app.infra.payments.mock import MockPaymentGateway
-from tests.adversarial.support import MailRecorder, as_object, mail_worker, order_id_of, order_token_of, submit
+from tests.adversarial.support import (
+    MailRecorder,
+    as_object,
+    mail_worker,
+    order_id_of,
+    order_token_of,
+    place_quadro,
+    submit,
+)
 from tests.conftest import build_world
-from tests.factories import PaymentEventFactory
+from tests.factories import PaymentEventFactory, quadro_order_with
 from tests.postgres import PostgresServer, dump, query
 
 if TYPE_CHECKING:
@@ -158,6 +167,68 @@ async def _site(
         transport = httpx.ASGITransport(app=world.app)
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
             yield world, client
+
+
+_SUPPORTERS: Final = "SELECT * FROM v_quadro_apoiadores"
+
+
+async def test_the_quadro_joins_the_old_supporters(
+    blank_url: SecretStr, tmp_path: Path, catalog: Catalog, capabilities: PaymentCapabilities
+) -> None:
+    """A view junta quem já tinha presenteado na lojinha com quem presenteia no dia da festa, e só com quem pagou."""
+    files = {file.name: file.read_text(encoding="utf-8") for file in MIGRATIONS_DIR.glob("*.sql")}
+    earlier = _migrations(tmp_path / "ate-a-5", {name: sql for name, sql in files.items() if name < "0006"})
+    # Fechada antes de o site abrir: a trava do migrador dura enquanto a conexão dele.
+    async with await _connect(blank_url) as migrating:
+        await migrate(migrating, folder=earlier)
+    written, silent, waiting = uuid7(), uuid7(), uuid7()
+    changes: dict[UUID, Values] = {
+        written: {"paid_at": datetime(2026, 1, 1, tzinfo=UTC)},
+        silent: _SILENT | {"paid_at": datetime(2026, 1, 2, tzinfo=UTC)},
+        waiting: {"status": "pending", "paid_at": None},
+    }
+    connect = psycopg.Connection[DictRow].connect
+    with connect(blank_url.get_secret_value(), autocommit=True, row_factory=dict_row) as connection:
+        for order_id, change in changes.items():
+            _insert(connection, "orders", _family(order_id)["orders"] | change)
+
+    async with _site(blank_url, catalog, capabilities) as (world, _):
+        old = await world.orders.get(OrderId(written))
+        assert old is not None
+        assert (old.origin, old.frame_name) == (OrderOrigin.SHOP, None)
+        named = await place_quadro(world)
+        nameless = await place_quadro(world, quadro_order_with(frame_name="  ", amount="5.00"))
+        _ = await place_quadro(world, quadro_order_with(frame_name="Quem não pagou"))
+        for order in (named, nameless):
+            event = PaymentEventFactory.build(order_id=order.id, value=order.total)
+            assert await world.payment_events.handle(event) is OrderStatus.PAID
+
+        found = query(blank_url, _SUPPORTERS)
+        assert list(found[0]) == [
+            "order_id",
+            "origin",
+            "payer_name",
+            "mural_name",
+            "frame_name",
+            "nome_sugerido",
+            "amount_cents",
+            "paid_at",
+            "created_at",
+        ]
+        chosen = ("order_id", "origin", "payer_name", "mural_name", "frame_name", "nome_sugerido", "amount_cents")
+        payer = "Maria da Silva"
+        assert [tuple(row[column] for column in chosen) for row in found] == [
+            (written, "shop", payer, "Tia do Pavê", None, "Tia do Pavê", 32100),
+            # Sem recado, o apelido não foi guardado: sobra o nome de quem pagou.
+            (silent, "shop", payer, None, None, payer, 32100),
+            (named.id, "quadro", payer, None, "Tio Carlos e Tia Ana", "Tio Carlos e Tia Ana", 15000),
+            (nameless.id, "quadro", payer, None, None, payer, 500),
+        ]
+
+        # Quem pediu para sair continua na conta, sem nome nenhum.
+        _ = await world.admin.anonymize(named.id)
+        (erased,) = [row for row in query(blank_url, _SUPPORTERS) if row["order_id"] == named.id]
+        assert (erased["frame_name"], erased["nome_sugerido"], erased["amount_cents"]) == (None, None, 15000)
 
 
 async def test_the_site_goes_on_from_a_database_already_in_use(
@@ -293,6 +364,7 @@ _OTHER: Final = UUID(int=1)
 _SILENT: Final[Values] = {"immortal_tier": "none", "nickname": None, "message": None}
 _PIX: Final[Values] = {"pix_qr_code": "iVBORw0KGgo=", "pix_copy_paste": "00020126", "pix_expires_at": _AT}
 _BOLETO: Final[Values] = {"boleto_line": "0" * 47, "boleto_barcode": "0" * 44, "boleto_due_date": _DAY}
+_QUADRO: Final[Values] = _SILENT | {"origin": "quadro", "frame_name": "Tio Carlos e Tia Ana"}
 _ERASED: Final[Values] = {
     "anonymized_at": _AT,
     "payer_name": None,
@@ -532,6 +604,14 @@ _REFUSED: Final[dict[str, tuple[tuple[str, Values], ...]]] = {
         ("orders_anonymized_check", _ERASED | {"fingerprint": "assinatura"}),
         ("orders_anonymized_check", _ERASED | _PIX),
         ("orders_anonymized_check", _ERASED | _BOLETO),
+        ("orders_anonymized_check", _QUADRO | _ERASED),
+        ("orders_origin_check", _SILENT | {"origin": "mural"}),
+        # Um pedido com recado não pode ser do quadro: ele iria para o mural.
+        ("orders_quadro_check", {"origin": "quadro"}),
+        # O nome do quadro só existe em pedido do quadro, com 1 a 60 caracteres.
+        ("orders_frame_name_check", {"frame_name": "Tia Ana"}),
+        ("orders_frame_name_check", _QUADRO | {"frame_name": ""}),
+        ("orders_frame_name_check", _QUADRO | {"frame_name": "a" * 61}),
     ),
     "order_lines": (
         ("order_lines_amount_cents_check", {"amount_cents": 0}),
@@ -810,6 +890,9 @@ def test_every_constraint_has_a_case_above(schema: Schema) -> None:
         ("orders", _BOLETO | {"method": "boleto"}),
         ("orders", _ERASED),
         ("orders", _ERASED | {"immortal_tier": "none"}),
+        ("orders", _QUADRO | {"frame_name": "ã" * 60}),
+        ("orders", _QUADRO | {"frame_name": None}),
+        ("orders", _QUADRO | _ERASED | {"frame_name": None}),
         ("orders", {"privacy_version": None, "privacy_accepted_at": None}),
         ("orders", {"method": "credit_card", "installments": 21}),
         ("orders", {"method": "pix_automatic", "installments": 2}),
@@ -833,6 +916,7 @@ def test_the_schema_accepts_what_the_site_writes(schema: Schema, table: str, cha
         ("orders_charge_state_check", ChargeState),
         ("orders_method_check", PaymentMethod),
         ("orders_immortal_tier_check", ImmortalTier),
+        ("orders_origin_check", OrderOrigin),
         ("pix_automatic_plans_status_check", PixAutoAuthStatus),
         ("pix_automatic_installments_status_check", InstallmentStatus),
         ("email_outbox_kind_check", EmailKind),

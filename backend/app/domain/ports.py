@@ -59,6 +59,7 @@ if TYPE_CHECKING:
         NewLoginCode,
         NewOrder,
         Order,
+        OrderCommand,
         OrderId,
         OrderInstallment,
         OrderStatus,
@@ -68,7 +69,6 @@ if TYPE_CHECKING:
         PaymentEvent,
         PaymentEventKind,
         PixAutoAuthStatus,
-        PlaceOrder,
         RefundRequest,
         Reservation,
         SalesSummary,
@@ -90,7 +90,7 @@ class PaymentGateway(Protocol):
     @property
     def capabilities(self) -> PaymentCapabilities: ...
 
-    async def create_charge(self, order: Order, command: PlaceOrder, *, client_ip: str) -> Charge:
+    async def create_charge(self, order: Order, command: OrderCommand, *, client_ip: str) -> Charge:
         """Cria a cobrança uma única vez. Com dois cartões, só reserva os valores: quem cobra é `capture_cards`.
 
         Levanta `PaymentDeclinedError` (`PayerRejectedError` se a recusa foi dos dados do pagador, antes da cobrança),

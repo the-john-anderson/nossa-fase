@@ -6,7 +6,17 @@ import {
   RETENTION_DEADLINE,
   WEDDING_DATE,
 } from '../src/app/core/legal/legal';
-import { chooseItem, collectErrors, enter, expectHealthy, mockCatalog } from './support';
+import {
+  chooseGift,
+  chooseItem,
+  collectErrors,
+  enter,
+  expectHealthy,
+  fillPayer,
+  mockCatalog,
+  openQuadro,
+  payQuadro,
+} from './support';
 
 const PAGES = [
   { path: '/privacidade', testId: 'privacy-page', title: 'Política de Privacidade' },
@@ -15,6 +25,11 @@ const PAGES = [
 
 function section(page: Page, id: string): Locator {
   return page.locator(`section#${id}`);
+}
+
+/** O que o site guarda neste navegador, pelo nome. */
+async function storedKeys(page: Page): Promise<string[]> {
+  return page.evaluate(() => [...Object.keys(localStorage), ...Object.keys(sessionStorage)]);
 }
 
 /** Todos os trechos aparecem na seção, sem depender de quebra de linha. */
@@ -83,7 +98,14 @@ for (const { path, testId, title } of PAGES) {
 }
 
 test('o rodapé de toda página leva à política e aos termos', async ({ page }) => {
-  for (const start of ['/', '/mochila', '/privacidade', '/termos', '/rota-que-nao-existe']) {
+  for (const start of [
+    '/',
+    '/mochila',
+    '/quadro',
+    '/privacidade',
+    '/termos',
+    '/rota-que-nao-existe',
+  ]) {
     for (const { title, path, testId } of PAGES) {
       await (start === '/' ? enter(page) : page.goto(start));
       const link = page
@@ -155,6 +177,14 @@ test('a política diz quais dados são usados, para quê e com que base legal', 
   await expectTexts(row(/^Dados do cartão/), ['Só no Asaas', 'não são gravados']);
   await expectTexts(row(/^Pedido\s*Presentes/), ['Pix Automático', 'cronograma de parcelas']);
   await expectTexts(row(/^Apelido e recado/), ['consentimento (art. 7º, I)', 'retirar a qualquer']);
+  await expectTexts(row(/^Nome para o quadro/), [
+    'quadro físico da casa de John e Laila',
+    'consentimento (art. 7º, I)',
+    'retirar a qualquer',
+    'Se você deixar em branco',
+    'gráfica',
+    'Nunca em uma página pública',
+  ]);
   await expectTexts(row(/^Endereço IP/), [
     'Legítimo interesse',
     'art. 7º, IX',
@@ -183,11 +213,14 @@ test('a política nomeia os serviços, a transferência para fora, o prazo e os 
     'Transferência para fora do Brasil',
     'art. 33',
     'Estados Unidos',
+    'gráfica',
     'Não vendemos dados',
   ]);
   await expectTexts(section(page, 'retencao'), [
     `até ${RETENTION_DEADLINE}`,
     'Uma exceção, no Pix Automático',
+    'Quadro da casa',
+    'lista usada para montá-lo',
     'Cópias de segurança',
     'Asaas',
   ]);
@@ -217,10 +250,7 @@ test('a política lista tudo que o site grava no navegador, e nada além', async
   await chooseItem(page, 'Sofá da Soneca Lendária');
   await page.getByRole('button', { name: 'Música' }).click();
   await page.getByRole('button', { name: 'Mudo' }).click();
-  const kept = await page.evaluate(() => [
-    ...Object.keys(localStorage),
-    ...Object.keys(sessionStorage),
-  ]);
+  const kept = await storedKeys(page);
   expect(kept.length).toBeGreaterThanOrEqual(4);
   expect(await context.cookies()).toEqual([]);
 
@@ -231,6 +261,23 @@ test('a política lista tudo que o site grava no navegador, e nada além', async
     'order_token',
     '7 dias; 30 no boleto',
   ]);
+  for (const key of kept) {
+    await expect(cookies.getByRole('rowheader', { name: key })).toBeVisible();
+  }
+});
+
+test('a política lista também o que um presente no quadro grava', async ({ page }) => {
+  await openQuadro(page);
+  await chooseGift(page, '50');
+  await fillPayer(page);
+  await payQuadro(page);
+  await expect(page.getByRole('heading', { name: 'Aguardando pagamento via Pix' })).toBeVisible();
+  const kept = await storedKeys(page);
+  expect(kept).toEqual(
+    expect.arrayContaining(['nossafase.quadro.pedido', 'nossafase.quadro.tentativa']),
+  );
+  await page.goto('/privacidade');
+  const cookies = section(page, 'cookies');
   for (const key of kept) {
     await expect(cookies.getByRole('rowheader', { name: key })).toBeVisible();
   }
@@ -249,6 +296,9 @@ test('os termos deixam claro que os presentes são simbólicos, livres e sem ent
     'O valor é livre',
     /R\$\s5,00/,
     'mínimo técnico do meio de pagamento',
+    'Quadro dos Apoiadores',
+    'pago por Pix ou cartão de crédito',
+    'são só ilustração',
     'Asaas',
     'Pix, Pix Automático, boleto ou cartão de crédito',
     '2 a 12 parcelas mensais sem cartão de crédito',

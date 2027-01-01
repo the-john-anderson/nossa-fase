@@ -13,11 +13,12 @@ import {
   orderJson,
   pixAutomaticPlanJson,
   problemJson,
+  quadroOrderJson,
 } from '../../testing/fixtures';
 import { cents } from '../money/money';
 import { ApiClient } from './api-client';
 import { ApiError } from './api-error';
-import { catalogDecoder, type OrderRequest } from './models';
+import { catalogDecoder, type OrderRequest, type QuadroOrderRequest } from './models';
 
 const orderRequest: OrderRequest = {
   immortal_tier: 'none',
@@ -32,6 +33,14 @@ const orderRequest: OrderRequest = {
     email: 'fulana@example.com',
     phone: '11999998888',
   },
+  payment: { method: 'pix' },
+};
+
+const quadroRequest: QuadroOrderRequest = {
+  amount: cents(10_000),
+  frame_name: null,
+  privacy_version: '2026-12-24',
+  payer: orderRequest.payer,
   payment: { method: 'pix' },
 };
 
@@ -88,6 +97,8 @@ describe('ApiClient', () => {
   it.each([
     ['dinheiro como número', { ...orderJson, total: 370 }],
     ['status desconhecido', { ...orderJson, status: 'maybe' }],
+    ['pedido sem origem', { ...orderJson, origin: undefined }],
+    ['nome do quadro que não é texto', { ...quadroOrderJson, frame_name: ['Tio Carlos'] }],
     ['campo ausente', { ...orderJson, lines: undefined }],
     ['data inválida', { ...orderJson, created_at: 'ontem' }],
     [
@@ -160,6 +171,54 @@ describe('ApiClient', () => {
       { amount: 20_000, installments: 1 },
       { amount: 12_000, installments: 3 },
     ]);
+  });
+
+  it.each<[string, Partial<QuadroOrderRequest>]>([
+    ['por Pix e sem nome', {}],
+    [
+      'no cartão e com nome',
+      {
+        frame_name: 'Tio Carlos e Tia Ana',
+        payment: {
+          method: 'credit_card',
+          installments: 3,
+          card: {
+            holder_name: 'FULANA',
+            number: '4111111111111111',
+            expiry_month: '12',
+            expiry_year: '2040',
+            cvv: '123',
+          },
+          billing: { postal_code: '01310100', address_number: '100' },
+        },
+      },
+    ],
+  ])('presente do quadro %s: rota própria, chave e valor decimal', async (_name, changes) => {
+    const gift = { ...quadroRequest, ...changes };
+    const promise = api.createQuadroOrder(gift, 'chave-2');
+    const pending = http.expectOne({ method: 'POST', url: '/api/orders/quadro' });
+    expect(pending.request.headers.get('Idempotency-Key')).toBe('chave-2');
+    expect(pending.request.body).toEqual({ ...gift, amount: '100.00' });
+    // Desistir antes dos 95 s do nginx deixaria uma cobrança sem resposta.
+    expect(pending.request.timeout).toBeGreaterThan(95_000);
+    pending.flush(
+      { ...quadroOrderJson, method: gift.payment.method, frame_name: gift.frame_name },
+      { status: 201, statusText: 'Created' },
+    );
+    expect(await promise).toMatchObject({
+      origin: 'quadro',
+      frame_name: gift.frame_name,
+      total: 10_000,
+      lines: [],
+    });
+  });
+
+  it('presente do quadro: recusa a resposta com origem desconhecida', async () => {
+    const error = captureError(api.createQuadroOrder(quadroRequest, 'chave-2'));
+    http
+      .expectOne('/api/orders/quadro')
+      .flush({ ...quadroOrderJson, origin: 'feira' }, { status: 201, statusText: 'Created' });
+    expect((await error).kind).toBe('contract');
   });
 
   it('Pix Automático: envia método e parcelas e decodifica o plano retornado', async () => {
@@ -277,6 +336,8 @@ describe('ApiClient', () => {
         {
           id: ORDER_ID,
           status: 'paid',
+          origin: 'shop',
+          frame_name: null,
           nickname: 'Tia',
           payer_name: 'Fulana',
           payer_email: 'fulana@example.com',
@@ -296,10 +357,14 @@ describe('ApiClient', () => {
           charge_ids: [],
           refund: null,
         },
+        { ...adminOrderJson, origin: 'quadro', frame_name: 'Tio Carlos e Tia Ana', lines: [] },
       ],
       next_before: null,
     });
-    expect((await orders).orders[0]?.lines[0]?.percent).toBe('25.00');
+    const [gift, framed] = (await orders).orders;
+    expect(gift?.lines[0]?.percent).toBe('25.00');
+    expect([gift?.origin, gift?.frame_name]).toEqual(['shop', null]);
+    expect([framed?.origin, framed?.frame_name]).toEqual(['quadro', 'Tio Carlos e Tia Ana']);
 
     const cancelled = api.cancelPixAutomatic(ORDER_ID);
     const cancelRequest = http.expectOne({

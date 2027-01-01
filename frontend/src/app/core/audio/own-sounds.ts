@@ -25,6 +25,10 @@ class WithoutClick implements AudioService {
     this.site.toggleMusic();
   }
 
+  setQuiet(quiet: boolean): void {
+    this.site.setQuiet(quiet);
+  }
+
   play(effect: SoundEffect): void {
     if (effect !== 'click') {
       this.site.play(effect);

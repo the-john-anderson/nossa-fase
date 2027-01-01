@@ -114,7 +114,8 @@ class PostgresAdminRepository:
             found = await fetch_all(connection, "SELECT payer_email FROM orders WHERE id = %(id)s FOR UPDATE", key)
             cursor = await connection.execute(
                 "UPDATE orders SET payer_name = NULL, payer_email = NULL, nickname = NULL, message = NULL, "
-                "fingerprint = '', pix_qr_code = NULL, pix_copy_paste = NULL, pix_expires_at = NULL, "
+                "frame_name = NULL, fingerprint = '', "
+                "pix_qr_code = NULL, pix_copy_paste = NULL, pix_expires_at = NULL, "
                 "boleto_line = NULL, boleto_barcode = NULL, boleto_due_date = NULL, anonymized_at = %(at)s "
                 "WHERE id = %(id)s AND status <> 'pending' AND anonymized_at IS NULL",
                 {**key, "at": at},

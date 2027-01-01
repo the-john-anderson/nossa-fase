@@ -14,6 +14,7 @@ import { uniqueId } from './unique-id';
 
 export type TextFieldType = 'text' | 'email' | 'tel' | 'password' | 'search';
 export type TextFieldInputMode = 'text' | 'numeric' | 'decimal' | 'email' | 'tel' | 'search';
+export type TextFieldSize = 'md' | 'lg';
 
 const COUNTER_WARNING = 20;
 
@@ -27,11 +28,13 @@ const COUNTER_WARNING = 20;
  *   sempre e ganha dos erros do formulário (use para erros vindos do servidor).
  *
  * O contador conta caracteres como o backend (code points), e passar do limite não corta o texto.
+ * Com `strict`, o próprio navegador para de aceitar letras no limite.
  */
 @Component({
   selector: 'pm-text-field',
   templateUrl: './text-field.html',
   styleUrl: './text-field.css',
+  host: { '[attr.data-size]': 'size()' },
 })
 export class TextField implements FormValueControl<string> {
   readonly value = model('');
@@ -48,6 +51,10 @@ export class TextField implements FormValueControl<string> {
   readonly prefix = input('');
   /** Liga o contador. */
   readonly maxLength = input<number | undefined>(undefined);
+  /** O limite vale já na digitação, em vez de virar erro. */
+  readonly strict = input(false, { transform: booleanAttribute });
+  /** `lg` é o campo principal da tela, com a letra do jogo. */
+  readonly size = input<TextFieldSize>('md');
 
   readonly name = input('');
   readonly required = input(false, { transform: booleanAttribute });
@@ -60,6 +67,9 @@ export class TextField implements FormValueControl<string> {
     viewChild<ElementRef<HTMLInputElement | HTMLTextAreaElement>>('control');
   protected readonly id = uniqueId('campo');
   protected readonly length = computed(() => Array.from(this.value()).length);
+  // O maxlength nativo conta unidades UTF-16, enquanto o contador usa code points como o servidor.
+  // Mantemos o atributo nativo para o limite valer antes da hidratação e preservar o desfazer.
+  protected readonly hardLimit = computed(() => (this.strict() ? this.maxLength() : null));
   protected readonly remaining = computed(() => {
     const max = this.maxLength();
     return max === undefined ? null : max - this.length();

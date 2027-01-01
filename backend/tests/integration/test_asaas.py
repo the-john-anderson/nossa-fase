@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Final, override
@@ -17,17 +17,28 @@ from app.domain.errors import (
     PaymentUnavailableError,
     RefundRefusedError,
 )
-from app.domain.models import Order, PaymentEventKind, PaymentMethod, PlaceOrder
+from app.domain.models import Order, PaymentEventKind, PaymentMethod
 from app.infra.config import SplitRule
 from app.infra.payments.asaas import AsaasPaymentGateway
 from app.infra.payments.asaas_webhook import parse_webhook
-from tests.factories import VALID_CARD, VALID_CPF, CardPaymentFactory, OrderFactory, PlaceOrderFactory
+from tests.factories import (
+    VALID_CARD,
+    VALID_CPF,
+    CardPaymentFactory,
+    OrderFactory,
+    PlaceOrderFactory,
+    QuadroOrderFactory,
+    card_payment,
+    order_with,
+    quadro_order_with,
+)
 from tests.fake_http import BANK_REFUSAL, FakeHttp, Reply, bank_refusal, body_of, errors, number_text, reply
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator
+    from collections.abc import AsyncGenerator, Callable
 
-    from app.domain.models import PaymentCapabilities
+    from app.domain.models import OrderCommand, PaymentCapabilities
+    from tests.factories import Json
 
 pytestmark = pytest.mark.anyio
 
@@ -54,7 +65,7 @@ class Checkout:
     api: FakeHttp
     gateway: AsaasPaymentGateway
     order: Order
-    command: PlaceOrder
+    command: OrderCommand
 
     async def charge(self) -> object:
         return await self.gateway.create_charge(self.order, self.command, client_ip=IP)
@@ -166,6 +177,30 @@ async def test_installments_send_only_the_total(capabilities: PaymentCapabilitie
     assert body["installmentCount"] == 3
     assert number_text(request, "totalValue") == "321.00"
     assert not {"value", "installmentValue"} & set(body)
+
+
+@pytest.mark.parametrize("payment", [{"method": "pix"}, card_payment(), card_payment(installments=3)])
+@pytest.mark.parametrize(
+    ("factory", "command_with", "description"),
+    [
+        (OrderFactory, order_with, "Presente de casamento - John & Laila"),
+        (QuadroOrderFactory, quadro_order_with, "Presente de casamento — Quadro dos Apoiadores (John & Laila)"),
+    ],
+)
+async def test_the_description_says_which_page_the_gift_came_from(
+    capabilities: PaymentCapabilities,
+    factory: type[OrderFactory],
+    command_with: Callable[..., OrderCommand],
+    description: str,
+    payment: Json,
+) -> None:
+    command = command_with(payment=payment)
+    order = factory.build(method=command.method, installments=command.installments)
+    checkout = replace(_checkout(capabilities), order=order, command=command)
+    _ = await checkout.charge()
+    (request,) = checkout.api.sent(PAYMENTS)
+    assert body_of(request)["description"] == description
+    assert number_text(request, "value" if order.installments == 1 else "totalValue") == str(order.total)
 
 
 async def test_split_is_sent_as_exact_numbers(capabilities: PaymentCapabilities) -> None:

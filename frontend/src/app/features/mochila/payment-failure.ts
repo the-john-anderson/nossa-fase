@@ -59,7 +59,23 @@ const STALE_PAGE: ReadonlyMap<ApiErrorKind, string> = new Map<ApiErrorKind, stri
   ['total-changed', 'O valor do pedido foi atualizado'],
 ]);
 
-const NOT_CHARGED = 'Nada foi cobrado, e os presentes continuam na sua Mochila.';
+/** O que o texto diz do que está na tela que cobra: na Mochila são presentes; no quadro, um valor. */
+export interface FailureWording {
+  /** Onde ficou o que o convidado já tinha escolhido. */
+  readonly notCharged: string;
+  /** O que precisa ser igual para o servidor reconhecer a tentativa anterior. */
+  readonly resume: string;
+  /** Recusas com texto próprio. As outras usam o de `REFUSED_BEFORE_CHARGE`. */
+  readonly refusals: ReadonlyMap<ApiErrorKind, string>;
+}
+
+const BAG_WORDING: FailureWording = {
+  notCharged: 'Nada foi cobrado, e os presentes continuam na sua Mochila.',
+  resume:
+    'Para retomar o pedido anterior sem nova cobrança, informe os mesmos dados, presentes e forma de pagamento.',
+  refusals: new Map(),
+};
+
 const UNKNOWN_CHARGE = 'Não foi possível confirmar se este envio foi cobrado.';
 const SAFE_RETRY =
   'Você pode enviar de novo sem alterar os dados: se o pedido já tiver sido registrado, ele será reconhecido, e o sistema não cobra duas vezes.';
@@ -89,10 +105,11 @@ export function toFailure(
   error: ApiError,
   attempt: PaymentAttempt,
   method: PaymentMethod,
+  wording = BAG_WORDING,
 ): PaymentFailure {
   const isCard = isCardMethod(method);
   if (error.kind === 'payment-declined') {
-    return declined(error, method);
+    return declined(error, method, wording);
   }
   if (error.kind === 'idempotency-conflict') {
     return {
@@ -101,7 +118,7 @@ export function toFailure(
       messages: [
         'Ela tinha outros dados, e este navegador não recebeu a confirmação. Por segurança, nada novo foi cobrado agora.',
         'Confira o aplicativo do seu banco e o seu e-mail antes de pagar novamente.',
-        'Para retomar o pedido anterior sem nova cobrança, informe os mesmos dados, presentes e forma de pagamento.',
+        wording.resume,
       ],
       conflict: attempt,
     };
@@ -112,13 +129,13 @@ export function toFailure(
       ...PLAIN,
       title: 'Muitas tentativas em pouco tempo',
       messages: error.notCharged
-        ? [NOT_CHARGED, `${wait} e tente novamente${isCard ? OR_PIX : ''}.`]
+        ? [wording.notCharged, `${wait} e tente novamente${isCard ? OR_PIX : ''}.`]
         : [UNKNOWN_CHARGE, `${wait} antes de tentar novamente.`, SAFE_RETRY],
       offerPix: isCard && error.notCharged,
     };
   }
   // Antes do `not_charged` genérico: a recusa por documento antigo também vem com ele.
-  const refusal = REFUSED_BEFORE_CHARGE.get(error.kind);
+  const refusal = wording.refusals.get(error.kind) ?? REFUSED_BEFORE_CHARGE.get(error.kind);
   if (refusal !== undefined) {
     return {
       ...PLAIN,
@@ -132,7 +149,7 @@ export function toFailure(
       ...PLAIN,
       title: 'O pagamento não foi concluído',
       messages: [
-        NOT_CHARGED,
+        wording.notCharged,
         `O processamento está temporariamente indisponível. Tente novamente em alguns minutos${method === 'pix' ? '' : OR_PIX}.`,
       ],
       offerPix: method !== 'pix',
@@ -149,7 +166,11 @@ export function toFailure(
   };
 }
 
-function declined(error: ApiError, method: PaymentMethod): PaymentFailure {
+function declined(
+  error: ApiError,
+  method: PaymentMethod,
+  { notCharged }: FailureWording,
+): PaymentFailure {
   switch (method) {
     case 'pix':
     case 'boleto':
@@ -158,7 +179,7 @@ function declined(error: ApiError, method: PaymentMethod): PaymentFailure {
         ...PLAIN,
         title: `Não foi possível gerar ${CODE_NAMES[method]}`,
         messages: [
-          NOT_CHARGED,
+          notCharged,
           method === 'pix_automatic'
             ? 'Confira o nome completo, o CPF e o e-mail do pagador e tente novamente, ou pague com Pix.'
             : 'Confira o nome completo, o CPF e o e-mail do pagador e tente novamente.',
@@ -170,7 +191,7 @@ function declined(error: ApiError, method: PaymentMethod): PaymentFailure {
         ...PLAIN,
         title: 'Pagamento não autorizado',
         messages: [
-          NOT_CHARGED,
+          notCharged,
           'Confira os dados do cartão e do pagador, use outro cartão ou pague com Pix. Por segurança, os dados do cartão foram apagados desta página.',
         ],
         offerPix: true,
@@ -181,7 +202,7 @@ function declined(error: ApiError, method: PaymentMethod): PaymentFailure {
         title: 'Pagamento não autorizado',
         messages: [
           error.message,
-          NOT_CHARGED,
+          notCharged,
           'Por segurança, os dados dos dois cartões foram apagados desta página.',
         ],
         offerPix: true,

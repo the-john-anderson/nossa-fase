@@ -32,13 +32,19 @@ describe('resolveScene', () => {
     );
   });
 
-  it.each(['/mochila', '/pedido/123', '/privacidade', '/termos', '/admin', '/rota-desconhecida'])(
-    'coloca %s na cena calma de checkout',
-    (url) => {
-      expect(resolveScene(url, { gateOpen: false, section: 'lojinha', phase: 3 })).toBe('checkout');
-      expect(resolveScene(url, { gateOpen: true, section: null, phase: 1 })).toBe('checkout');
-    },
-  );
+  it.each([
+    '/mochila',
+    '/pedido/123',
+    '/quadro',
+    '/quadro/pedido/123',
+    '/privacidade',
+    '/termos',
+    '/admin',
+    '/rota-desconhecida',
+  ])('coloca %s na cena calma de checkout', (url) => {
+    expect(resolveScene(url, { gateOpen: false, section: 'lojinha', phase: 3 })).toBe('checkout');
+    expect(resolveScene(url, { gateOpen: true, section: null, phase: 1 })).toBe('checkout');
+  });
 });
 
 describe('MusicDirector', () => {

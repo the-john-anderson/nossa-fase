@@ -47,7 +47,7 @@ describe.each([
     expect(root.dataset['testid']).toBe(testId);
     expect(textOf(root.querySelector('h1'))).toBe(heading);
     expect(textOf(root.querySelector('[data-testid="legal-version"]'))).toBe(
-      `Versão ${PRIVACY_VERSION}, em vigor desde 31 de dezembro de 2026`,
+      `Versão ${PRIVACY_VERSION}, em vigor desde 1 de janeiro de 2027`,
     );
     const card = root.querySelector('[data-testid="controller-info"]');
     expect(textOf(card)).toContain('Fulana de Tal & Cia.');
@@ -167,6 +167,8 @@ describe('Conteúdo da Política de Privacidade', () => {
       'nossafase.mochila',
       'nossafase.pedido',
       'nossafase.tentativa',
+      'nossafase.quadro.pedido',
+      'nossafase.quadro.tentativa',
       'nossafase.audio.mudo',
       'nossafase.audio.sem-musica',
       'nossafase_guest_session',
@@ -176,8 +178,61 @@ describe('Conteúdo da Política de Privacidade', () => {
       'nossafase.checkin',
     ]);
     expect(rowOf(root, 'order_token')).toContain('7 dias; 30 no boleto');
+    expect(rowOf(root, 'nossafase.quadro.pedido')).toMatch(
+      /código do pedido feito no Quadro dos Apoiadores.*Não guarda o valor nem o nome para o quadro\..*Até o site mostrar o resultado do pagamento/,
+    );
+    expect(rowOf(root, 'nossafase.quadro.tentativa')).toMatch(
+      /código aleatório que impede cobrar duas vezes.*Quadro dos Apoiadores.*Até o servidor confirmar/,
+    );
     expect(textOf(root.querySelector('#cookies'))).toContain(
       'não usa cookies de publicidade, de análise de audiência nem de rastreamento',
+    );
+  });
+
+  it('pede consentimento para o nome do quadro e o usa só no quadro da casa', async () => {
+    const root = await render(Privacy);
+    const row = rowOf(root, 'Nome para o quadro');
+    expect(row).toContain('Só no Quadro dos Apoiadores, e só se você quiser escrever');
+    expect(row).toMatch(
+      /Compor o quadro físico da casa de John e Laila, e nada mais\..*na página do seu pedido, no seu recibo e no aviso aos noivos\..*Seu consentimento \(art\. 7º, I\), que você pode retirar a qualquer momento/,
+    );
+    expect(row).toMatch(/Se você deixar em branco,.*o nome de quem pagou\..*art\. 7º, V\)/);
+    expect(row).toMatch(
+      /Banco de dados do site.*quadro na casa dos noivos.*uma gráfica.*recebe só os nomes\. Nunca em uma página pública/,
+    );
+    expect(rowOf(root, 'Resend')).toMatch(
+      /Se escrever um nome para o quadro, traz esse nome\..*aviso aos noivos, com.*recado e nome para o quadro/,
+    );
+    expect(textOf(root.querySelector('#compartilhamento'))).toContain(
+      'a uma gráfica, ela recebe só os nomes que vão nele, sem valores nem contatos',
+    );
+  });
+
+  it('deixa claro que o nome é opcional e nunca público, nem na página aberta a buscadores', async () => {
+    const root = await render(Privacy);
+    expect(textOf(root.querySelector('[aria-labelledby="resumo"]'))).toMatch(
+      /O nome para o quadro também é opcional\..*nunca aparece em uma página pública/,
+    );
+    const data = root.querySelector('#dados');
+    expect(textOf(data)).toContain('Apelido, recado e nome para o quadro são opcionais');
+    expect(textOf(data)).toContain('O mural não mostra valores nem o nome escrito para o quadro');
+    expect(textOf(data)).toMatch(
+      /Pedimos aos buscadores que não mostrem o site\. A exceção é a página do Quadro dos Apoiadores, que não traz dados de nenhum convidado/,
+    );
+    expect(textOf(data?.querySelector('a[href="/quadro"]') ?? null)).toBe('Quadro dos Apoiadores');
+  });
+
+  it('diz que o nome sai do site no prazo, mas fica no quadro da casa, e como tirá-lo', async () => {
+    const root = await render(Privacy);
+    const retention = textOf(root.querySelector('#retencao'));
+    expect(retention).toMatch(
+      /Também apagamos nome, e-mail, telefone [^.]*apelido, nome para o quadro, código/,
+    );
+    expect(retention).toMatch(
+      /Quadro da casa: os nomes continuam nele.*depois que o site apaga os dados\. A lista usada para montá-lo é apagada quando ele fica pronto\. Se não quiser aparecer, escreva para o canal da seção 1 a qualquer momento/,
+    );
+    expect(textOf(root.querySelector('#direitos'))).toMatch(
+      /retirar o consentimento do recado,.*ou do nome para o quadro, que é apagado do site,.*sem recado e sem nome, o presente vale do mesmo jeito/,
     );
   });
 
@@ -235,6 +290,21 @@ describe('Conteúdo dos Termos de Uso', () => {
     expect(payment).toContain(
       'O banco ainda pode aceitar um boleto vencido por alguns dias: se ele for pago, o presente vale.',
     );
+  });
+
+  it('explica o Quadro dos Apoiadores e que a prévia e a imagem são só ilustração', async () => {
+    const root = await render(Terms);
+    expect(textOf(root.querySelector('#natureza'))).toContain(
+      'Os textos da lojinha, do mural e do Quadro dos Apoiadores são de humor e não mudam estas regras.',
+    );
+    const payment = root.querySelector('#pagamento');
+    expect(textOf(payment)).toMatch(
+      /Quadro dos Apoiadores\..*valor único, sem itens da lojinha nem recado, pago por Pix ou cartão de crédito\..*um quadro com o nome de quem presenteou/,
+    );
+    expect(textOf(payment)).toMatch(
+      /A prévia e a imagem para baixar são só ilustração:.*dependem do espaço, e o casal pode deixar de fora um nome ofensivo/,
+    );
+    expect(textOf(payment?.querySelector('a[href="/quadro"]') ?? null)).toBe('/quadro');
   });
 
   it('diz quando há estorno e como pedir', async () => {

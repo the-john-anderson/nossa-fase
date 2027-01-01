@@ -57,6 +57,7 @@ TWO_CARDS: Final = UUID("0198a5b2-6666-7000-8000-000000000006")
 BOLETO: Final = UUID("0198a5b2-7777-7000-8000-000000000007")
 PIX_AUTOMATIC: Final = UUID("0198a5b2-8888-7000-8000-000000000008")
 UNKNOWN: Final = UUID("0198a5b2-9999-7000-8000-000000000009")
+QUADRO: Final = UUID("0198a5b2-aaaa-7000-8000-00000000000a")
 # O código do cliente no Asaas que `plant_pix_automatic` grava.
 CUSTOMER: Final = f"cus_{PIX_AUTOMATIC}"
 BOLETO_LINE: Final = "46191110000000000000000000000000198765000032100"
@@ -744,6 +745,25 @@ def test_boleto_purge_clears_the_codes(site: Site, capsys: pytest.CaptureFixture
         {"id": BOLETO},
     )
     assert erased == [("expired", "boleto", 32000, f"pay_{BOLETO}", None, DAY_BEFORE)]
+
+
+@pytest.mark.parametrize("scope", [(), ("--order", str(QUADRO))], ids=["geral", "um-pedido"])
+def test_quadro_order_loses_its_name_and_still_counts(
+    site: Site, capsys: pytest.CaptureFixture[str], scope: tuple[str, ...]
+) -> None:
+    """O nome no quadro sai da lista do casal. O presente continua na conta, sem nome nenhum."""
+    mark = f"{MARK}{QUADRO}:"
+    quadro: dict[str, object] = {"origin": "quadro", "frame_name": f"{mark}quadro"}
+    site.plant(QUADRO, "paid", **NO_MESSAGE, **quadro, gifts_cents=15000, immortal_cents=0)
+    supporter: LiteralString = (
+        "SELECT payer_name, frame_name, nome_sugerido, amount_cents FROM v_quadro_apoiadores WHERE order_id = %(id)s"
+    )
+    assert site.rows(supporter, {"id": QUADRO}) == [(f"{mark}nome", f"{mark}quadro", f"{mark}quadro", 15000)]
+
+    assert run("--include-pending", *scope) == EXIT_OK
+    assert MARK not in capsys.readouterr().out
+    assert QUADRO not in site.personal_data_left()
+    assert site.rows(supporter, {"id": QUADRO}) == [(None, None, None, 15000)]
 
 
 def test_pix_automatic_purge_keeps_the_installments(site: Site) -> None:

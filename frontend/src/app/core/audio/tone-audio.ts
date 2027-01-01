@@ -146,12 +146,7 @@ export class ToneAudio extends AudioService {
       return;
     }
     if (this.muted()) {
-      this.powerOnAt = null;
-      this.pendingLevelUp = false;
-      this.engine?.setMuted(true);
-      if (!this.engine && this.rawContext) {
-        safely(() => this.rawContext?.suspend());
-      }
+      this.hush();
       return;
     }
     // Com o PRESS START ainda cobrindo a página, tirar do mudo só libera a preferência; a trilha
@@ -174,6 +169,27 @@ export class ToneAudio extends AudioService {
     if (!this.musicMuted() && !this.muted() && !this.stage.gateOpen()) {
       this.unlockedState.set(true);
       this.musicRequested = true;
+      this.unlockAndBoot();
+    }
+  }
+
+  override setQuiet(quiet: boolean): void {
+    this.preference.setQuiet(quiet);
+    if (!this.isBrowser || this.destroyed) {
+      return;
+    }
+    if (this.muted()) {
+      this.hush();
+      return;
+    }
+    if (this.engine) {
+      this.syncEngine();
+    } else if (
+      this.unlocked() &&
+      this.musicRequested &&
+      !this.stage.gateOpen() &&
+      !this.document.hidden
+    ) {
       this.unlockAndBoot();
     }
   }
@@ -272,7 +288,7 @@ export class ToneAudio extends AudioService {
       return;
     }
     if (!this.unlocked() || !this.musicRequested) {
-      // Entrada direta (/mochila, /privacidade, /termos) ou recarga pós-Start: inicia a trilha
+      // Entrada direta (/mochila, /pedido) ou recarga pós-Start: inicia a trilha
       // no primeiro gesto, sem o acorde do PRESS START.
       this.unlockedState.set(true);
       this.musicRequested = true;
@@ -298,6 +314,16 @@ export class ToneAudio extends AudioService {
       safely(() => this.rawContext?.suspend());
     } else {
       this.wake();
+    }
+  }
+
+  /** No mudo, o que estava para tocar perde a vez. */
+  private hush(): void {
+    this.powerOnAt = null;
+    this.pendingLevelUp = false;
+    this.engine?.setMuted(true);
+    if (!this.engine && this.rawContext) {
+      safely(() => this.rawContext?.suspend());
     }
   }
 

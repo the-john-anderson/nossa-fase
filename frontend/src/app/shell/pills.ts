@@ -1,4 +1,3 @@
-import { NgTemplateOutlet } from '@angular/common';
 import {
   afterRenderEffect,
   Component,
@@ -20,6 +19,7 @@ import { type Section, SECTIONS, Stage } from '../core/stage/stage';
 import { GuestSessionStore } from '../core/state/guest-session.store';
 import { MochilaStore } from '../core/state/mochila.store';
 import { Icon, Motion, springFast } from '../shared';
+import { SoundControl } from './sound-control';
 
 /** `home` é a página das seções, `bag` é a Mochila, `invite` é /convite e `page`, qualquer outra. */
 export type Place = 'home' | 'bag' | 'invite' | 'page';
@@ -37,10 +37,10 @@ const LABELS: Readonly<Record<Section, string>> = {
  */
 @Component({
   selector: 'app-pills',
-  imports: [Icon, NgTemplateOutlet, RouterLink],
+  imports: [Icon, RouterLink, SoundControl],
   host: { 'data-testid': 'pills', '[attr.data-place]': 'place()' },
   templateUrl: './pills.html',
-  styleUrl: './pills.css',
+  styleUrls: ['./pill.css', './pills.css'],
 })
 export class Pills {
   readonly place = input.required<Place>();
@@ -59,7 +59,6 @@ export class Pills {
   );
   /** Fora da inicial, voltar ao site é voltar para onde o convidado estava. */
   protected readonly lastSection = signal<Section | undefined>(undefined);
-  protected readonly musicOn = computed(() => !this.audio.muted() && !this.audio.musicMuted());
   protected readonly bagLabel = computed(() => {
     const count = this.mochila.count();
     if (count === 0) {
@@ -97,15 +96,5 @@ export class Pills {
   protected goTo(event: MouseEvent, section: Section): void {
     this.audio.play('click');
     this.scroller.follow(event, section, this.motion.reduced() ? 'instant' : 'smooth');
-  }
-
-  protected toggleMute(): void {
-    this.audio.toggleMute();
-    this.audio.play('click');
-  }
-
-  protected toggleMusic(): void {
-    this.audio.toggleMusic();
-    this.audio.play('click');
   }
 }

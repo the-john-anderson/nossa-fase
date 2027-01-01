@@ -10,13 +10,14 @@ import {
 } from '../art/couple-sprites';
 import { toLayers } from '../art/pixel-art';
 
-export type CouplePose = 'front' | 'hold' | 'cheer';
+export type CouplePose = 'front' | 'hold' | 'cheer' | 'surprised';
 
 const POSES: Readonly<Record<CouplePose, { readonly john: JohnPose; readonly laila: LailaPose }>> =
   {
     front: { john: 'front', laila: 'front' },
     hold: { john: 'hold', laila: 'hold' },
     cheer: { john: 'cheer', laila: 'cheer' },
+    surprised: { john: 'surprised', laila: 'surprised' },
   };
 
 /** John e Laila lado a lado, em SVG. É só desenho: quem usa dá o texto acessível. */

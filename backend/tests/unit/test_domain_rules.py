@@ -3,7 +3,7 @@ import re
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import pytest
 from pydantic import SecretStr, TypeAdapter, ValidationError
@@ -35,6 +35,7 @@ from app.domain.models import (
 from app.domain.money import Money, format_money, from_cents, to_cents
 from app.domain.pricing import (
     check_payment,
+    check_quadro_amount,
     check_total,
     matches_expected_value,
     percent_of,
@@ -51,9 +52,17 @@ from tests.factories import (
     PlaceOrderFactory,
     card_payment,
     order_with,
+    pix_automatic_payment,
     pix_payload,
+    quadro_order_with,
     two_cards_payment,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from app.domain.models import OrderCommand
+    from tests.factories import Json
 
 _money: TypeAdapter[Decimal] = TypeAdapter(Money)
 
@@ -244,6 +253,62 @@ def test_an_order_is_without_message_unless_it_says_otherwise() -> None:
     assert (order.immortal_tier, order.message, order.nickname) == (ImmortalTier.NONE, None, None)
 
 
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"lines": [{"item_id": "sofa-soneca", "amount": "150.00"}]},
+        {"message": "Felicidades!"},
+        {"nickname": "Tia do Pavê"},
+        {"immortal_tier": "none"},
+        {"expected_total": "150.00"},
+    ],
+)
+def test_the_quadro_takes_nothing_that_belongs_to_the_shop(changes: Json) -> None:
+    with pytest.raises(ValidationError) as caught:
+        _ = quadro_order_with(**changes)
+    assert [(error["loc"], error["type"]) for error in caught.value.errors()] == [((*changes,), "extra_forbidden")]
+
+
+@pytest.mark.parametrize(
+    "payment", [{"method": "boleto"}, {"method": "debit_card"}, two_cards_payment(), pix_automatic_payment()]
+)
+def test_the_quadro_is_paid_only_by_pix_or_one_card(payment: Json) -> None:
+    with pytest.raises(ValidationError) as caught:
+        _ = quadro_order_with(payment=payment)
+    assert [(error["loc"], error["type"]) for error in caught.value.errors()] == [(("payment",), "union_tag_invalid")]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        *({"amount": amount} for amount in (150, 150.0, "150", "150.0", "150,00", "-5.00", " 5.00", "1e3", "", None)),
+        {"frame_name": 1},
+        {"frame_name": "a" * 2001},
+        {"privacy_version": None},
+        {"privacy_version": ""},
+        {"privacy_version": "1" * 65},
+    ],
+)
+def test_malformed_quadro_fields_are_refused(changes: Json) -> None:
+    with pytest.raises(ValidationError) as caught:
+        _ = quadro_order_with(**changes)
+    assert {str(error["loc"][0]) for error in caught.value.errors()} == set(changes)
+
+
+@pytest.mark.parametrize(
+    ("payment", "method", "installments"),
+    [
+        ({"method": "pix"}, PaymentMethod.PIX, 1),
+        (card_payment(), PaymentMethod.CREDIT_CARD, 1),
+        (card_payment(installments=3), PaymentMethod.CREDIT_CARD, 3),
+    ],
+)
+def test_the_quadro_amount_is_the_whole_total(payment: Json, method: PaymentMethod, installments: int) -> None:
+    order = quadro_order_with(payment=payment)
+    assert (order.method, order.installments) == (method, installments)
+    assert order.amount == order.expected_total == Decimal("150.00")
+
+
 def test_the_catalog_sells_the_three_messages_from_cheap_to_expensive(catalog: Catalog) -> None:
     common, gold, legendary = catalog.immortal_tiers
     names, prices = "exatamente três, nesta ordem: common, gold e legendary", "precisa subir a cada nível"
@@ -266,13 +331,14 @@ def test_the_catalog_sells_the_three_messages_from_cheap_to_expensive(catalog: C
             )
 
 
-def test_secrets_never_appear_in_repr_or_validation_errors() -> None:
-    order = PlaceOrderFactory.build(payment=CardPaymentFactory.build())
+@pytest.mark.parametrize("build", [order_with, quadro_order_with])
+def test_secrets_never_appear_in_repr_or_validation_errors(build: Callable[..., OrderCommand]) -> None:
+    order = build(payment=card_payment())
     assert VALID_CPF not in repr(order)
     assert VALID_CARD not in repr(order)
     raw = order.model_dump_json().replace("**********", "4111111111111112")
     with pytest.raises(ValidationError) as caught:
-        _ = PlaceOrder.model_validate_json(raw)
+        _ = type(order).model_validate_json(raw)
     assert "4111111111111112" not in str(caught.value)
 
 
@@ -438,6 +504,8 @@ def test_amounts_that_are_not_decimals_stop_the_calculation(capabilities: Paymen
             _ = percent_of(amount, Decimal("3200.00"))
         with pytest.raises(ValidationError):
             check_total(amount, capabilities=capabilities, max_total=Decimal("50000.00"))
+        with pytest.raises(ValidationError):
+            check_quadro_amount(amount, capabilities=capabilities, max_total=Decimal("50000.00"))
 
 
 @pytest.mark.parametrize(

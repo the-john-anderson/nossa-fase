@@ -175,7 +175,7 @@
   } @else if (!order()) {
     <div class="payment-surface sheet" data-testid="order-loading">
       <h1 id="order-title">Acompanhamento do pedido</h1>
-      @if (closed()) {
+      @if (closed() && error()) {
         <div class="no-code">
           <p role="alert">
             Não foi possível carregar o pedido. Se você já pagou, não pague novamente: o recibo é

@@ -1,7 +1,10 @@
+import { Location } from '@angular/common';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { Component } from '@angular/core';
 import { type ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideRouter, Router } from '@angular/router';
+import { provideRouter, Router, withComponentInputBinding } from '@angular/router';
+import { RouterTestingHarness } from '@angular/router/testing';
 
 import { EVENT_SOURCE_FACTORY, POLL_INTERVAL_MS } from '../../core/api/order-watcher';
 import { AudioService } from '../../core/audio/audio-service';
@@ -17,6 +20,7 @@ import {
   orderJson,
   pixAutomaticPlanJson,
   problemJson,
+  quadroOrderJson,
   WITHOUT_MESSAGE,
 } from '../../testing/fixtures';
 import { jokesIn } from '../../testing/serious-text';
@@ -68,8 +72,11 @@ const pixAutoPaidJson = {
 };
 const NO_MESSAGE = { immortal_tier: 'none', immortal_total: '0.00', total: '320.00' };
 
+@Component({ template: '' })
+class Blank {}
+
 describe('tela do pedido', () => {
-  let fixture: ComponentFixture<OrderStatus>;
+  let fixture: ComponentFixture<unknown>;
   let root: HTMLElement;
   let http: HttpTestingController;
   let stream: FakeEventSource | null;
@@ -93,9 +100,10 @@ describe('tela do pedido', () => {
   const title = (): string => root.querySelector('h1')?.textContent.trim() ?? '';
 
   function create(): void {
-    fixture = TestBed.createComponent(OrderStatus);
-    fixture.componentRef.setInput('id', ORDER_ID);
-    root = fixture.nativeElement as HTMLElement;
+    const created = TestBed.createComponent(OrderStatus);
+    created.componentRef.setInput('id', ORDER_ID);
+    fixture = created;
+    root = created.nativeElement as HTMLElement;
     document.body.append(root);
     TestBed.tick();
   }
@@ -116,7 +124,7 @@ describe('tela do pedido', () => {
       providers: [
         provideHttpClient(),
         provideHttpClientTesting(),
-        provideRouter([]),
+        provideRouter([], withComponentInputBinding()),
         { provide: AudioService, useExisting: SilentAudio },
         {
           provide: EVENT_SOURCE_FACTORY,
@@ -488,6 +496,45 @@ describe('tela do pedido', () => {
     expect(jokesIn(root.textContent)).toEqual([]);
     expect(TestBed.inject(ActiveOrderStore).id()).toBeNull();
   });
+
+  it.each(['pending', 'paid'] as const)(
+    'pedido do quadro (%s) vai para a tela dele sem erro nem mexer no pedido ativo, e o voltar não cai aqui',
+    async (status) => {
+      TestBed.inject(MochilaStore).put('sofa-soneca', cents(32_000));
+      TestBed.inject(ActiveOrderStore).track(ORDER_ID, WITHOUT_MESSAGE);
+      const quadroPage = Promise.withResolvers<typeof Blank>();
+      TestBed.inject(Router).resetConfig([
+        { path: 'pedido/:id', component: OrderStatus },
+        { path: 'quadro/pedido/:id', loadComponent: () => quadroPage.promise },
+        { path: '**', component: Blank },
+      ]);
+      const harness = await RouterTestingHarness.create('/mochila');
+      fixture = harness.fixture;
+      root = harness.fixture.nativeElement as HTMLElement;
+      await harness.navigateByUrl(`/pedido/${ORDER_ID}`);
+      http.expectOne('/api/catalog').flush(catalogJson);
+      http.expectOne(ORDER_URL).flush({
+        ...quadroOrderJson,
+        status,
+        pix: status === 'paid' ? null : quadroOrderJson.pix,
+      });
+      await settle();
+
+      // Enquanto a outra tela carrega, não pisca erro nem mostra a tela da lojinha.
+      expect(title()).toBe('Acompanhamento do pedido');
+      expect(root.querySelector('[role=alert]')).toBeNull();
+      expect(root.textContent).not.toContain('Level Up');
+
+      quadroPage.resolve(Blank);
+      await settle();
+      const location = TestBed.inject(Location);
+      expect(location.path()).toBe(`/quadro/pedido/${ORDER_ID}`);
+      expect(TestBed.inject(ActiveOrderStore).id()).toBe(ORDER_ID);
+      expect(TestBed.inject(MochilaStore).count()).toBe(1);
+      location.back();
+      expect(location.path()).toBe('/mochila');
+    },
+  );
 
   describe('Pix Automático', () => {
     it('pendente: mostra QR Code com valor da 1ª parcela e resumo do plano mensal', async () => {

@@ -8,7 +8,7 @@ Fonte da verdade entre `backend/` e `frontend/`. Base: mesma origem, prefixo `/a
 - **Datas**: ISO 8601 em UTC com `Z`. **IDs**: UUIDv7. **JSON**: `snake_case`, campos extras rejeitados.
 - **Erros**: `application/problem+json` (RFC 9457): `type`, `title`, `status`, `detail`, `instance`, `request_id`,
   `trace_id`, e opcionalmente `errors: [{ "field": "payer.cpf", "message": "..." }]` em 422 e `"not_charged": true`
-  em `POST /api/orders` (veja lá).
+  nas duas rotas que criam pedido (veja `POST /api/orders`).
   `type` é estável: `urn:nossafase:error:<slug>`. `detail` é em pt-BR e pode ser mostrado ao convidado.
   O valor recebido nunca é ecoado (pode ser CPF ou cartão).
 - **Slugs**: `validation` 422, `unknown-item` 422, `message-rejected` 422, `immortal-needs-message` 422,
@@ -89,7 +89,7 @@ primeiro envio.
   "immortal_tier": "common",                    // none | common | gold | legendary
   "message": "Felicidades!",                    // 1–280, sem links; null quando o nível é none
   "nickname": "Tia do Pavê",                    // até 40; null ou em branco: o mural mostra "Anônimo"
-  "privacy_version": "2026-12-31",              // versão dos Termos e da Política que o convidado aceitou
+  "privacy_version": "2027-01-01",              // versão dos Termos e da Política que o convidado aceitou
   "expected_total": "321.00",                   // opcional: o total que a tela mostrou, com o recado
   "lines": [{ "item_id": "sofa-soneca", "amount": "320.00" }],  // 1–20, item_id único, amount >= 0.01
   "payer": { "full_name": "...", "cpf": "00000000000", "email": "...", "phone": "11999999999" },  // nunca público
@@ -152,6 +152,8 @@ pedido que já pode ter sido cobrado volta como sempre. Sem o campo, o servidor 
 ```jsonc
 {
   "id": "0198...", "status": "pending",         // pending | paid | declined | expired | refunded
+  "origin": "shop",                             // shop | quadro: por qual das duas rotas o pedido entrou
+  "frame_name": null,                           // o nome para o quadro físico; null na lojinha ou se veio em branco
   "total": "370.00", "gifts_total": "320.00", "immortal_total": "50.00",   // immortal_total: o adicional do recado
   "method": "pix", "installments": 1,           // pix | pix_automatic | credit_card | boleto | two_cards; só passa de 1 em
                                                 // credit_card e pix_automatic
@@ -287,6 +289,47 @@ cobrados: o cliente pode trocar de chave sem risco de pagar duas vezes. **Ausent
 Erros gerados pelo nginx ou pela Cloudflare nunca trazem o campo. Mesmo com `not_charged`, a chave continua presa ao corpo
 original: outro corpo com ela responde `409`, então a compra alterada precisa de uma chave nova.
 
+## `POST /api/orders/quadro`
+
+O presente do Quadro dos Apoiadores, a página `/quadro` do QR code da festa: um valor livre, sem itens, recado nem
+apelido. O header `Idempotency-Key`, o aceite, o `not_charged` e o cookie seguem as regras de `POST /api/orders`.
+Abaixo, só o que muda.
+
+```jsonc
+{
+  "amount": "150.00",                           // o valor do presente, que é também o total cobrado
+  "frame_name": "Tio Carlos e Tia Ana",         // opcional, até 60: o nome para o quadro físico da casa
+  "privacy_version": "2027-01-01",              // versão dos Termos e da Política que o convidado aceitou
+  "payer": { "full_name": "...", "cpf": "00000000000", "email": "...", "phone": "11999999999" },  // nunca público
+  "payment": { "method": "pix" }                // ou o credit_card, no formato de POST /api/orders
+}
+```
+
+**Valor.** O mínimo é R$ 5,00, ou `min_charge` se for maior (`422 below-floor`), e o máximo é `max_order_total`
+(`422 above-limit`). Quem escolhe o valor é o convidado, então `expected_total` não existe aqui.
+
+**Nome no quadro.** É o texto que o casal vai pôr no quadro da casa. O servidor troca quebras de linha e espaços
+repetidos por um espaço, tira os caracteres invisíveis e só então conta: mais de 60 responde `422 validation` no campo
+`frame_name`. Ausente, `null` ou em branco dão no mesmo: o pedido fica com `frame_name: null`, e nada mostra o nome de
+quem pagou no lugar. O nome nunca é público, então não passa pela moderação do mural. Um endereço de site ou uma tag
+HTML voltam como foram escritos: quem exibe faz o escape.
+
+**Pagamento.** Só `pix` e `credit_card`, com os mesmos limites de parcelas. Outra forma responde `422 validation` no
+campo `payment`.
+
+**Limite e chave.** Os envios das duas rotas somam no mesmo limite de pedidos por cliente
+(`NOSSAFASE_RATE_LIMIT_ORDERS`, padrão 10 a cada 10 minutos). A chave não pode ser reaproveitada entre elas: usada em
+uma, responde `409 idempotency-conflict` na outra. O `amount` e o `frame_name` entram na assinatura do corpo.
+
+**Erros.** Os mesmos de `POST /api/orders`, menos `unknown-item`, `message-rejected`, `immortal-needs-message` e
+`total-changed`, que aqui não acontecem.
+
+`201` devolve o `OrderView` com `origin: "quadro"`, o valor em `gifts_total` e em `total`, `lines` vazio e
+`immortal_tier: "none"`, e define o cookie `order_token` por 7 dias. Consultar, acompanhar por SSE, simular o pagamento
+e pedir a devolução usam as rotas que já existem. O recibo por e-mail leva a `/quadro/pedido/{id}`, sem credencial: a
+página só abre no navegador que pagou, enquanto o cookie durar. O pedido **nunca** vai ao mural, e o banco recusa um do
+quadro que tenha recado ou apelido.
+
 ## `GET /api/orders/{id}`
 
 `OrderView` (cookie). Usado no fallback de polling (a cada 3 s) e ao recarregar a tela. Pedido recusado ou vencido some
@@ -356,7 +399,7 @@ pede. O e-mail é comparado sem diferenciar maiúsculas.
 ```
 
 `id` é próprio do mural (não é o do pedido). Só aparece recado de pedido pago, com mensagem e não oculto. `nickname`
-nunca é nulo aqui: quem não informou apelido aparece como `Anônimo`.
+nunca é nulo aqui: quem não informou apelido aparece como `Anônimo`. Pedido do quadro não tem recado e nunca aparece.
 **Nunca** há valor nem percentual.
 
 ## `POST /api/webhooks/asaas`
@@ -445,16 +488,18 @@ permissão na rota: `403 forbidden`.
   `paid_total` soma o valor bruto total dos pedidos `paid`, com as parcelas do `pix_automatic` que ainda vão vencer;
   `received_total`, só o que já entrou: no `pix_automatic`, as parcelas em `paid`, inclusive a debitada depois de o
   pedido virar `refunded`. Nenhum dos dois desconta taxas nem estornos parciais. `open_refunds` conta só as devoluções
-  `awaiting_couple`
+  `awaiting_couple`. Os presentes do quadro entram nas contagens e em todos os totais, menos no `immortal_total`, que é
+  dos recados, e em `items`, que é dos presentes da lojinha
 - `GET /api/admin/orders?before=&limit=` → `{ "orders": [AdminOrder], "next_before" }`, com `AdminOrder` = `{ "id",
-  "status", "nickname", "payer_name", "payer_email", "message", "immortal_tier", "total", "method", "installments",
-  "lines": [{ "item_id", "name", "amount", "percent": "10.00" }], "created_at", "paid_at", "privacy_version",
-  "privacy_accepted_at", "anonymized_at", "cards": [{ "amount", "installments" }], "pix_automatic": null | { ... },
-  "charge_ids": ["..."], "refund": null | { "state", "requested_at", "reason", "comment", "closed_at" } }`. `cards` e
-  `pix_automatic` são os mesmos do `OrderView`. `charge_ids` traz os códigos das cobranças (ou dos parcelamentos) no
-  gateway: nenhum, se não houve cobrança; um; dois, com dois cartões; ou, no `pix_automatic`, o da autorização e o de
-  cada parcela já criada (até 13). `limit` vai de 1 a 100 (padrão 50). São nulos: `nickname` e `message` sem recado;
-  `payer_name` e `payer_email` depois da anonimização, assim como `reason` e `comment` da devolução; os dois campos do
+  "status", "origin", "frame_name", "nickname", "payer_name", "payer_email", "message", "immortal_tier", "total",
+  "method", "installments", "lines": [{ "item_id", "name", "amount", "percent": "10.00" }], "created_at", "paid_at",
+  "privacy_version", "privacy_accepted_at", "anonymized_at", "cards": [{ "amount", "installments" }],
+  "pix_automatic": null | { ... }, "charge_ids": ["..."], "refund": null | { "state", "requested_at", "reason",
+  "comment", "closed_at" } }`. `origin`, `cards` e `pix_automatic` são os mesmos do `OrderView`. `charge_ids` traz os
+  códigos das cobranças (ou dos parcelamentos) no gateway: nenhum, se não houve cobrança; um; dois, com dois cartões;
+  ou, no `pix_automatic`, o da autorização e o de cada parcela já criada (até 13). `limit` vai de 1 a 100 (padrão 50).
+  São nulos: `frame_name` na lojinha ou se veio em branco; `nickname` e `message` sem recado; `payer_name`,
+  `payer_email` e `frame_name` depois da anonimização, assim como `reason` e `comment` da devolução; os dois campos do
   aceite em pedidos anteriores a ele; `pix_automatic` fora da forma `pix_automatic`
 - `DELETE /api/admin/orders/{order_id}/pix-automatic` → o `AdminOrder` atualizado. Cancela a autorização no Asaas
   (`DELETE /v3/pix/automatic/authorizations/{id}`), que passa a `cancelled`, com o motivo `CANCELLED_BY_ADMIN` gravado no
@@ -483,9 +528,9 @@ permissão na rota: `403 forbidden`.
   → `201 Created` `{ "buyer_id", "linked_family_id", "family": AdminGuestFamily }`. Cria a família e o responsável a
   partir do comprador e grava `buyers.linked_family_id`. Se já vinculado: `409 buyer-already-linked`
 - `DELETE /api/admin/orders/{id}/personal-data` → o `AdminOrder` já anonimizado. Atende o pedido do titular (LGPD,
-  art. 18): apaga, sem volta, nome, e-mail, apelido, recado, código Pix, boleto, código do cliente no Asaas, a
-  assinatura do corpo, a credencial de acompanhamento e os e-mails do pedido, tira o recado do mural e remove o registro
-  correspondente em `buyers` quando não restar outro pedido identificado daquele e-mail. Ficam os valores
+  art. 18): apaga, sem volta, nome, e-mail, apelido, recado, nome no quadro, código Pix, boleto, código do cliente
+  no Asaas, a assinatura do corpo, a credencial de acompanhamento e os e-mails do pedido, tira o recado do mural e remove
+  o registro correspondente em `buyers` quando não restar outro pedido identificado daquele e-mail. Ficam os valores
   (inclusive o de cada cartão e o cronograma do Pix Automático), os itens, as datas, o registro do aceite e os
   identificadores da cobrança no gateway, para a conciliação, e a situação da devolução, sem o motivo nem o comentário.
   Id desconhecido responde `404`; pedido `pending`, `409 order-pending`: espere ele ser pago ou vencer.

@@ -21,6 +21,8 @@ from tests.factories import (
     PaymentEventFactory,
     PlaceOrderFactory,
     order_with,
+    pix_payload,
+    quadro_payload,
     two_cards_payment,
 )
 from tests.fake_clock import FakeClock
@@ -28,8 +30,9 @@ from tests.fake_clock import FakeClock
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
-    from app.domain.models import Catalog, Charge, Order, OrderId, PaymentCapabilities, PlaceOrder
+    from app.domain.models import Catalog, Charge, Order, OrderCommand, OrderId, PaymentCapabilities
     from app.infra.db.database import Database
+    from tests.factories import Json
 
 pytestmark = pytest.mark.anyio
 
@@ -41,7 +44,7 @@ class CodelessGateway(ScriptedGateway):
     finds: list[OrderId] = field(default_factory=list)
 
     @override
-    async def create_charge(self, order: Order, command: PlaceOrder, *, client_ip: str) -> Charge:
+    async def create_charge(self, order: Order, command: OrderCommand, *, client_ip: str) -> Charge:
         charge = await super().create_charge(order, command, client_ip=client_ip)
         return charge.model_copy(update={"pix": None, "boleto": None})
 
@@ -88,10 +91,11 @@ async def _until_code(shop: World, order_id: OrderId) -> Order:
             await asyncio.sleep(0.005)
 
 
+@pytest.mark.parametrize(("page", "body"), [("/api/orders", pix_payload()), ("/api/orders/quadro", quadro_payload())])
 async def test_following_the_order_finds_the_code_without_a_second_charge(
-    guest: httpx.AsyncClient, shop: World, gateway: CodelessGateway
+    guest: httpx.AsyncClient, shop: World, gateway: CodelessGateway, page: str, body: Json
 ) -> None:
-    created = await submit(guest)
+    created = await guest.post(page, json=body, headers={"Idempotency-Key": str(uuid4())})
     path = f"/api/orders/{order_id_of(created)}"
     async with _running(shop.code_recovery):
         for response in (created, await guest.get(path)):

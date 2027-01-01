@@ -1,0 +1,21 @@
+/* O resto do visual vem da tela de pedido da lojinha: a mesma folha clara, sem o jogo. */
+.order {
+  /* O controle de som fica no canto, acima da folha. */
+  padding-block: calc(5rem + env(safe-area-inset-top)) 3.5rem;
+}
+
+.order:has(app-quadro-celebration) {
+  padding-top: calc(1.25rem + env(safe-area-inset-top));
+}
+
+.resume {
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--md-outline-variant);
+}
+
+.resume dd {
+  flex-shrink: 1;
+  min-width: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}

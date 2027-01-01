@@ -1,0 +1,58 @@
+<header>
+  <pm-pixel-burst />
+  <h1 id="order-title" #title tabindex="-1">
+    <span class="sr-only">Pagamento confirmado!</span>
+    Você está no quadro!
+  </h1>
+  <p class="text-body-lg">
+    @if (order().frame_name) {
+      É assim, gigante, que o seu nome vai para a parede da nossa casa.
+    } @else {
+      O seu lugar na parede da nossa casa está garantido.
+    }
+  </p>
+</header>
+
+<app-quadro-preview paid [name]="order().frame_name" [tier]="tier()" />
+
+<div class="keep">
+  <button
+    pmButton
+    type="button"
+    size="lg"
+    data-testid="save-souvenir"
+    [loading]="saving()"
+    (click)="save()"
+  >
+    Baixar lembrança do quadro
+  </button>
+  @if (saveFailed()) {
+    <p role="alert">
+      Este navegador não conseguiu gerar a imagem. Uma captura de tela também serve de lembrança.
+    </p>
+  }
+</div>
+
+<pm-pixel-frame tone="paper">
+  <p class="lead">Pagamento confirmado</p>
+  <p>
+    Valor: <strong>{{ order().total | brl }}</strong>, {{ how() }}. O recibo é enviado para o seu
+    <span class="whitespace-nowrap">e-mail</span>.
+  </p>
+  @if (refund(); as notice) {
+    <p class="refund" data-testid="refund-notice">
+      <strong>{{ notice.title }}.</strong> {{ notice.text }}
+    </p>
+  } @else {
+    <p class="refund">
+      Algo errado com o pagamento?
+      <a routerLink="/devolucao" [fragment]="order().id">Pedir devolução</a>
+    </p>
+  }
+</pm-pixel-frame>
+
+<app-story-invite />
+
+<button class="again" type="button" data-testid="start-over" (click)="startOver()">
+  <pm-icon name="refresh" />Fazer outro presente
+</button>

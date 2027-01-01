@@ -137,6 +137,8 @@ Use só dados fictícios, com um CPF válido de gerador e um e-mail seu.
       minuto e vira pago, com duas cobranças no painel. Aqui quem confirma é o site, não o webhook.
 - [ ] **Dois cartões, um recusado:** use um aprovado e um recusado. O site diz qual falhou e que nada foi cobrado. No
       painel, a reserva do aprovado é desfeita em seguida.
+- [ ] **Quadro dos Apoiadores:** dê um presente em `/quadro`, com um nome para o quadro, por Pix ou com o cartão
+      aprovado. O nome aparece na página do pedido, no recibo e no `/admin`, e nada vai para o mural.
 - [ ] **Estorno:** estorne um pedido pago pelo painel. O recado sai do mural. O do Pix só acontece depois de autorizado
       com um código, no aviso do topo do painel (`000000` no sandbox).
 - [ ] **Devolução no cartão:** abra `/devolucao`, com o código e o e-mail de um pedido pago no cartão. O estorno sai

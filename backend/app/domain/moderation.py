@@ -8,19 +8,10 @@ import unicodedata
 from itertools import pairwise
 from typing import Final
 
+from app.domain.characters import VARIATION_SELECTORS, ZWJ, is_forbidden, is_visible, joins_emoji
 from app.domain.errors import FieldError, InvalidInputError, MessageRejectedError
 
-_ZWJ: Final = "\u200d"
 _KEYCAP: Final = "\u20e3"
-_VARIATION_SELECTORS: Final = frozenset({"\ufe0e", "\ufe0f"})
-_SKIN_TONES: Final = frozenset(map(chr, range(0x1F3FB, 0x1F400)))
-_ZWJ_ARROWS: Final = frozenset("↔↕")
-# Letras e marcas que aparecem como espaço vazio, embora o Unicode não as classifique como formatação.
-_INVISIBLE: Final = frozenset(
-    "\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0\U0001d159"
-) | frozenset(map(chr, [*range(0xFE00, 0xFE0E), *range(0xE0100, 0xE01F0)]))
-_FORBIDDEN_CATEGORIES: Final = frozenset({"Cc", "Cf", "Cs", "Co", "Zl", "Zp"})
-_EMOJI_PLANE: Final = range(0x1F000, 0x1FB00)
 _MAX_STACKED_MARKS: Final = 2
 _MIN_SUSPICIOUS_MARKS: Final = 6
 
@@ -169,7 +160,7 @@ def clean_nickname(raw: str, *, max_length: int) -> str | None:
 def clean_comment(raw: str, *, max_length: int) -> str | None:
     """Comentário que só o casal lê: aceita links, perde os caracteres invisíveis e, em branco, vale como ausente."""
     text = unicodedata.normalize("NFC", raw.replace("\r\n", "\n").replace("\t", " "))
-    text = "".join(char for char in text if char == "\n" or not _is_forbidden(char)).strip()
+    text = "".join(char for char in text if char == "\n" or not is_forbidden(char)).strip()
     text = re.sub(r"\n(?:\s*\n){2,}", "\n\n", text)
     if len(text) > max_length:
         message = f"Use no máximo {max_length} caracteres."
@@ -183,9 +174,9 @@ def _normalise(raw: str, *, field: str, allow_newlines: bool) -> str:
     for index, char in enumerate(text):
         if char == "\n" and allow_newlines:
             continue
-        if char == _ZWJ and _joins_emoji(text, index):
+        if char == ZWJ and joins_emoji(text, index):
             continue
-        if _is_forbidden(char):
+        if is_forbidden(char):
             raise _rejected(field, "Tire os caracteres invisíveis ou de controle do texto.")
     if _has_stacked_marks(text):
         raise _rejected(field, "Este texto tem acentos empilhados demais. Use a acentuação normal.")
@@ -193,7 +184,7 @@ def _normalise(raw: str, *, field: str, allow_newlines: bool) -> str:
 
 
 def _check(text: str, *, field: str, max_length: int) -> str:
-    if not any(unicodedata.category(char)[0] in "LNPS" for char in text):
+    if not is_visible(text):
         message = "Escreva alguma coisa aqui."
         raise InvalidInputError(errors=(FieldError(field, message),))
     if len(text) > max_length:
@@ -210,28 +201,9 @@ def _rejected(field: str, message: str) -> MessageRejectedError:
     return MessageRejectedError(message, errors=(FieldError(field, message),))
 
 
-def _is_forbidden(char: str) -> bool:
-    if char in _INVISIBLE:
-        return True
-    category = unicodedata.category(char)
-    # Emojis mais novos que a tabela Unicode do Python aparecem como não atribuídos (Cn).
-    return category in _FORBIDDEN_CATEGORIES or (category == "Cn" and ord(char) not in _EMOJI_PLANE)
-
-
-def _joins_emoji(text: str, index: int) -> bool:
-    before = index - 1
-    while before >= 0 and (text[before] in _VARIATION_SELECTORS or text[before] in _SKIN_TONES):
-        before -= 1
-    return before >= 0 and index + 1 < len(text) and _is_emoji(text[before]) and _is_emoji(text[index + 1])
-
-
-def _is_emoji(char: str) -> bool:
-    return unicodedata.category(char) == "So" or char in _ZWJ_ARROWS or ord(char) in _EMOJI_PLANE
-
-
 def _has_stacked_marks(text: str) -> bool:
     is_mark = [
-        unicodedata.category(char)[0] == "M" and char not in _VARIATION_SELECTORS and char != _KEYCAP for char in text
+        unicodedata.category(char)[0] == "M" and char not in VARIATION_SELECTORS and char != _KEYCAP for char in text
     ]
     run = 0
     for mark in is_mark:
@@ -239,7 +211,7 @@ def _has_stacked_marks(text: str) -> bool:
         if run > _MAX_STACKED_MARKS:
             return True
     total = sum(is_mark)
-    duplicated_selector = any(a in _VARIATION_SELECTORS and b in _VARIATION_SELECTORS for a, b in pairwise(text))
+    duplicated_selector = any(a in VARIATION_SELECTORS and b in VARIATION_SELECTORS for a, b in pairwise(text))
     return duplicated_selector or (total >= _MIN_SUSPICIOUS_MARKS and total * 2 > len(text) - total)
 
 

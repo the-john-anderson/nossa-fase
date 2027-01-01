@@ -20,6 +20,7 @@ _SENSITIVE_KEYS: Final = (
     "payer",
     "fullname",
     "nickname",
+    "framename",
     "phone",
     "postalcode",
     "address",

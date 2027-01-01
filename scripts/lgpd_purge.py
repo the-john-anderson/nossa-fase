@@ -15,8 +15,9 @@ leitura. No servidor, na pasta do projeto, com o site no ar:
 O banco é o da variável NOSSAFASE_DATABASE_URL, que o container já tem. Não há opção para ele: a senha apareceria na
 lista de processos.
 
-Saem: nome, e-mail, telefone (base de compradores), apelido, recado, código Pix, boleto, código do cliente no Asaas,
-assinatura do envio, entrada no mural, credencial de acompanhamento, fila de e-mails e motivo e comentário da devolução.
+Saem: nome, e-mail, telefone (base de compradores), apelido, recado, nome no quadro, código Pix, boleto, código do
+cliente no Asaas, assinatura do envio, entrada no mural, credencial de acompanhamento, fila de e-mails e motivo e
+comentário da devolução.
 Ficam: presentes, valores, o valor de cada cartão, as parcelas do Pix Automático, datas, aceite, situação da devolução e
 códigos da cobrança e da autorização no Asaas. É a mesma regra do botão "Apagar dados pessoais" do painel, e vale também
 para pedidos que nunca foram pagos: sem dado pessoal, a linha que sobra só leva a alguém dentro da conta do Asaas.
@@ -126,7 +127,7 @@ ERASE: Final = (
     "UPDATE refund_requests SET reason = NULL, comment = NULL WHERE order_id = ANY(%(ids)s)",
     """
     UPDATE orders
-    SET payer_name = NULL, payer_email = NULL, nickname = NULL, message = NULL, fingerprint = '',
+    SET payer_name = NULL, payer_email = NULL, nickname = NULL, message = NULL, frame_name = NULL, fingerprint = '',
         pix_qr_code = NULL, pix_copy_paste = NULL, pix_expires_at = NULL,
         boleto_line = NULL, boleto_barcode = NULL, boleto_due_date = NULL, anonymized_at = %(now)s
     WHERE anonymized_at IS NULL AND id = ANY(%(ids)s)
