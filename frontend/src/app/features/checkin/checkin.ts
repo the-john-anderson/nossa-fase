@@ -1,3 +1,4 @@
+import { DOCUMENT } from '@angular/common';
 import {
   Component,
   computed,
@@ -16,6 +17,7 @@ import {
   type CheckinSnapshot,
   type CheckinSnapshotFamily,
   type CheckinSnapshotMember,
+  type CheckinSyncResult,
   type RsvpStatus,
   type SyncCheckinEventInput,
 } from '../../core/api/models';
@@ -43,6 +45,18 @@ const RSVP_LABELS: Readonly<Record<RsvpStatus, string>> = {
   declined: 'Recusou presença',
 };
 
+/** O `online` do navegador não dispara quando só a internet do Wi-Fi cai e volta. */
+const AUTO_SYNC_INTERVAL_MS = 30_000;
+
+/**
+ * Vence o maior `occurred_at`, e o relógio de outro aparelho pode estar adiantado: a marcação nova fica sempre depois
+ * do estado que o operador está vendo.
+ */
+function occurredAfter(lastEventAt: string | null): string {
+  const last = lastEventAt === null ? 0 : Date.parse(lastEventAt) + 1;
+  return new Date(Math.max(Date.now(), last)).toISOString();
+}
+
 @Component({
   selector: 'app-checkin',
   imports: [Button, Dialog, FullDatePipe],
@@ -54,6 +68,7 @@ export class Checkin {
   private readonly storage = inject(CHECKIN_STORAGE);
   private readonly snackbar = inject(Snackbar);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly document = inject(DOCUMENT);
   private readonly scanner = new QrCameraScanner();
 
   private readonly videoRef = viewChild<ElementRef<HTMLVideoElement>>('scannerVideo');
@@ -71,10 +86,16 @@ export class Checkin {
   protected readonly authenticating = signal(false);
   protected readonly authError = signal<string | null>(null);
 
+  /** O PIN venceu com a lista aberta: pede outro sem descartar a fila. */
+  protected readonly sessionExpired = signal(false);
+
   // Operação na recepção
   protected readonly syncing = signal(false);
   protected readonly refreshing = signal(false);
   protected readonly syncError = signal<string | null>(null);
+  protected readonly syncStalled = signal(false);
+  protected readonly leaving = signal(false);
+  protected readonly leaveConfirmOpen = signal(false);
   protected readonly searchQuery = signal('');
   protected readonly manualCode = signal('');
   protected readonly selectedFamilyId = signal<string | null>(null);
@@ -143,10 +164,12 @@ export class Checkin {
     this.exceptionalNotes.set((event.target as HTMLTextAreaElement).value);
   }
 
+  private activeSync: Promise<void> | null = null;
   private lastScannedCode = '';
   private lastScannedAt = 0;
 
   constructor() {
+    this.announceManifest();
     if (typeof window !== 'undefined') {
       const onOnline = (): void => {
         this.isOnline.set(true);
@@ -157,9 +180,23 @@ export class Checkin {
       const onOffline = (): void => {
         this.isOnline.set(false);
       };
+      const autoSync = (): void => {
+        if (!this.sessionExpired() && !this.refreshing()) {
+          void this.syncNow(true);
+        }
+      };
+      const onVisible = (): void => {
+        if (this.document.visibilityState === 'visible') {
+          autoSync();
+        }
+      };
+      const timer = setInterval(autoSync, AUTO_SYNC_INTERVAL_MS);
+      this.document.addEventListener('visibilitychange', onVisible);
       window.addEventListener('online', onOnline);
       window.addEventListener('offline', onOffline);
       this.destroyRef.onDestroy(() => {
+        clearInterval(timer);
+        this.document.removeEventListener('visibilitychange', onVisible);
         window.removeEventListener('online', onOnline);
         window.removeEventListener('offline', onOffline);
         this.stopCamera();
@@ -170,6 +207,17 @@ export class Checkin {
       });
     }
     void this.bootstrap();
+  }
+
+  /** Só a recepção vira aplicativo: nas outras páginas, o atalho do convidado abriria a tela de PIN. */
+  private announceManifest(): void {
+    const link = this.document.createElement('link');
+    link.rel = 'manifest';
+    link.href = '/manifest.webmanifest';
+    this.document.head.append(link);
+    this.destroyRef.onDestroy(() => {
+      link.remove();
+    });
   }
 
   private async bootstrap(): Promise<void> {
@@ -213,6 +261,11 @@ export class Checkin {
       const fresh = await this.api.getCheckinSnapshot();
       await this.storeFreshSnapshot(fresh);
       this.pinInput.set('');
+      this.sessionExpired.set(false);
+      this.syncError.set(null);
+      if (this.pendingEvents().length > 0) {
+        void this.syncNow(true);
+      }
       this.snackbar.show('Lista carregada para uso offline.');
     } catch (error) {
       this.authError.set(this.describeAuthError(toApiError(error)));
@@ -242,54 +295,62 @@ export class Checkin {
     }
   }
 
-  protected async syncNow(silent = false): Promise<void> {
-    if (this.syncing() || this.snapshot() === null) {
-      return;
+  /** Com uma sincronização em voo, espera por ela: o laço também envia o que entrar na fila. */
+  protected syncNow(silent = false): Promise<void> {
+    if (this.snapshot() === null) {
+      return Promise.resolve();
     }
     if (!this.isOnline()) {
       if (!silent) {
         this.snackbar.show('Sem internet. As marcações continuam salvas neste aparelho.');
       }
-      return;
+      return Promise.resolve();
     }
+    this.activeSync ??= this.runSync(silent).finally(() => {
+      this.activeSync = null;
+    });
+    return this.activeSync;
+  }
+
+  private async runSync(silent: boolean): Promise<void> {
     this.syncing.set(true);
     this.syncError.set(null);
     try {
-      let queue = [...this.pendingEvents()];
-      let since = this.lastSyncAt();
-      const mergedDeltas = new Map(this.deltaEvents().map((item) => [item.event_id, item]));
-      let latestServerTime = since ?? new Date().toISOString();
-
       do {
-        const chunk = queue.slice(0, MAX_SYNC_BATCH_SIZE);
-        const result = await this.api.syncCheckin({ events: chunk, since });
-        latestServerTime = result.server_time;
-        since = result.server_time;
-
-        if (result.accepted_ids.length > 0) {
-          await this.storage.removePendingEvents(result.accepted_ids);
-          const accepted = new Set(result.accepted_ids);
-          queue = queue.filter((item) => !accepted.has(item.event_id));
+        const chunk = this.pendingEvents().slice(0, MAX_SYNC_BATCH_SIZE);
+        const result = await this.api.syncCheckin({ events: chunk, since: this.lastSyncAt() });
+        // Delta cortado: só a lista inteira traz o que ficou de fora.
+        const fresh = result.delta_truncated ? await this.api.getCheckinSnapshot() : null;
+        if (this.snapshot() === null) {
+          // Saiu da recepção durante o envio: nada volta para o aparelho.
+          return;
         }
-        for (const delta of result.delta_events) {
-          mergedDeltas.set(delta.event_id, delta);
+        if (fresh === null) {
+          await this.storeDelta(result);
+        } else {
+          await this.storeFreshSnapshot(fresh);
         }
+        const accepted = new Set(result.accepted_ids);
+        // Tira só os aceitos: outras marcações podem ter entrado durante o envio.
+        this.pendingEvents.update((list) => list.filter((item) => !accepted.has(item.event_id)));
+        await this.storage.removePendingEvents(result.accepted_ids);
         // Evita loop infinito se o servidor não reconhecer algum evento inesperado.
-        if (chunk.length > 0 && result.accepted_ids.length === 0) {
+        if (chunk.length > 0 && accepted.size === 0) {
           break;
         }
-      } while (queue.length > 0);
+      } while (this.pendingEvents().length > 0);
 
-      const deltasList = [...mergedDeltas.values()];
-      await this.storage.saveDeltaEvents(deltasList, latestServerTime);
-      this.pendingEvents.set(queue);
-      this.deltaEvents.set(deltasList);
-      this.lastSyncAt.set(latestServerTime);
-
+      this.sessionExpired.set(false);
+      this.syncStalled.set(false);
+      if (this.pendingEvents().length === 0) {
+        // Nada mais a perder: a pergunta da saída deixou de valer.
+        this.leaveConfirmOpen.set(false);
+      }
       if (!silent) {
         this.snackbar.show('Sincronização concluída.');
       }
     } catch (error) {
+      this.syncStalled.set(true);
       this.handleApiError(toApiError(error), silent);
     } finally {
       this.syncing.set(false);
@@ -309,7 +370,7 @@ export class Checkin {
       exceptional_name: null,
       exceptional_notes: null,
       device_id: this.deviceId() || 'checkin-device',
-      occurred_at: new Date().toISOString(),
+      occurred_at: occurredAfter(member.last_event_at),
     };
     await this.enqueueAndSync(event);
     this.snackbar.show(
@@ -407,7 +468,9 @@ export class Checkin {
         this.lastScannedAt = now;
         void this.lookupCode(rawValue);
       });
-      this.cameraEngine.set(engine);
+      if (engine !== null) {
+        this.cameraEngine.set(engine);
+      }
     } catch (error) {
       this.stopCamera();
       this.cameraError.set(
@@ -434,6 +497,27 @@ export class Checkin {
   }
 
   protected async logout(): Promise<void> {
+    this.leaving.set(true);
+    try {
+      if (this.pendingEvents().length > 0) {
+        await this.syncNow(true);
+      }
+      if (this.pendingEvents().length > 0) {
+        this.leaveConfirmOpen.set(true);
+        return;
+      }
+      await this.leave();
+    } finally {
+      this.leaving.set(false);
+    }
+  }
+
+  protected async confirmLeave(): Promise<void> {
+    this.leaveConfirmOpen.set(false);
+    await this.leave();
+  }
+
+  private async leave(): Promise<void> {
     this.stopCamera();
     if (this.isOnline()) {
       try {
@@ -442,14 +526,17 @@ export class Checkin {
         // Limpa estado local mesmo sem rede.
       }
     }
-    await this.storage.clearAll();
+    // Antes de limpar o aparelho: uma sincronização em voo vê a saída e não grava mais nada.
     this.snapshot.set(null);
+    await this.storage.clearAll();
     this.deltaEvents.set([]);
     this.pendingEvents.set([]);
     this.lastSyncAt.set(null);
     this.selectedFamilyId.set(null);
     this.qrNotFoundMessage.set(null);
     this.syncError.set(null);
+    this.syncStalled.set(false);
+    this.sessionExpired.set(false);
   }
 
   private async enqueueAndSync(event: SyncCheckinEventInput): Promise<void> {
@@ -458,6 +545,17 @@ export class Checkin {
     if (this.isOnline()) {
       void this.syncNow(true);
     }
+  }
+
+  private async storeDelta(result: CheckinSyncResult): Promise<void> {
+    const merged = new Map(this.deltaEvents().map((item) => [item.event_id, item]));
+    for (const delta of result.delta_events) {
+      merged.set(delta.event_id, delta);
+    }
+    const deltas = [...merged.values()];
+    this.deltaEvents.set(deltas);
+    this.lastSyncAt.set(result.server_time);
+    await this.storage.saveDeltaEvents(deltas, result.server_time);
   }
 
   private async storeFreshSnapshot(fresh: CheckinSnapshot): Promise<void> {
@@ -479,6 +577,7 @@ export class Checkin {
 
   private handleApiError(error: ApiError, silent = false): void {
     if (error.kind === 'unauthorized') {
+      this.sessionExpired.set(true);
       this.syncError.set(
         'O PIN desta sessão expirou ou foi revogado. Entre novamente com um PIN ativo para sincronizar.',
       );

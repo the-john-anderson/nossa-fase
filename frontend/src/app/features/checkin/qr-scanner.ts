@@ -30,9 +30,31 @@ export class QrCameraScanner {
   private scanning = false;
   private canvas: HTMLCanvasElement | null = null;
   private detector: BarcodeDetectorLike | null = null;
+  /** Muda a cada `stop`: quem ainda esperava a permissão descobre que foi cancelado. */
+  private generation = 0;
 
-  async start(video: HTMLVideoElement, onCode: (rawValue: string) => void): Promise<QrScanEngine> {
+  /** Devolve `null` se o leitor for fechado antes de a câmera abrir. */
+  async start(
+    video: HTMLVideoElement,
+    onCode: (rawValue: string) => void,
+  ): Promise<QrScanEngine | null> {
     this.stop(video);
+    const generation = this.generation;
+    try {
+      return await this.open(video, onCode, generation);
+    } catch (error) {
+      if (generation !== this.generation) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  private async open(
+    video: HTMLVideoElement,
+    onCode: (rawValue: string) => void,
+    generation: number,
+  ): Promise<QrScanEngine | null> {
     const mediaDevices = navigator.mediaDevices as MediaDevices | undefined;
     if (!mediaDevices) {
       throw new Error('Este navegador não oferece acesso à câmera.');
@@ -41,11 +63,20 @@ export class QrCameraScanner {
       video: { facingMode: { ideal: 'environment' } },
       audio: false,
     });
+    if (generation !== this.generation) {
+      for (const track of stream.getTracks()) {
+        track.stop();
+      }
+      return null;
+    }
     this.stream = stream;
     video.srcObject = stream;
     video.playsInline = true;
     video.muted = true;
     await video.play();
+    if (generation !== this.generation) {
+      return null;
+    }
 
     const ctor = (globalThis as GlobalWithBarcodeDetector).BarcodeDetector;
     let engine: QrScanEngine = 'jsqr';
@@ -66,6 +97,7 @@ export class QrCameraScanner {
   }
 
   stop(video?: HTMLVideoElement | null): void {
+    this.generation += 1;
     if (this.timer !== null) {
       clearInterval(this.timer);
       this.timer = null;

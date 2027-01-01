@@ -20,6 +20,7 @@
           pmButton
           type="button"
           variant="outlined"
+          [loading]="leaving()"
           data-testid="checkin-logout"
           (click)="logout()"
         >
@@ -31,7 +32,7 @@
 
   @if (initializing()) {
     <p class="mt-6" role="status">Carregando dados da recepção...</p>
-  } @else if (!snapshot()) {
+  } @else if (!snapshot() || sessionExpired()) {
     <section class="checkin-card auth-card" aria-labelledby="checkin-auth-title">
       <h2 id="checkin-auth-title" class="text-title">Entrar com PIN temporário</h2>
       <p class="text-body-sm mt-1 text-on-surface-variant">
@@ -71,7 +72,9 @@
         </div>
       </form>
     </section>
-  } @else if (viewState(); as state) {
+  }
+
+  @if (viewState(); as state) {
     <section class="summary-grid" aria-label="Resumo da recepção">
       <div class="summary-tile">
         <span class="summary-label">Presentes na festa</span>
@@ -140,6 +143,11 @@
 
     @if (syncError(); as err) {
       <p class="error-box" role="alert" data-testid="checkin-sync-error">{{ err }}</p>
+    } @else if (syncStalled() && pendingCount() > 0) {
+      <p class="warning-banner" role="status" data-testid="checkin-sync-stalled">
+        Não foi possível enviar a fila agora. As marcações seguem salvas neste aparelho e uma nova
+        tentativa acontece sozinha em instantes.
+      </p>
     }
 
     <div class="checkin-workspace">
@@ -466,4 +474,40 @@
       </button>
     </div>
   </form>
+</pm-dialog>
+
+<pm-dialog
+  [(open)]="leaveConfirmOpen"
+  heading="Sair e apagar a fila?"
+  describedBy="checkin-leave-text"
+>
+  <p id="checkin-leave-text" data-testid="checkin-leave-text">
+    @if (pendingCount() === 1) {
+      1 registro ainda não foi enviado. Se você sair agora, ele será apagado deste aparelho e não
+      poderá ser recuperado.
+    } @else {
+      {{ pendingCount() }} registros ainda não foram enviados. Se você sair agora, eles serão
+      apagados deste aparelho e não poderão ser recuperados.
+    }
+  </p>
+  <button
+    pmDialogActions
+    pmButton
+    type="button"
+    variant="outlined"
+    data-testid="checkin-leave-cancel"
+    (click)="leaveConfirmOpen.set(false)"
+  >
+    Continuar na recepção
+  </button>
+  <button
+    pmDialogActions
+    pmButton
+    type="button"
+    variant="danger"
+    data-testid="checkin-leave-confirm"
+    (click)="confirmLeave()"
+  >
+    Sair e apagar
+  </button>
 </pm-dialog>

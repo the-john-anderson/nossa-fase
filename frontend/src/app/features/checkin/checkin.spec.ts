@@ -1,6 +1,10 @@
 import { provideHttpClient } from '@angular/common/http';
-import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { TestBed } from '@angular/core/testing';
+import {
+  HttpTestingController,
+  provideHttpClientTesting,
+  type TestRequest,
+} from '@angular/common/http/testing';
+import { type ComponentFixture, TestBed } from '@angular/core/testing';
 import { vi } from 'vitest';
 
 import { type CheckinSnapshot, type SyncCheckinEventInput } from '../../core/api/models';
@@ -177,6 +181,45 @@ describe('QrCameraScanner', () => {
       }
     }
   });
+
+  it('desliga a câmera liberada depois de o leitor ser fechado', async () => {
+    const scanner = new QrCameraScanner();
+    const video = document.createElement('video');
+    vi.spyOn(video, 'pause').mockReturnValue(undefined);
+    const play = vi.spyOn(video, 'play').mockResolvedValue(undefined);
+    const stopTrack = vi.fn();
+    const stream = { getTracks: () => [{ stop: stopTrack }] } as unknown as MediaStream;
+    const permission = Promise.withResolvers<MediaStream>();
+    const interval = vi.spyOn(globalThis, 'setInterval');
+    vi.stubGlobal('navigator', {
+      mediaDevices: { getUserMedia: () => permission.promise },
+    });
+    try {
+      const starting = scanner.start(video, () => undefined);
+      scanner.stop(video);
+      permission.resolve(stream);
+      expect(await starting).toBeNull();
+      expect(stopTrack).toHaveBeenCalledOnce();
+      expect(play).not.toHaveBeenCalled();
+      expect(interval).not.toHaveBeenCalled();
+
+      // Fechado já com a imagem chegando: o play() interrompido também não vira erro na tela.
+      const playing = Promise.withResolvers<undefined>();
+      play.mockReturnValue(playing.promise);
+      const restarting = scanner.start(video, () => undefined);
+      await vi.waitFor(() => {
+        expect(play).toHaveBeenCalledOnce();
+      });
+      scanner.stop(video);
+      playing.reject(new Error('interrompido'));
+      expect(await restarting).toBeNull();
+      expect(stopTrack).toHaveBeenCalledTimes(2);
+      expect(interval).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    }
+  });
 });
 
 describe('Checkin component', () => {
@@ -342,6 +385,7 @@ describe('Checkin component', () => {
         operator_label: 'Equipe Recepção',
         synced_at: '2027-05-29T18:20:00Z',
       })),
+      delta_truncated: false,
       server_time: '2027-05-29T18:20:00Z',
     });
     await settle();
@@ -357,5 +401,277 @@ describe('Checkin component', () => {
       .flush(null, { status: 204, statusText: 'No Content' });
     await settle();
     expect(root.querySelector('[data-testid=checkin-pin-form]')).not.toBeNull();
+  });
+
+  interface Opened {
+    readonly fixture: ComponentFixture<Checkin>;
+    readonly root: HTMLElement;
+    readonly settle: () => Promise<void>;
+  }
+
+  /** Abre a recepção com a lista já salva no aparelho e responde à sincronização da abertura. */
+  async function openWithSnapshot(snap: CheckinSnapshot): Promise<Opened> {
+    await storage.saveSnapshot(snap, snap.server_time);
+    const fixture = TestBed.createComponent(Checkin);
+    const settle = async (): Promise<void> => {
+      await flushMicrotasks();
+      await fixture.whenStable();
+      fixture.detectChanges();
+    };
+    await settle();
+    answerSync(nextSync());
+    await settle();
+    return { fixture, root: fixture.nativeElement as HTMLElement, settle };
+  }
+
+  function nextSync(): TestRequest {
+    return http.expectOne({ method: 'POST', url: '/api/checkin/sync' });
+  }
+
+  function sentEvents(request: TestRequest): readonly SyncCheckinEventInput[] {
+    return (request.request.body as { readonly events: readonly SyncCheckinEventInput[] }).events;
+  }
+
+  function answerSync(request: TestRequest, truncated = false): void {
+    const events = sentEvents(request);
+    request.flush({
+      accepted_ids: events.map((event) => event.event_id),
+      delta_events: truncated
+        ? []
+        : events.map((event) => ({
+            ...event,
+            operator_label: 'Equipe Recepção',
+            synced_at: '2027-05-29T18:20:00Z',
+          })),
+      delta_truncated: truncated,
+      server_time: '2027-05-29T18:20:00Z',
+    });
+  }
+
+  function refuse(request: TestRequest): void {
+    request.flush(
+      {
+        type: 'urn:nossafase:error:unauthorized',
+        title: 'Não autorizado',
+        status: 401,
+        detail: 'Entre com o PIN.',
+      },
+      { status: 401, statusText: 'Unauthorized' },
+    );
+  }
+
+  function textOf(root: HTMLElement, testId: string): string | undefined {
+    return root.querySelector(`[data-testid="${testId}"]`)?.textContent.trim();
+  }
+
+  function toggle(root: HTMLElement, memberId: string): void {
+    root
+      .querySelector<HTMLInputElement>(`[data-testid="checkin-list-toggle-${memberId}"]`)
+      ?.dispatchEvent(new Event('change'));
+  }
+
+  function click(root: HTMLElement, testId: string): void {
+    root.querySelector<HTMLButtonElement>(`[data-testid="${testId}"]`)?.click();
+  }
+
+  it('envia também quem foi marcado com uma sincronização em voo', async () => {
+    const { root, settle } = await openWithSnapshot(await makeSnapshot());
+
+    toggle(root, HEAD_ID);
+    await settle();
+    const first = nextSync();
+    toggle(root, COMP_ID);
+    await settle();
+    expect(textOf(root, 'checkin-pending-count')).toBe('2');
+
+    answerSync(first);
+    await settle();
+    expect(textOf(root, 'checkin-count-present')).toBe('2');
+    expect(textOf(root, 'checkin-pending-count')).toBe('1');
+
+    const second = nextSync();
+    expect(sentEvents(second).map((event) => event.member_id)).toEqual([COMP_ID]);
+    answerSync(second);
+    await settle();
+    expect(textOf(root, 'checkin-pending-count')).toBe('0');
+    expect(textOf(root, 'checkin-count-present')).toBe('2');
+    expect((await storage.load()).pendingEvents).toEqual([]);
+  });
+
+  it('com o PIN vencido, pede outro sem perder a fila e envia depois de entrar', async () => {
+    const snap = await makeSnapshot();
+    const { root, settle } = await openWithSnapshot(snap);
+
+    toggle(root, HEAD_ID);
+    await settle();
+    refuse(nextSync());
+    await settle();
+    expect(textOf(root, 'checkin-pending-count')).toBe('1');
+    const pinInput = root.querySelector<HTMLInputElement>('[data-testid=checkin-pin-input]');
+    expect(pinInput).not.toBeNull();
+
+    if (pinInput) {
+      pinInput.value = '87654321';
+      pinInput.dispatchEvent(new Event('input'));
+    }
+    root
+      .querySelector<HTMLFormElement>('[data-testid=checkin-pin-form]')
+      ?.dispatchEvent(new Event('submit'));
+    await settle();
+    http.expectOne({ method: 'POST', url: '/api/checkin/auth' }).flush({
+      pin_id: FAM_ID,
+      operator_label: 'Equipe Recepção',
+      expires_at: '2027-05-30T18:00:00Z',
+    });
+    await settle();
+    http.expectOne('/api/checkin/snapshot').flush(snap);
+    await settle();
+
+    const resent = nextSync();
+    expect(sentEvents(resent).map((event) => event.member_id)).toEqual([HEAD_ID]);
+    answerSync(resent);
+    await settle();
+    expect(root.querySelector('[data-testid=checkin-pin-form]')).toBeNull();
+    expect(root.querySelector('[data-testid=checkin-sync-error]')).toBeNull();
+    expect(textOf(root, 'checkin-pending-count')).toBe('0');
+    expect(textOf(root, 'checkin-count-present')).toBe('1');
+  });
+
+  it('ao sair, tenta enviar a fila e só apaga o que sobrou depois de confirmar', async () => {
+    const { root, settle } = await openWithSnapshot(await makeSnapshot());
+    window.dispatchEvent(new Event('offline'));
+    toggle(root, HEAD_ID);
+    toggle(root, COMP_ID);
+    await settle();
+
+    click(root, 'checkin-logout');
+    await settle();
+    expect(textOf(root, 'checkin-leave-text')).toContain('2 registros ainda não foram enviados');
+    click(root, 'checkin-leave-cancel');
+    await settle();
+    expect((await storage.load()).pendingEvents).toHaveLength(2);
+
+    window.dispatchEvent(new Event('online'));
+    await settle();
+    nextSync().error(new ProgressEvent('timeout'));
+    await settle();
+    click(root, 'checkin-logout');
+    await settle();
+    nextSync().error(new ProgressEvent('timeout'));
+    await settle();
+    expect(textOf(root, 'checkin-pending-count')).toBe('2');
+
+    click(root, 'checkin-leave-confirm');
+    await settle();
+    http
+      .expectOne({ method: 'POST', url: '/api/checkin/logout' })
+      .flush(null, { status: 204, statusText: 'No Content' });
+    await settle();
+    expect(root.querySelector('[data-testid=checkin-pin-form]')).not.toBeNull();
+    expect((await storage.load()).pendingEvents).toEqual([]);
+  });
+
+  it('ao sair com a sincronização em voo, não grava nada de volta no aparelho', async () => {
+    const { root, settle } = await openWithSnapshot(await makeSnapshot());
+    click(root, 'checkin-sync-now');
+    await settle();
+    const inFlight = nextSync();
+    click(root, 'checkin-logout');
+    await settle();
+    http
+      .expectOne({ method: 'POST', url: '/api/checkin/logout' })
+      .flush(null, { status: 204, statusText: 'No Content' });
+    await settle();
+    answerSync(inFlight);
+    await settle();
+    expect(await storage.load()).toMatchObject({ snapshot: null, lastSyncAt: null });
+  });
+
+  it('desfaz a chegada marcada por um aparelho com o relógio adiantado', async () => {
+    const ahead = new Date(Date.now() + 20 * 60_000).toISOString();
+    const snap = await makeSnapshot();
+    const { root, settle } = await openWithSnapshot({
+      ...snap,
+      families: snap.families.map((family) => ({
+        ...family,
+        members: family.members.map((member) =>
+          member.id === HEAD_ID ? { ...member, checked_in: true, last_event_at: ahead } : member,
+        ),
+      })),
+    });
+    expect(textOf(root, 'checkin-count-present')).toBe('1');
+
+    toggle(root, HEAD_ID);
+    await settle();
+    const undo = nextSync();
+    expect(sentEvents(undo)[0]?.action).toBe('undo_check_in');
+    expect(Date.parse(sentEvents(undo)[0]?.occurred_at ?? '')).toBe(Date.parse(ahead) + 1);
+    answerSync(undo);
+    await settle();
+    expect(textOf(root, 'checkin-count-present')).toBe('0');
+  });
+
+  it('baixa a lista inteira quando o servidor avisa que o delta foi cortado', async () => {
+    const snap = await makeSnapshot();
+    const { root, settle } = await openWithSnapshot(snap);
+    click(root, 'checkin-sync-now');
+    await settle();
+    answerSync(nextSync(), true);
+    await settle();
+    http.expectOne('/api/checkin/snapshot').flush({
+      ...snap,
+      server_time: '2027-05-29T19:00:00Z',
+      families: snap.families.map((family) => ({
+        ...family,
+        members: family.members.map((member) => ({
+          ...member,
+          checked_in: true,
+          last_event_at: '2027-05-29T18:30:00Z',
+        })),
+      })),
+    });
+    await settle();
+    expect(textOf(root, 'checkin-count-present')).toBe('3');
+    expect((await storage.load()).lastSyncAt).toBe('2027-05-29T19:00:00Z');
+  });
+
+  it('avisa da fila parada e tenta de novo sozinho, no intervalo e ao voltar para a tela', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const { fixture, root, settle } = await openWithSnapshot(await makeSnapshot());
+      toggle(root, HEAD_ID);
+      await settle();
+      nextSync().error(new ProgressEvent('timeout'));
+      await settle();
+      expect(textOf(root, 'checkin-sync-stalled')).toContain('Não foi possível enviar');
+
+      vi.advanceTimersByTime(30_000);
+      await settle();
+      nextSync().error(new ProgressEvent('timeout'));
+      await settle();
+
+      document.dispatchEvent(new Event('visibilitychange'));
+      await settle();
+      answerSync(nextSync());
+      await settle();
+      expect(textOf(root, 'checkin-pending-count')).toBe('0');
+      expect(root.querySelector('[data-testid=checkin-sync-stalled]')).toBeNull();
+
+      fixture.destroy();
+      vi.advanceTimersByTime(60_000);
+      document.dispatchEvent(new Event('visibilitychange'));
+      http.expectNone('/api/checkin/sync');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('anuncia o aplicativo da recepção só enquanto a tela está aberta', async () => {
+    const { fixture } = await openWithSnapshot(await makeSnapshot());
+    expect(document.head.querySelector('link[rel=manifest]')?.getAttribute('href')).toBe(
+      '/manifest.webmanifest',
+    );
+    fixture.destroy();
+    expect(document.head.querySelector('link[rel=manifest]')).toBeNull();
   });
 });
