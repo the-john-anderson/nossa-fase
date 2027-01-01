@@ -7,19 +7,22 @@ from fastapi import APIRouter, Query, Request, Response
 from pydantic import TypeAdapter
 
 from app.api.body import read_json
+from app.api.guest_schemas import BuyerPromoteView
 from app.api.openapi import ADMIN, problems, requires
 from app.api.routers.admin import Limit, new_admin_router
 from app.api.schemas import AdminBuyersView, BuyerView, parse_buyer_cursor
 from app.api.services import Services
+from app.domain.guests import PromoteBuyer
 from app.domain.models import AdminRole, BuyerId, BuyerStatusFilter, UpdateBuyer
 
 _update_commands: TypeAdapter[UpdateBuyer] = TypeAdapter(UpdateBuyer)
+_promote_commands: TypeAdapter[PromoteBuyer] = TypeAdapter(PromoteBuyer)
 
 BuyerBefore = Annotated[
     str | None,
     Query(pattern=r"^[0-9]{1,17}_[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"),
 ]
-SearchQuery = Annotated[str | None, Query(max_length=120)]
+SearchQuery = Annotated[str | None, Query(max_length=120, pattern=r"^[^\x00-\x1f\x7f]*$")]
 StatusQuery = Annotated[BuyerStatusFilter | None, Query()]
 
 
@@ -56,5 +59,16 @@ def build_admin_buyers_router(services: Services) -> APIRouter:
     async def delete_buyer(buyer_id: UUID) -> Response:
         await services.buyers.delete(BuyerId(buyer_id))
         return Response(status_code=204)
+
+    @router.post(
+        "/buyers/{buyer_id}/promote",
+        status_code=201,
+        openapi_extra=secured,
+        responses=problems("not-found", "buyer-already-linked", "payload-too-large", "validation"),
+    )
+    async def promote_buyer(buyer_id: UUID, request: Request) -> BuyerPromoteView:
+        command = await read_json(request, _promote_commands)
+        buyer, family = await services.guests.promote_buyer(BuyerId(buyer_id), command)
+        return BuyerPromoteView.build(buyer, family)
 
     return router

@@ -19,6 +19,8 @@ from app.application.card_capture import CardCaptureWorker, CardQueue
 from app.application.checkout import CardControls, CheckoutService, OrderLimits
 from app.application.code_recovery import CodeRecovery
 from app.application.email_worker import EmailOutboxWorker
+from app.application.guests import GuestService
+from app.application.invite import InviteService
 from app.application.keyed_lock import KeyedLock
 from app.application.mural import MuralService
 from app.application.order_sweeper import OrderSweeper
@@ -33,18 +35,22 @@ from app.infra.db.admin import PostgresAdminRepository
 from app.infra.db.admin_login import PostgresAdminLoginRepository
 from app.infra.db.buyers import PostgresBuyerRepository
 from app.infra.db.database import Database
+from app.infra.db.guests import PostgresGuestRepository
 from app.infra.db.mural import PostgresMuralRepository
 from app.infra.db.orders import PostgresOrderRepository
 from app.infra.db.outbox import PostgresEmailOutbox
 from app.infra.db.refunds import PostgresRefundRepository
 from app.infra.email.composer import ThemedEmailComposer
 from app.infra.email.services import MockEmailService, ResendEmailService
+from app.infra.event_info import load_event_info
 from app.infra.notifier import InProcessNotifier
 from app.infra.payments.asaas import AsaasPaymentGateway
 from app.infra.payments.asaas_webhook import parse_webhook
 from app.infra.payments.mock import MockPaymentGateway
+from app.infra.qrcode import SegnoQrCodeRenderer
 from app.infra.security.client_ip import resolve_client_ip
 from app.infra.security.rate_limit import ClientLimiter, SlidingWindowCardBrake, StreamSlots
+from app.infra.spreadsheets import GuestSpreadsheetCodec
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Mapping
@@ -65,7 +71,9 @@ def build_services(settings: Settings) -> Services:
     database = Database(settings.database_url, min_size=settings.db_pool_min_size, max_size=settings.db_pool_max_size)
     client = httpx.AsyncClient()
     catalog = load_catalog(settings.catalog_path)
+    event_info = load_event_info(settings.event_info_path)
     orders = PostgresOrderRepository(database, boleto_emails_per_day=settings.boleto_emails_per_day)
+    guest_repo = PostgresGuestRepository(database)
     notifier = InProcessNotifier()
     gateway = _build_gateway(settings, client)
     limits = OrderLimits(
@@ -156,6 +164,7 @@ def build_services(settings: Settings) -> Services:
             docs_enabled=not settings.is_production,
             dev_routes_enabled=settings.payment_provider == "mock",
             max_body_bytes=settings.max_body_bytes,
+            max_import_bytes=settings.max_import_bytes,
             webhook_token=settings.asaas_webhook_token,
         ),
         catalog=catalog,
@@ -184,6 +193,13 @@ def build_services(settings: Settings) -> Services:
         ),
         admin_login=admin_login,
         buyers=BuyerService(PostgresBuyerRepository(database)),
+        guests=GuestService(guest_repo, GuestSpreadsheetCodec()),
+        invite=InviteService(
+            guests=guest_repo,
+            qr=SegnoQrCodeRenderer(),
+            event_info=event_info,
+            secret=settings.idempotency_secret,
+        ),
         parse_webhook=parse_webhook,
         resolve_client_ip=_build_ip_resolver(settings),
         rate_limits=RateLimits(
@@ -198,6 +214,9 @@ def build_services(settings: Settings) -> Services:
             ),
             login=ClientLimiter(
                 limit=settings.rate_limit_login, window_seconds=settings.rate_limit_login_window_seconds
+            ),
+            invite=ClientLimiter(
+                limit=settings.rate_limit_invite, window_seconds=settings.rate_limit_invite_window_seconds
             ),
         ),
         is_ready=database.is_ready,

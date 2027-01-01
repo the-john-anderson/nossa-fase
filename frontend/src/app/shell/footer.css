@@ -41,6 +41,7 @@ footer {
   font-size: var(--text-caption);
 }
 
+.links,
 .legal {
   display: flex;
   flex-wrap: wrap;
@@ -48,7 +49,7 @@ footer {
   gap: 0.25rem 1.25rem;
 }
 
-.legal a {
+.links a {
   display: inline-flex;
   align-items: center;
   min-height: var(--pm-touch);
@@ -101,7 +102,7 @@ footer {
     background: var(--md-primary);
   }
 
-  .legal a:hover {
+  .links a:hover {
     color: var(--md-primary);
   }
 }

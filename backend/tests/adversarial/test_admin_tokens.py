@@ -220,5 +220,18 @@ async def test_login_routes_have_a_strict_rate_limit(database_url: SecretStr) ->
             for _ in range(3)
         ]
         assert codes == [202, 202, 429]
-        # O limite de login não trava quem está comprando.
+        # O limite de login não trava quem está comprando nem quem abre o convite.
+        opened = await limited.client.post("/api/invite/enter", json={"invite_code": "ZZZZZZZZ"})
+        assert opened.status_code == 404
         assert (await limited.client.get("/api/catalog")).status_code == 200
+
+
+async def test_opening_invites_never_locks_the_panel_login(database_url: SecretStr) -> None:
+    async with running_production(database_url, rate_limit_invite=2, rate_limit_login=1) as limited:
+        opened = [
+            (await limited.client.post("/api/invite/enter", json={"invite_code": "ZZZZZZZZ"})).status_code
+            for _ in range(3)
+        ]
+        assert opened == [404, 404, 429]
+        asked = await limited.client.post("/api/admin/auth/request-code", json={"email": COUPLE_EMAIL})
+        assert asked.status_code == 202

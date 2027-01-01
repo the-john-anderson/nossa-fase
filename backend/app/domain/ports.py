@@ -3,10 +3,34 @@
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from contextlib import AbstractAsyncContextManager
     from datetime import date, datetime, timedelta
     from uuid import UUID
 
+    from app.domain.guests import (
+        CreateGuestFamily,
+        CreateGuestMember,
+        CreateRsvpRound,
+        EventSettings,
+        ExportFormat,
+        GuestFamily,
+        GuestFamilyId,
+        GuestListStatus,
+        GuestMember,
+        GuestMemberId,
+        ImportRowError,
+        NewFamilyCredentials,
+        PromoteBuyer,
+        RsvpOutcome,
+        RsvpRound,
+        RsvpRoundId,
+        SpreadsheetGuestRow,
+        SubmitRsvp,
+        UpdateEventSettings,
+        UpdateGuestFamily,
+        UpdateGuestMember,
+    )
     from app.domain.models import (
         AdminIdentity,
         AdminMuralEntry,
@@ -390,3 +414,91 @@ class BuyerRepository(Protocol):
     async def update_buyer(self, buyer_id: BuyerId, changes: UpdateBuyer, *, at: datetime) -> Buyer | None: ...
 
     async def delete_buyer(self, buyer_id: BuyerId) -> bool: ...
+
+
+class GuestRepository(Protocol):
+    async def get_settings(self) -> EventSettings: ...
+
+    async def update_settings(self, changes: UpdateEventSettings, *, at: datetime) -> EventSettings: ...
+
+    async def list_rounds(self) -> tuple[RsvpRound, ...]: ...
+
+    async def get_active_round(self) -> RsvpRound: ...
+
+    async def create_round(self, round_id: RsvpRoundId, command: CreateRsvpRound, *, at: datetime) -> RsvpRound: ...
+
+    async def activate_round(self, round_id: RsvpRoundId) -> RsvpRound | None: ...
+
+    async def list_families(
+        self,
+        *,
+        list_status: GuestListStatus | None = None,
+        group_name: str | None = None,
+        priority: int | None = None,
+        query: str | None = None,
+    ) -> tuple[GuestFamily, ...]: ...
+
+    async def get_family(self, family_id: GuestFamilyId) -> GuestFamily | None: ...
+
+    async def get_family_by_invite_code(self, invite_code: str) -> GuestFamily | None: ...
+
+    async def create_family(
+        self,
+        family_id: GuestFamilyId,
+        command: CreateGuestFamily,
+        *,
+        invite_code: str,
+        qr_token: str,
+        at: datetime,
+    ) -> GuestFamily: ...
+
+    async def update_family(
+        self, family_id: GuestFamilyId, changes: UpdateGuestFamily, *, at: datetime
+    ) -> GuestFamily | None: ...
+
+    async def promote_family(self, family_id: GuestFamilyId, *, at: datetime) -> GuestFamily | None: ...
+
+    async def delete_family(self, family_id: GuestFamilyId) -> bool: ...
+
+    async def add_member(
+        self, family_id: GuestFamilyId, member_id: GuestMemberId, command: CreateGuestMember, *, at: datetime
+    ) -> GuestMember | None: ...
+
+    async def update_member(
+        self, member_id: GuestMemberId, changes: UpdateGuestMember, *, at: datetime
+    ) -> GuestMember | None: ...
+
+    async def delete_member(self, member_id: GuestMemberId) -> bool: ...
+
+    async def submit_rsvp(
+        self, family_id: GuestFamilyId, command: SubmitRsvp, *, active_round_id: RsvpRoundId, at: datetime
+    ) -> RsvpOutcome | None: ...
+
+    async def promote_buyer(
+        self,
+        buyer_id: BuyerId,
+        credentials: NewFamilyCredentials,
+        command: PromoteBuyer,
+        *,
+        at: datetime,
+    ) -> tuple[Buyer, GuestFamily] | None: ...
+
+    async def upsert_imported_rows(
+        self, rows: Sequence[SpreadsheetGuestRow], *, at: datetime
+    ) -> tuple[int, int, int, int]: ...
+
+
+class SpreadsheetCodec(Protocol):
+    def build_template(self) -> bytes: ...
+
+    def parse(
+        self, payload: bytes, *, filename: str | None = None
+    ) -> tuple[tuple[SpreadsheetGuestRow, ...], tuple[ImportRowError, ...]]: ...
+
+    def export(self, families: Sequence[GuestFamily], *, fmt: ExportFormat) -> bytes: ...
+
+
+class QrCodeRenderer(Protocol):
+    def render_png(self, payload: str) -> bytes: ...
+
+    def render_svg(self, payload: str) -> bytes: ...

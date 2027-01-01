@@ -18,6 +18,8 @@ from app.application.buyers import BuyerService
 from app.application.card_capture import CardCaptureWorker, CardQueue
 from app.application.checkout import CardControls, CheckoutService, OrderLimits
 from app.application.code_recovery import CodeRecovery
+from app.application.guests import GuestService
+from app.application.invite import InviteService
 from app.application.keyed_lock import KeyedLock
 from app.application.mural import MuralService
 from app.application.orders import OrderQueries
@@ -41,14 +43,18 @@ from app.infra.db.admin import PostgresAdminRepository
 from app.infra.db.admin_login import PostgresAdminLoginRepository
 from app.infra.db.buyers import PostgresBuyerRepository
 from app.infra.db.database import Database
+from app.infra.db.guests import PostgresGuestRepository
 from app.infra.db.mural import PostgresMuralRepository
 from app.infra.db.orders import PostgresOrderRepository
 from app.infra.db.outbox import PostgresEmailOutbox
 from app.infra.db.refunds import PostgresRefundRepository
 from app.infra.email.composer import ThemedEmailComposer
+from app.infra.event_info import load_event_info
 from app.infra.notifier import InProcessNotifier
 from app.infra.payments.mock import MockPaymentGateway
+from app.infra.qrcode import SegnoQrCodeRenderer
 from app.infra.security.rate_limit import ClientLimiter, SlidingWindowCardBrake, StreamSlots
+from app.infra.spreadsheets import GuestSpreadsheetCodec
 from tests.factories import pix_payload
 from tests.postgres import PostgresServer, running_server
 
@@ -138,6 +144,8 @@ class World:
     admin_login: AdminLoginService
     login_mail: LoginMailSink
     buyers: BuyerService
+    guests: GuestService
+    invite: InviteService
     refunds: PostgresRefundRepository
     refund_worker: RefundWorker
     pix_auto_worker: PixAutomaticWorker
@@ -243,6 +251,7 @@ def build_world(
         orders=ClientLimiter(limit=1_000, window_seconds=60),
         refunds=ClientLimiter(limit=1_000, window_seconds=60),
         login=ClientLimiter(limit=1_000, window_seconds=60),
+        invite=ClientLimiter(limit=1_000, window_seconds=60),
     )
     admin = AdminService(
         PostgresAdminRepository(database),
@@ -261,6 +270,14 @@ def build_world(
         secret=SecretStr("chave-de-teste-do-login"),
     )
     buyers = BuyerService(PostgresBuyerRepository(database))
+    guest_repo = PostgresGuestRepository(database)
+    guests = GuestService(guest_repo, GuestSpreadsheetCodec())
+    invite = InviteService(
+        guests=guest_repo,
+        qr=SegnoQrCodeRenderer(),
+        event_info=load_event_info(config.event_info_path),
+        secret=SecretStr("chave-de-teste-do-convite"),
+    )
     refunds = PostgresRefundRepository(database)
     refund_worker = RefundWorker(orders=orders, refunds=refunds, gateway=gateway, email_worker=signals)
     pix_auto_signal = PixAutomaticSignal()
@@ -273,6 +290,7 @@ def build_world(
             docs_enabled=docs_enabled,
             dev_routes_enabled=True,
             max_body_bytes=config.max_body_bytes,
+            max_import_bytes=config.max_import_bytes,
             webhook_token=SecretStr(WEBHOOK_TOKEN),
         ),
         catalog=catalog,
@@ -288,6 +306,8 @@ def build_world(
         admin=admin,
         admin_login=admin_login,
         buyers=buyers,
+        guests=guests,
+        invite=invite,
         parse_webhook=PaymentEvent.model_validate_json,
         resolve_client_ip=_peer_ip,
         rate_limits=rate_limits,
@@ -313,6 +333,8 @@ def build_world(
         admin_login=admin_login,
         login_mail=login_mail,
         buyers=buyers,
+        guests=guests,
+        invite=invite,
         refunds=refunds,
         refund_worker=refund_worker,
         pix_auto_worker=pix_auto_worker,

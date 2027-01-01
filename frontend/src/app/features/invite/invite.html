@@ -1,0 +1,590 @@
+<div class="page py-8 sm:py-12" data-testid="invite-page">
+  <p class="sr-only" role="status" aria-live="polite">{{ announcement() }}</p>
+
+  @if (loading()) {
+    <section class="gate-card">
+      <h1 class="text-headline">Meu Convite</h1>
+      <p class="mt-2" role="status">Abrindo o seu convite...</p>
+    </section>
+  } @else if (!session()) {
+    <section class="gate-card" data-testid="invite-gate">
+      <h1 class="text-headline">Confirmar presença &amp; Saiba Mais</h1>
+      <p class="lead">
+        Digite o código de 8 caracteres que você recebeu no convite de John &amp; Laila para
+        confirmar sua presença, ver o guia completo da festa e acessar o QR Code da família.
+      </p>
+      <p class="soft">
+        Por privacidade, o endereço completo e os detalhes do espaço só aparecem após validar o
+        código do convite.
+      </p>
+
+      @if (enterError(); as message) {
+        <p class="error-box" role="alert" data-testid="invite-enter-error">{{ message }}</p>
+      }
+
+      <form class="code-form" novalidate (submit)="submitCode($event)">
+        <div class="field">
+          <label for="invite-code">Código do convite (8 caracteres)</label>
+          <input
+            id="invite-code"
+            name="invite_code"
+            type="text"
+            maxlength="8"
+            autocomplete="off"
+            autocapitalize="characters"
+            spellcheck="false"
+            placeholder="Ex.: K7M2P9Q4"
+            [value]="codeInput()"
+            (input)="onCodeInput($event)"
+            data-testid="invite-code-input"
+            required
+          />
+        </div>
+        <button pmButton type="submit" [loading]="entering()" data-testid="invite-enter-submit">
+          Abrir convite
+        </button>
+      </form>
+    </section>
+  } @else if (session(); as data) {
+    <header class="invite-header">
+      <div>
+        <p class="eyebrow">Convite {{ data.family.invite_code }}</p>
+        <h1 class="text-headline" dir="auto">{{ data.family.label }}</h1>
+        <p class="soft mt-1">
+          {{ data.family.members.length }} de {{ data.family.max_slots }}
+          {{ data.family.max_slots === 1 ? 'vaga' : 'vagas' }} usadas ·
+          {{ data.active_round.name }}
+        </p>
+      </div>
+      <button
+        pmButton
+        type="button"
+        variant="outlined"
+        [loading]="loggingOut()"
+        (click)="logout()"
+        data-testid="invite-logout"
+      >
+        Sair do convite
+      </button>
+    </header>
+
+    @if (logoutError(); as message) {
+      <p class="error-box" role="alert" data-testid="invite-logout-error">{{ message }}</p>
+    }
+
+    @if (adultMembers().length > 1) {
+      <section class="actor-bar" aria-label="Identificação na família">
+        <span class="actor-label">Quem está acessando?</span>
+        <div class="actor-options">
+          @for (adult of adultMembers(); track adult.id) {
+            <button
+              pmChip
+              type="button"
+              [selected]="actorMemberId() === adult.id"
+              (click)="selectActor(adult.id)"
+              [attr.data-testid]="'actor-' + adult.id"
+            >
+              {{ adult.full_name }}
+            </button>
+          }
+        </div>
+      </section>
+    }
+
+    <div class="tabs" role="tablist" aria-label="Seções do convite">
+      @for (tab of tabs; track tab.id; let idx = $index) {
+        <button
+          type="button"
+          role="tab"
+          class="tab-btn"
+          [id]="'invite-tab-' + tab.id"
+          [attr.aria-selected]="activeTab() === tab.id"
+          [attr.aria-controls]="'invite-panel-' + tab.id"
+          [attr.tabindex]="activeTab() === tab.id ? 0 : -1"
+          [attr.data-testid]="'tab-' + tab.id"
+          (click)="selectTab(tab.id)"
+          (keydown)="onTabKeydown($event, idx)"
+        >
+          {{ tab.label }}
+        </button>
+      }
+    </div>
+
+    @if (activeTab() === 'rsvp') {
+      <section
+        id="invite-panel-rsvp"
+        role="tabpanel"
+        aria-labelledby="invite-tab-rsvp"
+        class="panel"
+        data-testid="panel-rsvp"
+      >
+        @if (awaitingReconfirmation().length > 0) {
+          <div class="reconfirm-banner" data-testid="reconfirm-banner">
+            <h2>Aguardando reconfirmação na {{ data.active_round.name }}</h2>
+            <p>
+              Você já confirmou antes — basta um toque abaixo para avisar que continua confirmado
+              nesta rodada.
+            </p>
+            <div class="reconfirm-list">
+              @for (member of awaitingReconfirmation(); track member.id) {
+                <button
+                  pmButton
+                  type="button"
+                  variant="tonal"
+                  [loading]="reconfirmingId() === member.id"
+                  (click)="reconfirmMember(member)"
+                  [attr.data-testid]="'reconfirm-' + member.id"
+                >
+                  <pm-icon name="check" /> Continuo confirmado ({{ member.full_name }})
+                </button>
+              }
+            </div>
+          </div>
+        }
+
+        @if (savedSuccess()) {
+          <div class="success-banner" role="status" data-testid="rsvp-saved-cta">
+            <h2>Resposta registrada!</h2>
+            <p>
+              Obrigado por avisar. Enquanto o grande dia não chega, passe pela nossa história e dê
+              uma olhada na lojinha de presentes simbólicos!
+            </p>
+            <div class="cta-links">
+              <a pmButton routerLink="/">Ver Nossa História</a>
+              <a pmButton variant="tonal" routerLink="/lojinha">Ir para a Lojinha</a>
+              <a pmButton variant="outlined" routerLink="/mochila">Abrir Mochila</a>
+            </div>
+          </div>
+        }
+
+        @if (rsvpError(); as message) {
+          <p class="error-box" role="alert" data-testid="rsvp-error">{{ message }}</p>
+        }
+
+        <form class="rsvp-form" novalidate (submit)="saveRsvp($event)">
+          <div class="members-list">
+            @for (member of data.family.members; track member.id) {
+              @let draft = memberDraft(member);
+              <article class="member-card" [attr.data-member-id]="member.id">
+                <div class="member-head">
+                  <div>
+                    <h2 class="member-name" dir="auto">
+                      {{ member.full_name }}
+                      @if (member.is_head) {
+                        <span class="role-tag">Responsável</span>
+                      }
+                    </h2>
+                    <p class="soft">
+                      {{ ageLabel(member.age_bracket) }}
+                      @if (member.phone) {
+                        · {{ formatPhone(member.phone) }}
+                      }
+                    </p>
+                  </div>
+                  <span class="status-badge" [attr.data-status]="member.rsvp_status">
+                    {{ rsvpLabels[member.rsvp_status] }}
+                  </span>
+                </div>
+
+                @if (needsReconfirmation(member)) {
+                  <p class="reconfirm-note">
+                    Aguardando reconfirmação na {{ data.active_round.name }}.
+                  </p>
+                }
+
+                @if (member.rsvp_status === 'declined') {
+                  <div class="locked-notice" data-testid="declined-locked-notice">
+                    <p>
+                      Sua vaga foi liberada — fale com a cerimonialista
+                      <strong>{{ data.event_info.planner.name }}</strong> no WhatsApp para verificar
+                      disponibilidade.
+                    </p>
+                    <a
+                      pmButton
+                      variant="outlined"
+                      [href]="data.event_info.planner.whatsapp_url"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Falar com {{ data.event_info.planner.name }} no WhatsApp
+                    </a>
+                  </div>
+                } @else {
+                  <div
+                    class="choice-row"
+                    role="group"
+                    [attr.aria-label]="'Presença de ' + member.full_name"
+                  >
+                    <button
+                      pmChip
+                      type="button"
+                      [selected]="draft.status === 'confirmed'"
+                      (click)="setMemberStatus(member, 'confirmed')"
+                      [attr.data-testid]="'confirm-' + member.id"
+                    >
+                      Vou!
+                    </button>
+                    <button
+                      pmChip
+                      type="button"
+                      [selected]="draft.status === 'declined'"
+                      (click)="setMemberStatus(member, 'declined')"
+                      [attr.data-testid]="'decline-' + member.id"
+                    >
+                      Não poderei ir
+                    </button>
+                  </div>
+
+                  <div class="field">
+                    <label [for]="'dietary-' + member.id">Restrição alimentar (opcional)</label>
+                    <input
+                      [id]="'dietary-' + member.id"
+                      type="text"
+                      maxlength="300"
+                      placeholder="Ex.: vegetariano, sem glúten, alergia..."
+                      [value]="draft.dietary"
+                      (input)="setMemberDietary(member, $event)"
+                    />
+                  </div>
+                }
+              </article>
+            }
+          </div>
+
+          <section class="companions-box" aria-labelledby="acompanhantes-titulo">
+            <div class="companions-head">
+              <div>
+                <h2 id="acompanhantes-titulo">Acompanhantes da família</h2>
+                <p class="soft">
+                  @if (remainingSlots() > 0) {
+                    Você ainda pode adicionar {{ remainingSlots() }}
+                    {{ remainingSlots() === 1 ? 'acompanhante' : 'acompanhantes' }} neste convite.
+                  } @else {
+                    Todas as {{ data.family.max_slots }} vagas deste convite já estão preenchidas.
+                  }
+                </p>
+              </div>
+              @if (remainingSlots() > 0) {
+                <button
+                  pmButton
+                  type="button"
+                  variant="tonal"
+                  (click)="addCompanion()"
+                  data-testid="add-companion"
+                >
+                  <pm-icon name="plus" /> Adicionar acompanhante
+                </button>
+              }
+            </div>
+
+            @for (companion of companions(); track companion.key; let i = $index) {
+              <div class="companion-draft" data-testid="companion-draft">
+                <div class="companion-draft-head">
+                  <h3>Acompanhante {{ i + 1 }}</h3>
+                  <button
+                    pmButton
+                    type="button"
+                    variant="outlined"
+                    (click)="removeCompanion(companion.key)"
+                  >
+                    Remover
+                  </button>
+                </div>
+
+                <div class="draft-grid">
+                  <div class="field">
+                    <label [for]="'comp-name-' + companion.key">Nome completo</label>
+                    <input
+                      [id]="'comp-name-' + companion.key"
+                      type="text"
+                      maxlength="120"
+                      [value]="companion.fullName"
+                      (input)="updateCompanionName(companion.key, $event)"
+                      required
+                    />
+                  </div>
+                  <div class="field">
+                    <label [for]="'comp-age-' + companion.key">Faixa etária</label>
+                    <select
+                      [id]="'comp-age-' + companion.key"
+                      [value]="companion.ageBracket"
+                      (change)="updateCompanionAge(companion.key, $event)"
+                    >
+                      <option value="adult">{{ data.age_labels.adult }}</option>
+                      <option value="child">{{ data.age_labels.child }}</option>
+                      <option value="baby">{{ data.age_labels.baby }}</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label [for]="'comp-phone-' + companion.key">
+                      WhatsApp com DDD
+                      {{ companion.ageBracket === 'adult' ? '(obrigatório)' : '(opcional)' }}
+                    </label>
+                    <input
+                      [id]="'comp-phone-' + companion.key"
+                      type="tel"
+                      inputmode="tel"
+                      placeholder="(21) 99999-9999"
+                      [value]="companion.phone"
+                      (input)="updateCompanionPhone(companion.key, $event)"
+                      [required]="companion.ageBracket === 'adult'"
+                    />
+                  </div>
+                  <div class="field">
+                    <label [for]="'comp-diet-' + companion.key"
+                      >Restrição alimentar (opcional)</label
+                    >
+                    <input
+                      [id]="'comp-diet-' + companion.key"
+                      type="text"
+                      maxlength="300"
+                      [value]="companion.dietary"
+                      (input)="updateCompanionDietary(companion.key, $event)"
+                    />
+                  </div>
+                </div>
+              </div>
+            }
+
+            <p class="couple-note" data-testid="extra-slot-note">
+              Precisa de mais uma vaga ou acha que esquecemos de incluir alguém da família? Fale
+              diretamente com os noivos (John ou Laila) para ajustarmos seu convite!
+            </p>
+          </section>
+
+          <div class="submit-row">
+            <button pmButton type="submit" [loading]="savingRsvp()" data-testid="save-rsvp">
+              Salvar confirmação
+            </button>
+          </div>
+        </form>
+      </section>
+    }
+
+    @if (activeTab() === 'saiba-mais') {
+      <section
+        id="invite-panel-saiba-mais"
+        role="tabpanel"
+        aria-labelledby="invite-tab-saiba-mais"
+        class="panel guide"
+        data-testid="panel-saiba-mais"
+      >
+        <div class="guide-intro">
+          <h2>Guia do Aventureiro</h2>
+          <p class="soft">
+            Tudo o que você precisa para chegar com tranquilidade e curtir cada segundo da nossa
+            fase.
+          </p>
+        </div>
+
+        <article class="guide-card">
+          <h3>A Missão — Data, Horário e Local</h3>
+          <p class="mission-date">
+            <strong>{{ formatEventDate(data.event_info.event_date) }}</strong> · das
+            {{ data.event_info.start_time }} às {{ data.event_info.end_time }} (horário de Brasília)
+          </p>
+          <p class="venue-name">{{ data.event_info.venue_name }}</p>
+          <p class="address" data-testid="venue-address">{{ data.event_info.address }}</p>
+
+          <div class="action-buttons">
+            <button
+              pmButton
+              type="button"
+              variant="outlined"
+              (click)="copyAddress()"
+              data-testid="copy-address"
+            >
+              <pm-icon name="copy" />
+              {{ addressCopied() ? 'Endereço copiado!' : 'Copiar endereço' }}
+            </button>
+            <a
+              pmButton
+              variant="tonal"
+              [href]="googleCalendarUrl(data.event_info)"
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="google-calendar-link"
+            >
+              Salvar no Google Agenda
+            </a>
+            <button
+              pmButton
+              type="button"
+              variant="outlined"
+              (click)="downloadIcs()"
+              data-testid="download-ics"
+            >
+              Baixar .ics (iOS / Outlook)
+            </button>
+          </div>
+        </article>
+
+        <article class="guide-card">
+          <h3>Mapa da Fase</h3>
+          <app-invite-map [venueName]="data.event_info.venue_name" />
+          <div class="action-buttons">
+            <a
+              pmButton
+              variant="tonal"
+              [href]="data.event_info.maps.google_maps_url"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Google Maps
+            </a>
+            <a
+              pmButton
+              variant="outlined"
+              [href]="data.event_info.maps.waze_url"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Waze
+            </a>
+            <a
+              pmButton
+              variant="outlined"
+              [href]="data.event_info.maps.uber_url"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Uber
+            </a>
+            <a
+              pmButton
+              variant="outlined"
+              [href]="data.event_info.maps.nine_nine_url"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              99
+            </a>
+          </div>
+        </article>
+
+        <article class="guide-card">
+          <h3>Portão do Espaço</h3>
+          <app-instagram-embed
+            [handle]="data.event_info.instagram.handle"
+            [profileUrl]="data.event_info.instagram.profile_url"
+            [embedUrl]="data.event_info.instagram.embed_url"
+          />
+        </article>
+
+        <article class="guide-card">
+          <h3>Equipamento — Dress Code: {{ data.event_info.dress_code.style }}</h3>
+          <p>{{ data.event_info.dress_code.summary }}</p>
+          <p class="soft">Cores reservadas para os noivos, madrinhas e padrinhos:</p>
+          <app-dress-code-art [colors]="data.event_info.dress_code.reserved_colors" />
+        </article>
+
+        <article class="guide-card">
+          <h3>Carruagens e Transporte</h3>
+          <p>
+            <strong>Estacionamento:</strong> {{ data.event_info.parking.description }}
+            @if (data.event_info.parking.spots !== null) {
+              ({{ data.event_info.parking.spots }} vagas)
+            }
+          </p>
+          <ul class="info-list">
+            @for (item of data.event_info.transit; track item.name) {
+              <li>
+                <strong>{{ item.mode }}:</strong> {{ item.name }} — {{ item.distance }}
+              </li>
+            }
+          </ul>
+        </article>
+
+        @if (data.event_info.hotels.length > 0) {
+          <article class="guide-card">
+            <h3>Estalagens Próximas</h3>
+            <ul class="hotel-list">
+              @for (hotel of data.event_info.hotels; track hotel.name) {
+                <li class="hotel-item">
+                  <strong>{{ hotel.name }}</strong>
+                  <span>{{ hotel.address }}</span>
+                  <span class="soft">
+                    Tel.: {{ hotel.phone }}
+                    @if (hotel.price_range) {
+                      · {{ hotel.price_range }}
+                    }
+                  </span>
+                </li>
+              }
+            </ul>
+          </article>
+        }
+
+        <article class="guide-card">
+          <h3>Regras da Taverna</h3>
+          <ul class="info-list">
+            @for (rule of data.event_info.rules; track rule) {
+              <li>{{ rule }}</li>
+            }
+          </ul>
+        </article>
+
+        <article class="guide-card planner-footer">
+          <div>
+            <h3>Dúvidas no caminho ou no dia da festa?</h3>
+            <p class="soft">
+              Nossa cerimonialista <strong>{{ data.event_info.planner.name }}</strong> pode te
+              ajudar pelo WhatsApp.
+            </p>
+          </div>
+          <div class="action-buttons">
+            <a
+              pmButton
+              [href]="data.event_info.planner.whatsapp_url"
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="planner-whatsapp"
+            >
+              WhatsApp — {{ data.event_info.planner.name }}
+            </a>
+            <a pmButton variant="tonal" routerLink="/lojinha">Ver Lojinha</a>
+            <a pmButton variant="outlined" routerLink="/mochila">Abrir Mochila</a>
+          </div>
+        </article>
+      </section>
+    }
+
+    @if (activeTab() === 'qrcode') {
+      <section
+        id="invite-panel-qrcode"
+        role="tabpanel"
+        aria-labelledby="invite-tab-qrcode"
+        class="panel qr-panel"
+        data-testid="panel-qrcode"
+      >
+        <h2>QR Code da família</h2>
+        <p class="soft">
+          Apresente este código na recepção do espaço no dia da festa — ele vale para toda a família
+          ({{ data.family.label }}) e funciona mesmo sem internet no local.
+        </p>
+        <div class="qr-frame">
+          <img
+            src="/api/invite/qr.png"
+            [alt]="'QR Code do convite da família ' + data.family.label"
+            width="240"
+            height="240"
+            data-testid="invite-qr-img"
+          />
+          <p class="qr-code-text">
+            Código: <strong>{{ data.family.invite_code }}</strong>
+          </p>
+        </div>
+        <div class="action-buttons">
+          <a
+            pmButton
+            href="/api/invite/qr.png"
+            download="convite-nossa-fase.png"
+            data-testid="download-qr-png"
+          >
+            Salvar imagem do QR Code (PNG)
+          </a>
+        </div>
+      </section>
+    }
+  }
+</div>

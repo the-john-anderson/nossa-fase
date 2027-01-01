@@ -92,7 +92,14 @@ Renomeou um job do CI? Troque o nome aqui e na proteção: uma checagem que não
    ```bash
    cd nossa-fase
    cp .env.example .env && chmod 600 .env
+   cp backend/data/event_info.example.json backend/data/event_info.json && chmod 644 backend/data/event_info.json
    ```
+
+   Edite `backend/data/event_info.json` no servidor com o endereço real do espaço, links de mapa, handle do Instagram,
+   hotéis, regras e WhatsApp da cerimonialista. O arquivo fica fora do Git (`.gitignore`) e montado em modo somente
+   leitura (`:ro`) no `docker-compose.prod.yml` (via `NOSSAFASE_EVENT_INFO_PATH`), para que dados privados da festa não
+   fiquem expostos no repositório público. Mantenha a permissão `644`: o backend roda com outro usuário (UID 10001) e,
+   com `600`, não consegue ler o arquivo, e o site não sobe.
 
 O `.env` é preenchido ao longo dos próximos passos. **Mantenha as aspas simples**: a chave do Asaas começa com `$` e, sem
 elas, chega errada ao site. Já gere os dois segredos aleatórios, um para cada variável:
@@ -599,10 +606,25 @@ Daqui em diante, `SEU-SERVIDOR` é o nome novo. Marque nele também o dia da man
 Só atualize com o CI verde, e evite a semana do casamento. Se o `/admin` ainda passa pelo Cloudflare Access, leia antes
 [o que muda no login](#se-o-site-já-usava-o-cloudflare-access).
 
+Comece trazendo o código novo:
+
 ```bash
 cd nossa-fase
 git rev-parse --short HEAD          # anote: é para onde o código volta
 git pull --ff-only
+```
+
+Se o site já estava no ar antes de existir a tela `/convite`, falta no servidor o arquivo com os dados da festa. Crie-o
+uma vez, agora, e preencha como no passo 7 da seção 1. Sem ele, o site não sobe:
+
+```bash
+cp --no-clobber backend/data/event_info.example.json backend/data/event_info.json
+chmod 644 backend/data/event_info.json
+```
+
+Depois construa e suba:
+
+```bash
 docker compose build --no-cache
 date -u +%Y-%m-%dT%H:%M:%SZ         # anote: é para onde o banco volta, se for preciso
 docker compose up --detach --wait
@@ -682,7 +704,7 @@ sudo reboot
 | `remaining connection slots are reserved` ou `too many clients` | As 35 conexões acabaram. Feche os `banco` abertos, deixe `NOSSAFASE_DB_POOL_MAX_SIZE` vazia ou abaixo de 25 e reinicie a API: `docker compose up --detach --force-recreate backend` |
 | `migração` e um número no log, e a API não sobe | O PostgreSQL recusou essa mudança e a desfez por inteiro. Volte à versão anterior (seção 9). Se o motivo for `LockNotAvailable`, algo está usando a tabela: feche os `banco` abertos, que o site tenta de novo sozinho |
 | O servidor de banco foi apagado por engano | A Azure guarda os backups dele por 5 dias, sem garantia: corra para [restaurar o servidor apagado](https://learn.microsoft.com/azure/postgresql/backup-restore/how-to-restore-deleted-server) |
-| Convidados na mesma rede veem "muitas tentativas" | Na festa, todos saem pelo mesmo IP do Wi-Fi. Aumente `NOSSAFASE_RATE_LIMIT_ORDERS` (e `NOSSAFASE_RATE_LIMIT_REFUNDS`, se for na devolução) no `backend` em `docker-compose.prod.yml` antes do evento |
+| Convidados na mesma rede veem "muitas tentativas" | Na festa, todos saem pelo mesmo IP do Wi-Fi. Aumente `NOSSAFASE_RATE_LIMIT_ORDERS` (`NOSSAFASE_RATE_LIMIT_REFUNDS`, se for na devolução, ou `NOSSAFASE_RATE_LIMIT_INVITE`, se for ao abrir o convite) no `backend` em `docker-compose.prod.yml` antes do evento |
 
 O log tem linhas longas. Para ver só o motivo de uma falha do banco:
 

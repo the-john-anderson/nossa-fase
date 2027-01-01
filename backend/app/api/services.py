@@ -19,6 +19,8 @@ if TYPE_CHECKING:
     from app.application.buyers import BuyerService
     from app.application.checkout import CheckoutService, OrderLimits
     from app.application.code_recovery import CodeRecovery
+    from app.application.guests import GuestService
+    from app.application.invite import InviteService
     from app.application.mural import MuralService
     from app.application.orders import OrderQueries
     from app.application.payment_events import PaymentEventService
@@ -35,17 +37,19 @@ class ApiOptions:
     docs_enabled: bool
     dev_routes_enabled: bool
     max_body_bytes: int
+    max_import_bytes: int
     webhook_token: SecretStr
 
 
 @dataclass(frozen=True, slots=True)
 class RateLimits:
-    """Por cliente: um limite geral e três estritos, para pedidos, devoluções e login do painel."""
+    """Por cliente: um limite geral e quatro estritos, para pedidos, devoluções, login do painel e convite."""
 
     requests: ClientLimiter
     orders: ClientLimiter
     refunds: ClientLimiter
     login: ClientLimiter
+    invite: ClientLimiter
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +68,8 @@ class Services:
     admin: AdminService
     admin_login: AdminLoginService
     buyers: BuyerService
+    guests: GuestService
+    invite: InviteService
     parse_webhook: WebhookParser
     resolve_client_ip: ClientIpResolver
     rate_limits: RateLimits

@@ -16,6 +16,11 @@ describe('Footer', () => {
       ['Política de Privacidade', '/privacidade'],
       ['Termos de Uso', '/termos'],
     ]);
+    const invite = footer?.querySelector<HTMLAnchorElement>('[data-testid="footer-invite"]');
+    expect([invite?.textContent.trim(), invite?.getAttribute('href')]).toEqual([
+      'Confirmar presença',
+      '/convite',
+    ]);
   });
 
   it('declara amor ao código aberto e leva ao repositório do site', () => {

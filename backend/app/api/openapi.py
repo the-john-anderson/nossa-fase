@@ -4,6 +4,17 @@ from typing import TYPE_CHECKING, Final, cast
 
 from app.api.problems import PROBLEM_MEDIA_TYPE, STATUS_BY_SLUG, TITLES
 from app.api.schemas import CloseRefund, HideEntry
+from app.domain.guests import (
+    CreateGuestFamily,
+    CreateGuestMember,
+    CreateRsvpRound,
+    InviteEnter,
+    PromoteBuyer,
+    SubmitRsvp,
+    UpdateEventSettings,
+    UpdateGuestFamily,
+    UpdateGuestMember,
+)
 from app.domain.models import AskRefund, PlaceOrder, RequestLoginCode, UpdateBuyer, VerifyLoginCode
 from app.infra.payments.asaas_schemas import AsaasWebhook
 
@@ -15,11 +26,13 @@ type Responses = dict[int | str, JsonObject]
 type Paths = dict[str, dict[str, JsonObject]]
 
 ADMIN: Final = "admin"
+GUEST_SESSION: Final = "guest_session"
 ORDER_TOKEN: Final = "order_token"  # noqa: S105 - nome do esquema de segurança, não uma credencial
 WEBHOOK_TOKEN: Final = "webhook_token"  # noqa: S105 - nome do esquema de segurança, não uma credencial
 
 _SECURITY_SCHEMES: Final[JsonObject] = {
     ADMIN: {"type": "apiKey", "in": "cookie", "name": "nossafase_admin_session"},
+    GUEST_SESSION: {"type": "apiKey", "in": "cookie", "name": "nossafase_guest_session"},
     ORDER_TOKEN: {"type": "apiKey", "in": "cookie", "name": "order_token"},
     WEBHOOK_TOKEN: {"type": "apiKey", "in": "header", "name": "asaas-access-token"},
 }
@@ -57,12 +70,25 @@ _IDEMPOTENCY_KEY: Final[list[JsonObject]] = [
 _JSON_BODIES: Final = (
     ("/api/orders", "post", PlaceOrder),
     ("/api/refund-requests", "post", AskRefund),
+    ("/api/invite/enter", "post", InviteEnter),
+    ("/api/invite/rsvp", "put", SubmitRsvp),
     ("/api/admin/auth/request-code", "post", RequestLoginCode),
     ("/api/admin/auth/verify-code", "post", VerifyLoginCode),
     ("/api/admin/buyers/{buyer_id}", "patch", UpdateBuyer),
+    ("/api/admin/buyers/{buyer_id}/promote", "post", PromoteBuyer),
+    ("/api/admin/event-settings", "patch", UpdateEventSettings),
+    ("/api/admin/rsvp-rounds", "post", CreateRsvpRound),
+    ("/api/admin/guests/families", "post", CreateGuestFamily),
+    ("/api/admin/guests/families/{family_id}", "patch", UpdateGuestFamily),
+    ("/api/admin/guests/families/{family_id}/members", "post", CreateGuestMember),
+    ("/api/admin/guests/members/{member_id}", "patch", UpdateGuestMember),
     ("/api/admin/mural/{entry_id}", "patch", HideEntry),
     ("/api/admin/refunds/{order_id}", "patch", CloseRefund),
     ("/api/webhooks/asaas", "post", AsaasWebhook),
+)
+_BINARY_BODIES: Final = (
+    "/api/admin/guests/import/preview",
+    "/api/admin/guests/import/commit",
 )
 
 
@@ -97,6 +123,17 @@ def complete_openapi(app: FastAPI) -> None:
         models[model.__name__] = body
         reference = {"$ref": f"#/components/schemas/{model.__name__}"}
         paths[path][method]["requestBody"] = {"required": True, "content": {"application/json": {"schema": reference}}}
+    for path in _BINARY_BODIES:
+        paths[path]["post"]["requestBody"] = {
+            "required": True,
+            "content": {
+                "text/csv": {"schema": {"type": "string", "format": "binary"}},
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                    "schema": {"type": "string", "format": "binary"}
+                },
+                "application/octet-stream": {"schema": {"type": "string", "format": "binary"}},
+            },
+        }
     # Na rota ele é opcional só para que a falta dele responda 400 com o nosso erro.
     paths["/api/orders"]["post"]["parameters"] = _IDEMPOTENCY_KEY
     _drop_default_validation_error(paths, models)

@@ -4,6 +4,7 @@
 !uv.lock
 !app
 !data
+data/event_info.json
 **/__pycache__
 **/*.py[cod]
 **/.env*

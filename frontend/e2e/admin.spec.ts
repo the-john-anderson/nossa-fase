@@ -106,6 +106,59 @@ const buyer = {
   linked_family_id: null,
 };
 
+const rsvpRound = {
+  id: '01980000-0000-7000-8000-000000000001',
+  name: 'Rodada 1',
+  sort_order: 1,
+  is_active: true,
+  created_at: '2026-01-01T00:00:00Z',
+};
+
+const eventSettings = {
+  target_capacity: 150,
+  weight_adult: '1.00',
+  weight_child: '0.50',
+  weight_baby: '0.00',
+  age_label_baby: 'Bebê (0 a 5 anos)',
+  age_label_child: 'Criança (6 a 10 anos)',
+  age_label_adult: 'Adulto (11+ anos)',
+  updated_at: '2026-01-01T00:00:00Z',
+};
+
+const guestSummary = {
+  target_capacity: 150,
+  buffet_confirmed_slots: '1.00',
+  buffet_pending_slots: '1.00',
+  buffet_committed_slots: '2.00',
+  buffet_remaining_slots: '148.00',
+  physical_confirmed: 1,
+  physical_pending: 1,
+  physical_declined: 0,
+  physical_total: 2,
+  adult: { confirmed: 1, pending: 1, declined: 0 },
+  child: { confirmed: 0, pending: 0, declined: 0 },
+  baby: { confirmed: 0, pending: 0, declined: 0 },
+  awaiting_reconfirmation: 0,
+  waitlist_families: 0,
+  waitlist_people: 0,
+  active_round: rsvpRound,
+};
+
+const guestFamily = {
+  id: ORDER_ID,
+  invite_code: 'K7M2P9Q4',
+  label: 'Maria Convidada',
+  list_status: 'invited',
+  priority: 2,
+  group_name: 'Geral',
+  max_slots: 2,
+  internal_notes: null,
+  promoted_at: null,
+  created_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-01-01T00:00:00Z',
+  members: [],
+};
+
 async function mockAdmin(page: Page, patchStatus = 200): Promise<void> {
   await page.route('**/api/admin/**', async (route) => {
     const request = route.request();
@@ -116,6 +169,13 @@ async function mockAdmin(page: Page, patchStatus = 200): Promise<void> {
     }
     if (path.endsWith('/auth/logout')) {
       await route.fulfill({ status: 204, body: '' });
+      return;
+    }
+    if (request.method() === 'POST' && path.endsWith('/promote')) {
+      await route.fulfill({
+        status: 201,
+        json: { buyer_id: buyer.id, linked_family_id: guestFamily.id, family: guestFamily },
+      });
       return;
     }
     if (request.method() === 'PATCH') {
@@ -140,15 +200,21 @@ async function mockAdmin(page: Page, patchStatus = 200): Promise<void> {
       return;
     }
     await route.fulfill({
-      json: path.endsWith('/summary')
-        ? summary
-        : path.endsWith('/orders')
-          ? { orders: [order], next_before: null }
-          : path.endsWith('/refunds')
-            ? { open: [refundOrder], finished: [] }
-            : path.endsWith('/buyers')
-              ? { buyers: [buyer], next_before: null }
-              : { entries: [entry], next_before: null },
+      json: path.endsWith('/guests/summary')
+        ? guestSummary
+        : path.endsWith('/guests/families')
+          ? { families: [guestFamily], active_round: rsvpRound, settings: eventSettings }
+          : path.endsWith('/rsvp-rounds')
+            ? { rounds: [rsvpRound] }
+            : path.endsWith('/summary')
+              ? summary
+              : path.endsWith('/orders')
+                ? { orders: [order], next_before: null }
+                : path.endsWith('/refunds')
+                  ? { open: [refundOrder], finished: [] }
+                  : path.endsWith('/buyers')
+                    ? { buyers: [buyer], next_before: null }
+                    : { entries: [entry], next_before: null },
     });
   });
 }
@@ -401,6 +467,13 @@ test('compradores: lista, edita contato e é acessível', async ({ page }) => {
   await dialog.getByTestId('save-buyer').click();
   await expect(dialog).toBeHidden();
   await expect(page.getByRole('rowheader').getByText('Maria Clara')).toBeVisible();
+
+  await page.getByTestId('promote-buyer-invited').click();
+  await expect(page.getByTestId('buyer-linked-badge')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Convidados' }).click();
+  await expect(page.getByTestId('guests-dual-counters')).toContainText('2.00 / 150');
+  await expectHealthy(page);
 });
 
 /** Sem simulação: o site de teste roda com `admin_auth_mode=dev`. */

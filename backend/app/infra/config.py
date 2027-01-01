@@ -168,6 +168,7 @@ class Settings(BaseSettings):
     db_pool_min_size: Annotated[int, Field(ge=1, le=100)] = 2
     db_pool_max_size: Annotated[int, Field(ge=1, le=100)] = 10
     catalog_path: Path = _BACKEND_DIR / "data" / "catalog.json"
+    event_info_path: Path = _BACKEND_DIR / "data" / "event_info.example.json"
 
     payment_provider: Literal["mock", "asaas"] = "mock"
     payment_min_charge: Money = Decimal("5.00")
@@ -208,9 +209,13 @@ class Settings(BaseSettings):
     rate_limit_refunds_window_seconds: Annotated[int, Field(ge=1)] = 600
     rate_limit_login: Annotated[int, Field(ge=1)] = 20
     rate_limit_login_window_seconds: Annotated[int, Field(ge=1)] = 600
+    # Maior que o do login: várias famílias abrem o convite na mesma rede, e cada abertura pode contar.
+    rate_limit_invite: Annotated[int, Field(ge=1)] = 60
+    rate_limit_invite_window_seconds: Annotated[int, Field(ge=1)] = 600
     rate_limit_requests: Annotated[int, Field(ge=1)] = 240
     rate_limit_requests_window_seconds: Annotated[int, Field(ge=1)] = 60
     max_body_bytes: Annotated[int, Field(ge=1024)] = 32 * 1024
+    max_import_bytes: Annotated[int, Field(ge=64 * 1024, le=10 * 1024 * 1024)] = 5 * 1024 * 1024
 
     sse_max_streams: Annotated[int, Field(ge=1)] = 200
     sse_max_streams_per_ip: Annotated[int, Field(ge=1)] = 6
@@ -287,6 +292,10 @@ class Settings(BaseSettings):
             (_is_placeholder(self.email_from), "EMAIL_FROM ainda usa o domínio de exemplo"),
             (self.site_url is not None and not self.site_url.startswith("https://"), "SITE_URL precisa ser https"),
             ("asaas_webhook_token" not in given, "ASAAS_WEBHOOK_TOKEN é obrigatório em produção"),
+            (
+                "event_info_path" not in given,
+                "EVENT_INFO_PATH é obrigatório em produção: o padrão usa dados de exemplo",
+            ),
             (
                 "idempotency_secret" not in given or _is_short(self.idempotency_secret, _MIN_SECRET_LENGTH),
                 f"IDEMPOTENCY_SECRET precisa de pelo menos {_MIN_SECRET_LENGTH} caracteres em produção",

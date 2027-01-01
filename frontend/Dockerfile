@@ -25,7 +25,7 @@ RUN SITE_URL="$SITE_URL" \
     npm run build \
     && mkdir /out \
     && cp -a dist/nossa-fase/browser /out/html \
-    && node nginx/csp.mjs /out/html /out/csp.conf \
+    && node nginx/csp.mjs /out/html /out/csp.conf /out/csp-convite.conf \
     && find /out -type d -exec chmod 0755 {} + \
     && find /out -type f -exec chmod 0644 {} +
 
@@ -36,6 +36,7 @@ RUN apk upgrade --no-cache \
     && rm -rf /usr/share/nginx/html /etc/nginx/conf.d /docker-entrypoint.d /docker-entrypoint.sh
 COPY --chmod=0444 nginx/nginx.conf nginx/proxy.conf nginx/security-headers.conf /etc/nginx/
 COPY --from=build /out/csp.conf /etc/nginx/csp.conf
+COPY --from=build /out/csp-convite.conf /etc/nginx/csp-convite.conf
 COPY --from=build /out/html /usr/share/nginx/html
 USER 101:101
 EXPOSE 8080

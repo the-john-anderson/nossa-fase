@@ -13,6 +13,15 @@ from uuid import uuid4
 import pytest
 
 from app.domain.errors import StorageError
+from app.domain.guests import (
+    AgeBracket,
+    CreateGuestFamily,
+    CreateGuestMember,
+    MemberRsvpInput,
+    RsvpStatus,
+    SubmitRsvp,
+    UpdateGuestMember,
+)
 from app.domain.models import (
     PAYMENT_EMAILS,
     ChargeState,
@@ -26,6 +35,7 @@ from app.domain.models import (
     RefundState,
 )
 from app.infra.db.database import Database
+from app.infra.db.guests import PostgresGuestRepository
 from app.infra.db.order_rules import lock_order
 from app.infra.db.rows import fetch_all
 from tests.adversarial.support import ScriptedGateway, as_object, order_id_of, place, submit
@@ -46,6 +56,7 @@ if TYPE_CHECKING:
     import httpx
     from pydantic import SecretStr
 
+    from app.domain.guests import GuestFamily
     from app.domain.models import Catalog, Order, PaymentCapabilities
     from app.infra.db.rows import Connection
 
@@ -376,7 +387,11 @@ async def test_two_copies_of_the_site_starting_together_migrate_once(postgres: P
         databases = [Database(url) for _ in range(4)]
         _ = await asyncio.gather(*(database.open() for database in databases))
         assert [await database.is_ready() for database in databases] == [True] * 4
-        assert query(url, "SELECT version FROM schema_migrations ORDER BY version") == [{"version": 1}, {"version": 2}]
+        assert query(url, "SELECT version FROM schema_migrations ORDER BY version") == [
+            {"version": 1},
+            {"version": 2},
+            {"version": 3},
+        ]
         for database in databases:
             await database.close()
 
@@ -421,3 +436,43 @@ async def test_a_cancelled_write_leaves_the_database_usable(world: World) -> Non
     assert await _count(world, "webhook_events") == 0
     order = await place(world)
     assert await world.orders.get_status(order.id) is OrderStatus.PENDING
+
+
+async def _guest_family(world: World) -> GuestFamily:
+    member = CreateGuestMember(full_name="Carlos", phone="21999990001", age_bracket=AgeBracket.ADULT, is_head=True)
+    return await world.guests.create_family(CreateGuestFamily(label="Família Silva", members=(member,)))
+
+
+def _edited(name: str, *, status: RsvpStatus = RsvpStatus.PENDING) -> UpdateGuestMember:
+    return UpdateGuestMember(
+        full_name=name, phone="21999990001", age_bracket=AgeBracket.ADULT, is_head=True, rsvp_status=status
+    )
+
+
+async def test_the_panel_locks_the_family_before_the_guest(world: World) -> None:
+    """O RSVP trava a família e depois o membro. Se o painel segurasse o membro, um esperaria o outro para sempre."""
+    family = await _guest_family(world)
+    member_id = family.members[0].id
+    async with world.database.transaction() as connection:
+        _ = await connection.execute("SELECT 1 FROM guest_families WHERE id = %(id)s FOR UPDATE", {"id": family.id})
+        editing = await _start_and_block(world.guests.update_member(member_id, _edited("Carlos Silva")))
+        # NOWAIT falha na hora se o painel já tiver travado o membro.
+        _ = await connection.execute(
+            "SELECT 1 FROM guest_members WHERE id = %(id)s FOR UPDATE NOWAIT", {"id": member_id}
+        )
+    assert (await editing).full_name == "Carlos Silva"
+
+
+async def test_editing_and_answering_together_never_deadlock(twins: tuple[World, World]) -> None:
+    family = await _guest_family(twins[0])
+    member_id = family.members[0].id
+    active = (await twins[0].guests.list_rounds())[0]
+    repository = PostgresGuestRepository(twins[1].database)
+    answer = SubmitRsvp(responses=(MemberRsvpInput(member_id=member_id, rsvp_status=RsvpStatus.CONFIRMED),))
+    for index in range(BURST):
+        edited, outcome = await asyncio.gather(
+            twins[0].guests.update_member(member_id, _edited(f"Carlos {index}", status=RsvpStatus.CONFIRMED)),
+            repository.submit_rsvp(family.id, answer, active_round_id=active.id, at=datetime.now(UTC)),
+        )
+        assert edited.full_name == f"Carlos {index}"
+        assert outcome is not None

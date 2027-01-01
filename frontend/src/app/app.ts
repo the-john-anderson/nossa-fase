@@ -16,6 +16,7 @@ import { filter } from 'rxjs';
 import { AudioPreference } from './core/audio/audio-preference';
 import { MusicDirector } from './core/audio/music-director';
 import { Stage } from './core/stage/stage';
+import { GuestSessionStore } from './core/state/guest-session.store';
 import { MochilaStore } from './core/state/mochila.store';
 import { SnackbarRegion } from './shared';
 import { Footer } from './shell/footer';
@@ -27,6 +28,7 @@ const PLACES: ReadonlyMap<string, Place> = new Map([
   ['/lojinha', 'home'],
   ['/mural', 'home'],
   ['/mochila', 'bag'],
+  ['/convite', 'invite'],
 ]);
 
 function placeOf(url: string): Place {
@@ -92,6 +94,7 @@ export class App {
   constructor() {
     const mochila = inject(MochilaStore);
     const audio = inject(AudioPreference);
+    const guestSession = inject(GuestSessionStore);
     const injector = inject(Injector);
     inject(MusicDirector);
     inject(Router)
@@ -115,6 +118,7 @@ export class App {
     afterNextRender(() => {
       mochila.restore();
       audio.restore();
+      guestSession.restore();
     });
   }
 

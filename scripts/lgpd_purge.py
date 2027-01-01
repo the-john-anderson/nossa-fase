@@ -113,7 +113,8 @@ SELECT
        AND NOT EXISTS (
            SELECT 1 FROM orders
            WHERE lower(payer_email) = buyers.email_normalized AND NOT (id = ANY(%(ids)s))
-       )) AS buyers
+       )) AS buyers,
+    (SELECT count(*) FROM guest_families WHERE %(order_id)s::uuid IS NULL) AS guest_families
 """
 ERASE: Final = (
     "DELETE FROM mural_entries WHERE order_id = ANY(%(ids)s)",
@@ -134,6 +135,8 @@ ERASE: Final = (
     WHERE (%(order_id)s::uuid IS NULL OR email_normalized = ANY(%(emails)s))
       AND NOT EXISTS (SELECT 1 FROM orders WHERE lower(payer_email) = buyers.email_normalized)
     """,
+    # No expurgo geral (180 dias após a festa), saem também as famílias e os convidados cadastrados.
+    "DELETE FROM guest_families WHERE %(order_id)s::uuid IS NULL",
     # Também nos anonimizados antes: o código só fica enquanto houver parcela a criar com ele.
     """
     UPDATE pix_automatic_plans AS plan
@@ -187,6 +190,7 @@ class Related:
     order_tokens: int
     emails: int
     buyers: int
+    guest_families: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,6 +211,7 @@ class Report:
             f"  credenciais de acompanhamento: {self.related.order_tokens}",
             f"  registros de e-mail: {self.related.emails}",
             f"  compradores: {self.related.buyers}",
+            f"  famílias convidadas: {self.related.guest_families}",
             f"  pedidos anonimizados antes: {self.already_erased}",
             f"  pedidos à espera de pagamento, mantidos: {self.pending_left}",
         ]

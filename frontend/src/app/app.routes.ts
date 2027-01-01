@@ -1,5 +1,10 @@
-import { Service, type Type } from '@angular/core';
-import { type ActivatedRouteSnapshot, BaseRouteReuseStrategy, type Routes } from '@angular/router';
+import { inject, Service, type Type } from '@angular/core';
+import {
+  type ActivatedRouteSnapshot,
+  BaseRouteReuseStrategy,
+  Router,
+  type Routes,
+} from '@angular/router';
 
 const BRAND = 'Nossa Fase';
 const loadHome = async (): Promise<Type<unknown>> => (await import('./features/home/home')).Home;
@@ -51,6 +56,15 @@ export const routes: Routes = [
     path: 'termos',
     title: `Termos de Uso | ${BRAND}`,
     loadComponent: () => import('./features/legal/terms').then((m) => m.Terms),
+  },
+  {
+    path: 'convite',
+    title: `Meu Convite | ${BRAND}`,
+    loadComponent: () => import('./features/invite/invite').then((m) => m.Invite),
+  },
+  {
+    path: 'saiba-mais',
+    redirectTo: () => inject(Router).createUrlTree(['/convite'], { fragment: 'saiba-mais' }),
   },
   {
     path: 'admin',

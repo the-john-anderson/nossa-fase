@@ -34,6 +34,7 @@ test-results/
 *.db-shm
 *.db-wal
 backups/
+backend/data/event_info.json
 
 .DS_Store
 .idea/

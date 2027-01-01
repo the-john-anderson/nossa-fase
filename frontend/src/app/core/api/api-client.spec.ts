@@ -380,6 +380,83 @@ describe('ApiClient', () => {
       .expectOne({ method: 'DELETE', url: `/api/admin/buyers/${ORDER_ID}` })
       .flush(null, { status: 204, statusText: 'No Content' });
     await expect(deletedBuyer).resolves.toBeUndefined();
+
+    const roundJson = {
+      id: ORDER_ID,
+      name: 'Rodada 1',
+      sort_order: 1,
+      is_active: true,
+      created_at: '2026-01-01T00:00:00Z',
+    };
+    const settingsJson = {
+      target_capacity: 150,
+      weight_adult: '1.00',
+      weight_child: '0.50',
+      weight_baby: '0.00',
+      age_label_baby: 'Bebê (0 a 5 anos)',
+      age_label_child: 'Criança (6 a 10 anos)',
+      age_label_adult: 'Adulto (11+ anos)',
+      updated_at: '2026-01-01T00:00:00Z',
+    };
+    const familyJson = {
+      id: ORDER_ID,
+      invite_code: 'K7M2P9Q4',
+      label: 'Família Silva',
+      list_status: 'invited',
+      priority: 1,
+      group_name: 'Amigos',
+      max_slots: 2,
+      internal_notes: null,
+      promoted_at: null,
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+      members: [],
+    };
+
+    const promoted = api.promoteAdminBuyer(ORDER_ID, {
+      list_status: 'invited',
+      priority: 2,
+      group_name: 'Geral',
+      max_slots: 2,
+    });
+    http.expectOne({ method: 'POST', url: `/api/admin/buyers/${ORDER_ID}/promote` }).flush({
+      buyer_id: ORDER_ID,
+      linked_family_id: ORDER_ID,
+      family: familyJson,
+    });
+    expect((await promoted).linked_family_id).toBe(ORDER_ID);
+
+    const rounds = api.getAdminRsvpRounds();
+    http.expectOne('/api/admin/rsvp-rounds').flush({ rounds: [roundJson] });
+    expect((await rounds).rounds[0]?.name).toBe('Rodada 1');
+
+    const guests = api.getAdminGuestFamilies({
+      list_status: 'invited',
+      priority: 1,
+      q: 'Silva',
+      needs_reconfirmation: true,
+    });
+    http
+      .expectOne(
+        '/api/admin/guests/families?list_status=invited&priority=1&q=Silva&needs_reconfirmation=true',
+      )
+      .flush({ families: [familyJson], active_round: roundJson, settings: settingsJson });
+    expect((await guests).families[0]?.invite_code).toBe('K7M2P9Q4');
+
+    const preview = api.previewGuestsImport(new Blob(['a,b'], { type: 'text/csv' }), 'lista.csv');
+    http.expectOne('/api/admin/guests/import/preview?filename=lista.csv').flush({
+      rows_checked: 1,
+      new_families: 1,
+      updated_families: 0,
+      new_members: 1,
+      updated_members: 0,
+      errors: [],
+    });
+    expect((await preview).new_families).toBe(1);
+
+    expect(api.guestExportUrl({ format: 'csv', list_status: 'waitlist', group: 'Amigos' })).toBe(
+      '/api/admin/guests/export?format=csv&list_status=waitlist&group=Amigos',
+    );
   });
 
   it('simula o pagamento e consulta a saúde', async () => {

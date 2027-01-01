@@ -60,6 +60,7 @@ export class AdminBuyers {
   protected readonly deleting = signal<Buyer | null>(null);
   protected readonly deleteOpen = signal(false);
   protected readonly deleteBusy = signal(false);
+  protected readonly promotingKey = signal<string | null>(null);
   protected readonly actionError = signal<ApiError | null>(null);
 
   protected readonly hasActiveFilters = computed(
@@ -145,6 +146,36 @@ export class AdminBuyers {
       this.editError.set(toApiError(cause).message);
     } finally {
       this.saving.set(false);
+    }
+  }
+
+  protected async promote(buyer: Buyer, listStatus: 'invited' | 'waitlist'): Promise<void> {
+    if (this.promotingKey() !== null || buyer.linked_family_id !== null) {
+      return;
+    }
+    const key = `${buyer.id}:${listStatus}`;
+    this.promotingKey.set(key);
+    this.actionError.set(null);
+    try {
+      const result = await this.api.promoteAdminBuyer(buyer.id, {
+        list_status: listStatus,
+        priority: 2,
+        group_name: 'Geral',
+        max_slots: 2,
+      });
+      this.buyers.update(buyer.id, (current) => ({
+        ...current,
+        linked_family_id: result.linked_family_id,
+      }));
+      this.announcement.set(
+        listStatus === 'invited'
+          ? `${buyer.full_name} adicionado à lista de convidados.`
+          : `${buyer.full_name} adicionado à lista de espera.`,
+      );
+    } catch (cause) {
+      this.actionError.set(toApiError(cause));
+    } finally {
+      this.promotingKey.set(null);
     }
   }
 

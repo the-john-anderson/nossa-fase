@@ -169,6 +169,8 @@ describe('Conteúdo da Política de Privacidade', () => {
       'nossafase.tentativa',
       'nossafase.audio.mudo',
       'nossafase.audio.sem-musica',
+      'nossafase_guest_session',
+      'nossafase.convite',
       'nossafase.start',
     ]);
     expect(rowOf(root, 'order_token')).toContain('7 dias; 30 no boleto');

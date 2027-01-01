@@ -36,17 +36,39 @@
       <pm-icon name="arrow-left" /><span>Voltar<span class="wide"> ao site</span></span>
     </a>
   }
-  @if (place() !== 'bag') {
-    <a class="pill bag" routerLink="/mochila" data-testid="bag-pill" (click)="audio.play('click')">
-      <pm-icon name="bag" />
-      <span class="bag-text" aria-hidden="true">Mochila</span>
-      @if (!mochila.isEmpty()) {
-        <span class="dot" aria-hidden="true">·</span>
-        <span #badge class="badge" aria-hidden="true">{{ mochila.count() }}</span>
-      }
-      <span class="sr-only">{{ bagLabel() }}</span>
-    </a>
-  }
+  <div class="actions">
+    @if (guestSession.hasInvite() && place() !== 'invite') {
+      <a
+        class="pill invite"
+        href="/convite"
+        data-testid="invite-pill"
+        (click)="audio.play('click')"
+      >
+        <pm-icon name="heart" />
+        <span
+          ><span class="invite-prefix">Meu </span>Convite<span class="invite-wide">
+            &amp; Info</span
+          ></span
+        >
+      </a>
+    }
+    @if (place() !== 'bag') {
+      <a
+        class="pill bag"
+        routerLink="/mochila"
+        data-testid="bag-pill"
+        (click)="audio.play('click')"
+      >
+        <pm-icon name="bag" />
+        <span class="bag-text" aria-hidden="true">Mochila</span>
+        @if (!mochila.isEmpty()) {
+          <span class="dot" aria-hidden="true">·</span>
+          <span #badge class="badge" aria-hidden="true">{{ mochila.count() }}</span>
+        }
+        <span class="sr-only">{{ bagLabel() }}</span>
+      </a>
+    }
+  </div>
 </nav>
 @if (place() !== 'home') {
   <ng-container [ngTemplateOutlet]="sound" />
