@@ -1,3 +1,4 @@
+import { Location } from '@angular/common';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { type ComponentFixture, TestBed } from '@angular/core/testing';
@@ -5,7 +6,7 @@ import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/route
 
 import { type InviteSession } from '../../core/api/models';
 import { provideAudio } from '../../core/audio/provide-audio';
-import { GuestSessionStore } from '../../core/state/guest-session.store';
+import { GUEST_SESSION_STORAGE_KEY, GuestSessionStore } from '../../core/state/guest-session.store';
 import { problemJson } from '../../testing/fixtures';
 import { buildIcsContent, googleCalendarUrl } from './ics';
 import { Invite } from './invite';
@@ -143,6 +144,8 @@ describe('Invite (/convite)', () => {
       ],
     });
     http = TestBed.inject(HttpTestingController);
+    const query = new URLSearchParams(options.query).toString();
+    TestBed.inject(Location).go('/convite', query);
     fixture = TestBed.createComponent(Invite);
     root = fixture.nativeElement as HTMLElement;
     await fixture.whenStable();
@@ -329,6 +332,72 @@ describe('Invite (/convite)', () => {
     await settle();
     expect(TestBed.inject(GuestSessionStore).hasInvite()).toBe(false);
     expect(root.querySelector('[data-testid="invite-gate"]')).not.toBeNull();
+  });
+
+  it('tira o código do endereço depois de entrar e preserva os outros parâmetros', async () => {
+    await open({ query: { c: 'K7M2P9Q4', m: PARTNER_ID, utm_source: 'whatsapp' } });
+    const location = TestBed.inject(Location);
+    http.expectOne({ method: 'POST', url: '/api/invite/enter' }).flush(makeSession());
+    await settle();
+
+    expect(location.path(true)).toBe('/convite?utm_source=whatsapp');
+  });
+
+  it('mantém o código no endereço quando a entrada falha, para dar para tentar de novo', async () => {
+    await open({ query: { c: 'K7M2P9Q4' } });
+    http
+      .expectOne({ method: 'POST', url: '/api/invite/enter' })
+      .flush(problemJson('rate-limited', 429), { status: 429, statusText: 'Too Many Requests' });
+    await settle();
+
+    expect(TestBed.inject(Location).path(true)).toBe('/convite?c=K7M2P9Q4');
+  });
+
+  it('reabrir o link da mesma família usa a sessão e não gasta uma tentativa', async () => {
+    localStorage.setItem(GUEST_SESSION_STORAGE_KEY, '1');
+    await open({ query: { c: 'k7m2p9q4' } });
+    http.expectOne('/api/invite/session').flush(makeSession());
+    await settle();
+
+    http.expectNone('/api/invite/enter');
+    expect(root.textContent).toContain('Família Silva');
+  });
+
+  it('o link de outra família troca a sessão que estava aberta', async () => {
+    localStorage.setItem(GUEST_SESSION_STORAGE_KEY, '1');
+    await open({ query: { c: 'ABCD2345' } });
+    http.expectOne('/api/invite/session').flush(makeSession());
+    await settle();
+
+    const enter = http.expectOne({ method: 'POST', url: '/api/invite/enter' });
+    expect(enter.request.body).toEqual({ invite_code: 'ABCD2345' });
+    const base = makeSession();
+    enter.flush({
+      ...base,
+      family: { ...base.family, invite_code: 'ABCD2345', label: 'Família Souza' },
+    });
+    await settle();
+    expect(root.textContent).toContain('Família Souza');
+  });
+
+  it('se sair falhar, avisa e mantém o convite aberto em vez de anunciar a saída', async () => {
+    await open();
+    http.expectOne('/api/invite/session').flush(makeSession());
+    await settle();
+
+    root.querySelector<HTMLButtonElement>('[data-testid="invite-logout"]')?.click();
+    await fixture.whenStable();
+    http
+      .expectOne({ method: 'POST', url: '/api/invite/logout' })
+      .flush(problemJson('rate-limited', 429), { status: 429, statusText: 'Too Many Requests' });
+    await settle();
+
+    expect(root.querySelector('[data-testid="invite-logout-error"]')?.textContent).toContain(
+      'Você ainda não saiu do convite.',
+    );
+    expect(root.textContent).toContain('Família Silva');
+    expect(root.textContent).not.toContain('Você saiu do convite');
+    expect(TestBed.inject(GuestSessionStore).hasInvite()).toBe(true);
   });
 
   it('gera URL válida do Google Agenda e arquivo .ics RFC 5545', () => {

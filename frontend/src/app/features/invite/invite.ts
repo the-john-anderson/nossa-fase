@@ -1,5 +1,6 @@
+import { Location } from '@angular/common';
 import { Component, computed, DOCUMENT, inject, signal } from '@angular/core';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 
 import { ApiClient } from '../../core/api/api-client';
 import { toApiError } from '../../core/api/api-error';
@@ -54,6 +55,8 @@ const RSVP_LABELS: Readonly<Record<InviteMember['rsvp_status'], string>> = {
 export class Invite {
   private readonly api = inject(ApiClient);
   private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
+  private readonly location = inject(Location);
   private readonly guestSession = inject(GuestSessionStore);
   private readonly document = inject(DOCUMENT);
 
@@ -79,6 +82,7 @@ export class Invite {
   protected readonly rsvpError = signal<string | null>(null);
   protected readonly savedSuccess = signal(false);
   protected readonly loggingOut = signal(false);
+  protected readonly logoutError = signal<string | null>(null);
   protected readonly addressCopied = signal(false);
   protected readonly announcement = signal('');
 
@@ -393,16 +397,20 @@ export class Invite {
       return;
     }
     this.loggingOut.set(true);
+    this.logoutError.set(null);
     try {
       await this.api.logoutInvite();
-    } finally {
-      this.loggingOut.set(false);
       this.guestSession.clear();
       this.session.set(null);
       this.companions.set([]);
       this.savedSuccess.set(false);
       this.codeInput.set('');
       this.announcement.set('Você saiu do convite neste navegador.');
+    } catch (cause) {
+      // O cookie continua valendo: dizer que saiu deixaria o convite aberto num computador compartilhado.
+      this.logoutError.set(`Você ainda não saiu do convite. ${toApiError(cause).message}`);
+    } finally {
+      this.loggingOut.set(false);
     }
   }
 
@@ -427,7 +435,9 @@ export class Invite {
     this.loading.set(true);
     if (code.length > 0) {
       this.codeInput.set(code.toUpperCase());
-      await this.enterWithCode(code.toUpperCase());
+      if (!(await this.resumeSession(code.toUpperCase()))) {
+        await this.enterWithCode(code.toUpperCase());
+      }
       this.loading.set(false);
       return;
     }
@@ -445,6 +455,39 @@ export class Invite {
     } finally {
       this.loading.set(false);
     }
+  }
+
+  /** Reabrir o link da mesma família usa o cookie e não gasta o limite de tentativas de `/enter`. */
+  private async resumeSession(code: string): Promise<boolean> {
+    this.guestSession.restore();
+    if (!this.guestSession.hasInvite()) {
+      return false;
+    }
+    try {
+      const existing = await this.api.getInviteSession();
+      if (existing.family.invite_code !== code) {
+        return false;
+      }
+      this.applySession(existing);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Com o código no endereço, recarregar ou voltar depois de sair abriria o convite de novo. */
+  private forgetLinkParams(): void {
+    const tree = this.router.parseUrl(this.location.path(true));
+    const { queryParamMap } = tree;
+    if (!queryParamMap.has('c') && !queryParamMap.has('m')) {
+      return;
+    }
+    tree.queryParams = Object.fromEntries(
+      queryParamMap.keys
+        .filter((key) => key !== 'c' && key !== 'm')
+        .map((key) => [key, queryParamMap.getAll(key)]),
+    );
+    this.location.replaceState(this.router.serializeUrl(tree), '', this.location.getState());
   }
 
   private async enterWithCode(code: string): Promise<void> {
@@ -466,6 +509,7 @@ export class Invite {
   private applySession(loaded: InviteSession): void {
     this.session.set(loaded);
     this.guestSession.markActive();
+    this.forgetLinkParams();
     const nextDrafts: Record<string, MemberDraft> = {};
     for (const member of loaded.family.members) {
       nextDrafts[member.id] = {

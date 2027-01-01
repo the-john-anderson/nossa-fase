@@ -68,6 +68,10 @@
       </button>
     </header>
 
+    @if (logoutError(); as message) {
+      <p class="error-box" role="alert" data-testid="invite-logout-error">{{ message }}</p>
+    }
+
     @if (adultMembers().length > 1) {
       <section class="actor-bar" aria-label="Identificação na família">
         <span class="actor-label">Quem está acessando?</span>
