@@ -1,7 +1,10 @@
 // Gera o cabeçalho CSP a partir do HTML final: cada script inline vira um hash SHA-256, sem 'unsafe-inline'.
+// O HTML é lido por um parser de verdade (o do jsdom, que segue a especificação): regex erra em casos como
+// `</script >` ou comentários aninhados, e o hash precisa bater com o que o navegador vê.
 import { createHash } from 'node:crypto';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { JSDOM } from 'jsdom';
 
 const [, , siteDir, outputFile] = process.argv;
 if (!siteDir || !outputFile) {
@@ -9,22 +12,34 @@ if (!siteDir || !outputFile) {
 }
 
 const hash = (source) => `'sha256-${createHash('sha256').update(source, 'utf8').digest('base64')}'`;
+const NOT_SCRIPT_TYPE = /^application\/(ld\+)?json$/i;
 const scripts = new Set();
+
+/** Todos os elementos, inclusive os de dentro de <template>, que ficam fora da árvore principal. */
+function* elements(root) {
+  for (const element of root.querySelectorAll('*')) {
+    yield element;
+    if (element.localName === 'template') yield* elements(element.content);
+  }
+}
 
 const files = (await readdir(siteDir, { recursive: true })).filter((name) => name.endsWith('.html'));
 if (files.length === 0) {
   throw new Error(`Nenhum HTML encontrado em ${siteDir}`);
 }
 for (const name of files) {
-  const html = await readFile(join(siteDir, name), 'utf8');
-  const markup = html.replace(/<!--[\s\S]*?-->/g, '');
-  for (const [, attributes, body] of markup.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
-    if (/\ssrc\s*=/i.test(attributes) || /type\s*=\s*["']?application\/(ld\+)?json/i.test(attributes)) continue;
-    if (body.length > 0) scripts.add(hash(body));
-  }
-  const withoutScripts = markup.replace(/<script\b[\s\S]*?<\/script>/gi, '');
-  if (/<[^>]+\son[a-z]+\s*=\s*["']/i.test(withoutScripts)) {
-    throw new Error(`${name} tem um atributo on*= inline, que a CSP bloquearia. Remova-o do build.`);
+  // Sem runScripts, o jsdom só monta a árvore: nenhum script do build é executado aqui.
+  const { document } = new JSDOM(await readFile(join(siteDir, name), 'utf8')).window;
+  for (const element of elements(document)) {
+    if (element.localName === 'script') {
+      const type = (element.getAttribute('type') ?? '').trim();
+      if (element.hasAttribute('src') || NOT_SCRIPT_TYPE.test(type)) continue;
+      const body = element.textContent ?? '';
+      if (body.length > 0) scripts.add(hash(body));
+    }
+    if (element.getAttributeNames().some((attribute) => /^on[a-z]+$/i.test(attribute))) {
+      throw new Error(`${name} tem um atributo on*= inline, que a CSP bloquearia. Remova-o do build.`);
+    }
   }
 }
 

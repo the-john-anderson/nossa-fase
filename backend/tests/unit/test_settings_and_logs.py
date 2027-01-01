@@ -286,15 +286,15 @@ def test_a_path_full_of_digits_does_not_hold_the_server(capsys: pytest.CaptureFi
     assert len(logged) < 300
 
 
-@pytest.mark.parametrize("secret", [VALID_CARD, "529.982.247-25", "4111 1111 1111 1111"])
+@pytest.mark.parametrize("number", [VALID_CARD, "529.982.247-25", "4111 1111 1111 1111"])
 @pytest.mark.parametrize("cut", range(1, 18))
 def test_a_number_cut_by_the_path_limit_leaves_no_digits(
-    capsys: pytest.CaptureFixture[str], secret: str, cut: int
+    capsys: pytest.CaptureFixture[str], number: str, cut: int
 ) -> None:
     padding = "/" + "a" * (255 - cut)
     with restored_logging():
         configure_logging("INFO")
-        log_access(method="GET", path=f"{padding}/{secret}/fim", status=404, duration_ms=1.0, email=None)
+        log_access(method="GET", path=f"{padding}/{number}/fim", status=404, duration_ms=1.0, email=None)
     logged = str(_objects.validate_json(capsys.readouterr().out)["path"])
     assert not re.search(r"\d", logged.replace("[REDACTED]", ""))
 
