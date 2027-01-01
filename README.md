@@ -17,6 +17,10 @@ Abra <http://127.0.0.1:8080>. Pagamento e e-mail são simulados: dá para fazer 
 chave. O banco fica na porta 5432; se ela já estiver ocupada, ponha `NOSSAFASE_DB_PORT=5433` antes do comando. Para
 apagar tudo, inclusive o banco: `docker compose down --volumes`.
 
+Quem já rodava a versão com SQLite sobe a primeira vez com `docker compose up --build --remove-orphans`, para tirar o
+container de backup, e apaga os dados antigos com `docker volume rm nossafase_data nossafase_backups`. Os pedidos
+antigos não passam para o banco novo.
+
 ## Desenvolver
 
 Requer [uv](https://docs.astral.sh/uv/), Node 26 (LTS) e Docker.

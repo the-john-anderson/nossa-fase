@@ -13,7 +13,7 @@ do código só conhece os contratos de `backend/app/domain/ports.py`.
 | `order_lines` | Os presentes, com o nome e o preço do dia da compra |
 | `order_cards` | As duas partes de um pagamento com dois cartões. Nada do cartão, nem os últimos dígitos |
 | `order_tokens` | O hash da credencial que o cookie do convidado leva |
-| `pix_automatic_plans` | A autorização do Pix Automático de um pedido |
+| `pix_automatic_plans` | A autorização do Pix Automático de um pedido. Todo pedido `pix_automatic` tem uma linha aqui: quem garante é `_insert_order`, na mesma transação, e não uma restrição do banco |
 | `pix_automatic_installments` | As parcelas dessa autorização |
 | `mural_entries` | Quais recados estão no mural e quais foram ocultados. O texto fica em `orders` |
 | `refund_requests` | O pedido de devolução, um por compra |
