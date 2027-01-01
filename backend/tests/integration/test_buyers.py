@@ -110,6 +110,22 @@ async def test_search_status_filter_and_keyset_pagination(client: httpx.AsyncCli
     ]
 
 
+async def test_search_by_email_or_name_with_digits_does_not_match_phones(
+    client: httpx.AsyncClient, world: World
+) -> None:
+    for name, email, phone in (
+        ("João Segundo", "joao2@example.com", "31955556666"),
+        ("Maria Conceição", "maria@example.com", "21922222222"),
+    ):
+        _ = await place(world, order_with({"method": "pix"}, payer=_payer(name, email, phone)))
+
+    assert [buyer.email for buyer in (await _list(client, q="joao2@example.com")).buyers] == ["joao2@example.com"]
+    assert [buyer.email for buyer in (await _list(client, q="joao2")).buyers] == ["joao2@example.com"]
+    # Só com cara de telefone, inteiro ou em parte, é que a busca olha o número.
+    for query in ("(21) 92222-2222", "21 92222.2222", "9222"):
+        assert [buyer.email for buyer in (await _list(client, q=query)).buyers] == ["maria@example.com"]
+
+
 async def test_update_delete_and_rbac(client: httpx.AsyncClient, world: World) -> None:
     _ = await place(world)
     (buyer,) = (await _list(client)).buyers

@@ -472,9 +472,9 @@ permissão na rota: `403 forbidden`.
 - `PATCH /api/admin/mural/{id}` `{ "hidden": true }` → a entrada atualizada
 - `GET /api/admin/buyers?before=&limit=&q=&status=` → `{ "buyers": [Buyer], "next_before": string | null }`, com
   `Buyer` = `{ "id", "email", "full_name", "phone", "has_paid_order", "orders_count", "last_order_status",
-  "last_order_at", "linked_family_id" }`. Ordenado por `(last_order_at DESC, id DESC)`; `before` usa cursor
-  `<microssegundos>_<uuid>`. `q` busca sem acento por nome/e-mail ou pelos dígitos do telefone; `status` filtra por
-  `paid` ou `unpaid`
+  "last_order_at", "linked_family_id", "created_at" }`. Ordenado por `(last_order_at DESC, id DESC)`; `before` usa
+  cursor `<microssegundos>_<uuid>`. `q` busca sem acento por nome/e-mail e, só quando o texto parece um telefone
+  (dígitos, espaços e `( ) + - .`), também pelos dígitos do telefone; `status` filtra por `paid` ou `unpaid`
 - `PATCH /api/admin/buyers/{buyer_id}` `{ "full_name": "...", "phone": "11999999999" }` → o `Buyer` atualizado (`404`
   se não existir)
 - `DELETE /api/admin/buyers/{buyer_id}` → `204 No Content` (`404` se não existir). Exclui o registro em `buyers` sem

@@ -20,6 +20,8 @@ _COLUMNS: Final = SQL(
     "linked_family_id, created_at"
 )
 _NON_DIGITS: Final = re.compile(r"\D+")
+# Um e-mail ou nome com número não é telefone: o "2" de joao2@ acharia todo mundo que tem 2 no número.
+_PHONE_QUERY: Final = re.compile(r"[\d\s()+.-]+")
 
 
 class _BuyerRow(BaseModel):
@@ -79,7 +81,7 @@ class PostgresBuyerRepository:
         if query:
             escaped = _escape_like(query)
             params["pattern"] = f"%{escaped}%"
-            digits = _NON_DIGITS.sub("", query)
+            digits = _NON_DIGITS.sub("", query) if _PHONE_QUERY.fullmatch(query) else ""
             if digits:
                 params["phone_pattern"] = f"%{digits}%"
                 clauses.append(
