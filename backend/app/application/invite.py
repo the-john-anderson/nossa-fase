@@ -71,7 +71,7 @@ class InviteService:
         if family is None or family.list_status is not GuestListStatus.INVITED:
             raise UnauthorizedError
         expected = self._signature(family)
-        if not hmac.compare_digest(expected, signature):
+        if not hmac.compare_digest(expected.encode(), signature.encode()):
             raise UnauthorizedError
         return family
 

@@ -103,6 +103,16 @@ async def test_a_child_with_the_phone_of_someone_already_saved_is_a_new_person(w
     assert people["Ana"].id == family.members[0].id
 
 
+@pytest.mark.parametrize("age", ["", "adulto"])
+async def test_a_partner_sharing_the_phone_never_takes_the_place_of_someone(world: World, age: str) -> None:
+    family = await _family(world, "Silva", _person("Ana", ANA_PHONE, head=True))
+    _ = await _import(world, _sheet("Familia;Nome;Faixa_Etaria;Telefone", f"Silva;Beto;{age};{ANA_PHONE}"))
+    people = await _by_name(world)
+    assert people.keys() == {"Ana", "Beto"}
+    assert people["Ana"].id == family.members[0].id
+    assert people["Ana"].is_head
+
+
 async def test_the_phone_still_finds_a_guest_whose_name_was_corrected(world: World) -> None:
     family = await _family(world, "Silva", _person("Ana", ANA_PHONE, head=True))
     result = await _import(world, _sheet("Familia;Nome;Telefone", f"Silva;Ana Maria;{ANA_PHONE}"))

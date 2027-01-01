@@ -606,18 +606,25 @@ Daqui em diante, `SEU-SERVIDOR` é o nome novo. Marque nele também o dia da man
 Só atualize com o CI verde, e evite a semana do casamento. Se o `/admin` ainda passa pelo Cloudflare Access, leia antes
 [o que muda no login](#se-o-site-já-usava-o-cloudflare-access).
 
+Comece trazendo o código novo:
+
+```bash
+cd nossa-fase
+git rev-parse --short HEAD          # anote: é para onde o código volta
+git pull --ff-only
+```
+
 Se o site já estava no ar antes de existir a tela `/convite`, falta no servidor o arquivo com os dados da festa. Crie-o
-uma vez, depois do `git pull` e antes do `docker compose up`, e preencha como no passo 7 da seção 1:
+uma vez, agora, e preencha como no passo 7 da seção 1. Sem ele, o site não sobe:
 
 ```bash
 cp --no-clobber backend/data/event_info.example.json backend/data/event_info.json
 chmod 644 backend/data/event_info.json
 ```
 
+Depois construa e suba:
+
 ```bash
-cd nossa-fase
-git rev-parse --short HEAD          # anote: é para onde o código volta
-git pull --ff-only
 docker compose build --no-cache
 date -u +%Y-%m-%dT%H:%M:%SZ         # anote: é para onde o banco volta, se for preciso
 docker compose up --detach --wait

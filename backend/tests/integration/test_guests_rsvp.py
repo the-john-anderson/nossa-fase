@@ -12,6 +12,7 @@ from pydantic import SecretStr, TypeAdapter
 
 from app.api.routers.invite import GUEST_SESSION_COOKIE
 from app.application.invite import InviteService
+from app.domain.errors import UnauthorizedError
 from app.domain.guests import (
     AgeBracket,
     CompanionInput,
@@ -661,3 +662,18 @@ async def test_spreadsheet_rejects_bad_rows_xxe_and_accepts_large_import(client:
     )
     assert big_preview.status_code == 200
     assert _as_dict(big_preview)["new_families"] == 700
+
+
+async def test_a_guest_cookie_outside_ascii_is_refused_and_not_an_error(world: World) -> None:
+    family = await world.guests.create_family(
+        CreateGuestFamily(
+            label="Silva",
+            list_status=GuestListStatus.INVITED,
+            priority=1,
+            group_name="Amigos",
+            max_slots=1,
+            members=(CreateGuestMember(full_name="Ana", phone="21970001111", is_head=True),),
+        )
+    )
+    with pytest.raises(UnauthorizedError):
+        _ = await world.invite.authenticate(f"{family.id}.\xe9")

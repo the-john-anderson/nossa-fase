@@ -114,7 +114,8 @@ def _find_member(
         return min(namesakes, key=lambda member: (member.phone != row.phone, member.id in matched))
     if row.phone is None:
         return None
-    # O telefone só serve para corrigir um nome. Mãe e filho, ou um casal, podem dividir o mesmo número.
+    # O telefone só serve para corrigir um nome. Mãe e filho, ou um casal, podem dividir o mesmo número: outro primeiro
+    # nome é outra pessoa.
     renamed = [
         member
         for member in known
@@ -122,6 +123,7 @@ def _find_member(
         and member.name_key not in sheet_names
         and member.id not in matched
         and row.age_bracket in {None, member.age_bracket}
+        and member.name_key.split()[:1] == name_key.split()[:1]
     ]
     return renamed[0] if len(renamed) == 1 else None
 

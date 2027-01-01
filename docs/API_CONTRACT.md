@@ -540,10 +540,11 @@ permissão na rota: `403 forbidden`.
 - Regras da importação, iguais na prévia e na gravação:
   - **Família**: vale o `Codigo_Convite`, que vem na exportação; código desconhecido é erro de linha. Sem ele, vale o nome
     (sem acento nem maiúscula), e nome usado por mais de uma família é erro de linha
-  - **Pessoa**: vale o nome dentro da família. O telefone só identifica alguém cujo nome mudou: o dono do número não pode
-    aparecer com o próprio nome na planilha, ter outra faixa etária nem dividir o número com outro candidato
+  - **Pessoa**: vale o nome dentro da família. O telefone só identifica alguém cujo nome foi corrigido, com o mesmo
+    primeiro nome: o dono do número não pode aparecer com o próprio nome na planilha, ter outra faixa etária nem dividir
+    o número com outro candidato
   - **Coluna ausente ou célula vazia** não muda quem já existe. Os padrões (`convidado`, prioridade 2, grupo `Geral`,
-    adulto) só valem para quem é novo
+    adulto) só valem para quem é novo. Exceção: `Telefone` é obrigatório em toda linha de adulto ou sem faixa etária
   - **Chefe**: um `S` em outra pessoa troca o chefe. Sem nenhum `S`, ou com o atual também marcado, ele continua
   - Passar de espera para convidado preenche `promoted_at`
   - Limites do arquivo: 2.000 linhas, 50 colunas e 10 MB descompactados
