@@ -5,7 +5,7 @@ anterior. Vai publicar uma cópia em outro endereço? Troque `nossafase.live` pe
 
 ```text
 convidado ──https──> Cloudflare ──túnel──> cloudflared ──> nginx ──> API ──TLS──> PostgreSQL
-                     (cache, Access)       └──── servidor na Azure ────┘          (gerenciado pela Azure)
+                     (cache)               └──── servidor na Azure ────┘          (gerenciado pela Azure)
 ```
 
 O servidor não abre nenhuma porta para a internet além do SSH: quem chama a Cloudflare é ele. O banco só aceita conexão
@@ -275,6 +275,22 @@ configurar o Cloudflare Access.
      devoluções, mural nem compradores). Não repita um e-mail que já está em `NOSSAFASE_COUPLE_EMAILS`.
 2. O `docker-compose.prod.yml` fixa `NOSSAFASE_ADMIN_AUTH_MODE=otp` e `NOSSAFASE_COOKIE_SECURE=true`. Sem e-mail
    autorizado ou em modo `dev`, o backend se recusa a subir em produção.
+
+#### Se o site já usava o Cloudflare Access
+
+Quem seguiu uma versão anterior deste guia tem uma aplicação do Access na frente do `/admin`. Ela continua valendo depois
+da atualização: vocês fariam dois logins, e a cerimonialista, que não está naquela política, nem chegaria ao site.
+
+1. **Antes de atualizar**, confira quem está em `NOSSAFASE_COUPLE_EMAILS`. Essa lista só recebia avisos; agora **cada
+   endereço dela tem acesso total ao painel**. `NOSSAFASE_ADMIN_EMAILS` deixou de existir: quem entrava por ela precisa
+   estar em `NOSSAFASE_COUPLE_EMAILS`. Tire quem só deve receber avisos e encaminhe a essa pessoa pela caixa de e-mail.
+2. Atualize (seção 9) e entre no `/admin` com o código de 6 dígitos. Nesta vez, o Access ainda pede o login dele antes.
+3. Funcionou? Em **Zero Trust > Access controls > Applications**, apague a aplicação `Nossa Fase admin`. Abra o `/admin`
+   em uma janela anônima: deve aparecer direto a tela de login do site. Se preferir manter as duas trancas, inclua o
+   e-mail da cerimonialista na política em vez de apagar a aplicação.
+4. Por último, tire do `.env` `NOSSAFASE_ADMIN_EMAILS`, `NOSSAFASE_CF_ACCESS_AUD` e `NOSSAFASE_CF_ACCESS_TEAM_DOMAIN`. A
+   versão nova as ignora, mas a antiga não sobe sem elas e não deixa ninguém entrar no painel sem a aplicação do Access:
+   se ainda puder precisar voltar atrás, adie os passos 3 e 4.
 
 ### Cache e segurança
 
@@ -562,6 +578,12 @@ entregou esses avisos e não os repete sozinho. Compare os pendentes e os pagos 
 
 1. Apague de novo, no `/admin`, os dados de cada pedido da
    [lista de exclusões](LGPD_COMPLIANCE.md#lista-de-exclusões). Se o prazo de 25/11/2027 já passou, repita o passo 11.
+   Para um cadastro de comprador que foi excluído à parte, use o código dele, que está na mesma lista. A resposta precisa
+   ser `DELETE 1`, ou `DELETE 0` se ele já saiu junto com o pedido:
+
+   ```bash
+   banco psql -c "DELETE FROM buyers WHERE id = 'CODIGO-DO-CADASTRO'"
+   ```
 2. Oculte de novo, na aba **Mural**, os recados que vocês tinham ocultado.
 3. Apague o servidor antigo, que ainda tem os dados de todos e continua gastando. Os backups dele vão junto, e os do
    novo só começam no dia em que ele foi criado: tenha certeza de que não falta nada.
@@ -574,7 +596,8 @@ Daqui em diante, `SEU-SERVIDOR` é o nome novo. Marque nele também o dia da man
 
 ## 9. Atualizar e voltar atrás
 
-Só atualize com o CI verde, e evite a semana do casamento.
+Só atualize com o CI verde, e evite a semana do casamento. Se o `/admin` ainda passa pelo Cloudflare Access, leia antes
+[o que muda no login](#se-o-site-já-usava-o-cloudflare-access).
 
 ```bash
 cd nossa-fase
@@ -680,8 +703,8 @@ de convidados podem ter sido expostos, siga também o
 ## 11. Apagar os dados e encerrar
 
 `/privacidade` promete que os dados pessoais saem do site em **25/11/2027**, 180 dias depois da festa. Nada faz isso
-sozinho: coloquem um lembrete na agenda dos dois. O `scripts/lgpd_purge.py` apaga nome, e-mail, apelido, recado e o
-resto do que identifica alguém, e deixa presentes, valores e datas. Com o site no ar, no servidor:
+sozinho: coloquem um lembrete na agenda dos dois. O `scripts/lgpd_purge.py` apaga nome, e-mail, telefone, apelido,
+recado e o resto do que identifica alguém, e deixa presentes, valores e datas. Com o site no ar, no servidor:
 
 ```bash
 cd nossa-fase
@@ -690,7 +713,7 @@ docker compose exec -T backend python - --dry-run < scripts/lgpd_purge.py
 # 2. Apaga. Antes do prazo, recusa
 docker compose exec -T backend python - < scripts/lgpd_purge.py
 # 3. Descarta já as versões antigas das linhas, que o PostgreSQL guardaria por um tempo
-banco psql -c 'VACUUM (ANALYZE) orders, refund_requests, pix_automatic_plans, order_tokens'
+banco psql -c 'VACUUM (ANALYZE) orders, buyers, refund_requests, pix_automatic_plans, order_tokens'
 ```
 
 **Os backups ainda têm os dados por um tempo**, e não dá para apagar uma cópia da Azure à mão. As antigas somem sozinhas
