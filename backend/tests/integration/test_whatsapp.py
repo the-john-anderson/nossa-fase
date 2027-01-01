@@ -606,6 +606,39 @@ async def test_meta_whatsapp_gateway_media_and_malformed_response_errors() -> No
                 assert caught.value.reason == expected
 
 
+async def test_webhook_accepts_big_batches_with_long_texts_and_still_applies_parar(
+    client: httpx.AsyncClient,
+) -> None:
+    """Um aviso fora do comum não pode derrubar o lote: a Meta repetiria a mesma entrega, que falharia sempre."""
+    created = await client.post(
+        "/api/admin/guests/families",
+        headers=ADMIN_COOKIE,
+        json={
+            "label": "Família Lote",
+            "max_slots": 1,
+            "members": [{"full_name": "Rita Lote", "phone": "21987650000", "age_bracket": "adult", "is_head": True}],
+        },
+    )
+    assert created.status_code == 201
+    failed = {"status": "failed", "errors": [{"code": 131026, "title": "x" * 121}] * 4}
+    chatty = [{"from": "5521900000000", "text": {"body": "á" * 4096}} for _ in range(6)]
+    value = {
+        "statuses": [{"id": f"wamid.{'x' * 200}{index}", **failed} for index in range(6)],
+        "messages": [*chatty, {"from": "5521987650000", "text": {"body": "PARAR"}}],
+    }
+    body = json.dumps({"object": "x" * 65, "entry": [{"changes": [{"value": value}] * 4}] * 4}).encode()
+    assert len(body) > 32 * 1024
+    posted = await client.post(
+        "/api/webhooks/whatsapp",
+        content=body,
+        headers={"X-Hub-Signature-256": _sign_meta(body), "Content-Type": "application/json"},
+    )
+    assert posted.status_code == 200, posted.text
+    listed = await client.get("/api/admin/guests/families", headers=ADMIN_COOKIE)
+    members = AdminGuestsListView.model_validate_json(listed.content).families[0].members
+    assert members[0].whatsapp_opt_out is True
+
+
 def test_webhook_parser_handles_buttons_interactive_malformed_and_cursors() -> None:
     assert not verify_meta_signature(b"{}", None, app_secret=b"segredo")
     assert not verify_meta_signature(b"{}", "sha256=abc", app_secret=b"")

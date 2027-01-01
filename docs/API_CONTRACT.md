@@ -566,7 +566,8 @@ permissão na rota: `403 forbidden`.
 - `POST /api/webhooks/whatsapp` → `200` `{ "received": true }`. Exige assinatura HMAC-SHA256 válida no cabeçalho
   `X-Hub-Signature-256` (`sha256=<hex>`) calculada com `NOSSAFASE_META_WA_APP_SECRET` (`401 unauthorized` antes de ler
   o JSON). Atualiza o status em `whatsapp_messages` (`sent` → `delivered` → `read` ou `failed`) sem rebaixar entregas
-  já avançadas e marca `guest_members.whatsapp_opt_out = true` quando recebe a palavra-chave `PARAR`
+  já avançadas e marca `guest_members.whatsapp_opt_out = true` quando recebe a palavra-chave `PARAR`.
+  Aceita lotes de até 3 MB, sem limite próprio de textos nem de listas
 
 ## Convite privado (`/api/invite/*`)
 

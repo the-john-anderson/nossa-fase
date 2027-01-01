@@ -42,27 +42,28 @@ class _MetaModel(BaseModel):
     )
 
 
+# Os modelos do parser não limitam textos nem listas: a validação vale para o lote inteiro, então um limite estourado
+# descartaria também o PARAR que veio junto. O tamanho já foi limitado pelo middleware e a assinatura, conferida.
 class _WebhookError(_MetaModel):
     code: int | None = None
-    title: Annotated[str | None, Field(max_length=120)] = None
 
 
 class _WebhookStatus(_MetaModel):
-    id: Annotated[str, Field(max_length=160)]
-    status: Annotated[str, Field(max_length=40)]
-    errors: Annotated[tuple[_WebhookError, ...], Field(max_length=3)] = ()
+    id: str
+    status: str
+    errors: tuple[_WebhookError, ...] = ()
 
 
 class _WebhookText(_MetaModel):
-    body: Annotated[str, Field(max_length=200)] = ""
+    body: str = ""
 
 
 class _WebhookButton(_MetaModel):
-    text: Annotated[str, Field(max_length=80)] = ""
+    text: str = ""
 
 
 class _WebhookButtonReply(_MetaModel):
-    title: Annotated[str, Field(max_length=80)] = ""
+    title: str = ""
 
 
 class _WebhookInteractive(_MetaModel):
@@ -70,15 +71,15 @@ class _WebhookInteractive(_MetaModel):
 
 
 class _WebhookMessage(_MetaModel):
-    sender: Annotated[str, Field(default="", alias="from", max_length=32)]
+    sender: Annotated[str, Field(default="", alias="from")]
     text: _WebhookText | None = None
     button: _WebhookButton | None = None
     interactive: _WebhookInteractive | None = None
 
 
 class _WebhookValue(_MetaModel):
-    statuses: Annotated[tuple[_WebhookStatus, ...], Field(max_length=5)] = ()
-    messages: Annotated[tuple[_WebhookMessage, ...], Field(max_length=5)] = ()
+    statuses: tuple[_WebhookStatus, ...] = ()
+    messages: tuple[_WebhookMessage, ...] = ()
 
 
 class _WebhookChange(_MetaModel):
@@ -86,7 +87,7 @@ class _WebhookChange(_MetaModel):
 
 
 class _WebhookEntry(_MetaModel):
-    changes: Annotated[tuple[_WebhookChange, ...], Field(max_length=3)] = ()
+    changes: tuple[_WebhookChange, ...] = ()
 
 
 class _OpenApiChange(_MetaModel):
@@ -106,8 +107,8 @@ class MetaWhatsAppWebhookEnvelope(_MetaModel):
 
 
 class MetaWhatsAppWebhook(_MetaModel):
-    object: Annotated[str, Field(max_length=64)] = ""
-    entry: Annotated[tuple[_WebhookEntry, ...], Field(max_length=3)] = ()
+    object: str = ""
+    entry: tuple[_WebhookEntry, ...] = ()
 
 
 _adapter: TypeAdapter[MetaWhatsAppWebhook] = TypeAdapter(MetaWhatsAppWebhook)
