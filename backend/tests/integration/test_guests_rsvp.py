@@ -468,7 +468,7 @@ async def test_companion_decline_hook_enforces_exact_four_conditions(world: Worl
     """Gancho da Fase 4 só dispara quando adulto não-chefe, cadastrado pelo chefe, recusa sem ser o próprio chefe."""
     captured: list[tuple[RsvpDeclineNotice, ...]] = []
 
-    async def on_notices(notices: tuple[RsvpDeclineNotice, ...]) -> None:
+    def on_notices(notices: tuple[RsvpDeclineNotice, ...]) -> None:
         captured.append(notices)
 
     repo = PostgresGuestRepository(world.database)

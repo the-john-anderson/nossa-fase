@@ -589,7 +589,8 @@ o fim de 30/05/2027 em Brasília).
   `409 slots-exceeded` acompanhantes acima de `max_slots`. Quando um acompanhante adulto (`is_head = false`) cadastrado
   pelo próprio Chefe da Família (`added_by = 'head_of_family'`) recusa a presença com `actor_member_id != head.id`, e o
   chefe tem telefone sem opt-out e está `confirmed` ou `pending`, dispara automaticamente o alerta
-  `alerta_acompanhante_recusado` via WhatsApp Cloud API ao chefe da família
+  `alerta_acompanhante_recusado` via WhatsApp Cloud API ao chefe da família.
+  O alerta sai em segundo plano: a resposta não espera por ele nem muda se ele falhar
 - `GET /api/invite/qr.png` e `GET /api/invite/qr.svg` → QR Code da família em PNG ou SVG (exigem cookie válido)
 
 ## Só com gateway mock (`404` caso contrário)

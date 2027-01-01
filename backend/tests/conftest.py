@@ -293,7 +293,7 @@ def build_world(
         qr=qr,
         event_info=load_event_info(config.event_info_path),
         secret=SecretStr("chave-de-teste-do-convite"),
-        on_decline_notices=whatsapp.notify_companion_declined,
+        on_decline_notices=whatsapp.request_decline_alert,
     )
     refunds = PostgresRefundRepository(database)
     refund_worker = RefundWorker(orders=orders, refunds=refunds, gateway=gateway, email_worker=signals)

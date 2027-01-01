@@ -164,11 +164,13 @@ def build_services(settings: Settings) -> Services:
                     "code_recovery": code_recovery.run,
                     "card_capture": card_capture.run,
                     "admin_login": admin_login.run,
+                    "whatsapp_decline_alerts": whatsapp.run_decline_alerts,
                 }
                 async with _background(workers):
                     with _on_stop_signal(notifier.close):
                         yield
                     notifier.close()
+                    await whatsapp.finish_decline_alerts()
             finally:
                 await database.close()
 
@@ -215,7 +217,7 @@ def build_services(settings: Settings) -> Services:
             qr=qr,
             event_info=event_info,
             secret=settings.idempotency_secret,
-            on_decline_notices=whatsapp.notify_companion_declined,
+            on_decline_notices=whatsapp.request_decline_alert,
         ),
         whatsapp=whatsapp,
         parse_webhook=parse_webhook,

@@ -1,5 +1,6 @@
 """Casos de uso de disparo manual, alerta automático ao chefe e webhook do WhatsApp."""
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -40,6 +41,7 @@ logger = logging.getLogger(__name__)
 
 _DEFAULT_SITE_URL: Final = "https://nossafase.live"
 _QR_PREFIX: Final = "NF1:"
+_FINISH_ALERTS_SECONDS: Final = 5.0
 
 
 @dataclass
@@ -77,6 +79,7 @@ class WhatsAppService:
         self._qr: QrCodeRenderer = qr
         self._provider: WhatsAppProviderKind = provider
         self._site_url: str = (site_url or _DEFAULT_SITE_URL).rstrip("/")
+        self._decline_alerts: asyncio.Queue[tuple[RsvpDeclineNotice, ...]] = asyncio.Queue()
 
     async def dispatch_campaign(self, command: DispatchWhatsAppCampaign) -> DispatchWhatsAppResult:
         active_round = await self._guests.get_active_round()
@@ -136,6 +139,28 @@ class WhatsAppService:
             skipped_opt_out=skips.opt_out,
             skipped_no_phone=skips.no_phone,
         )
+
+    def request_decline_alert(self, notices: tuple[RsvpDeclineNotice, ...]) -> None:
+        """Agenda o alerta e volta na hora: a recusa já está gravada, e o convidado não espera a Meta."""
+        self._decline_alerts.put_nowait(notices)
+
+    async def run_decline_alerts(self) -> None:
+        while True:
+            notices = await self._decline_alerts.get()
+            try:
+                await self.notify_companion_declined(notices)
+            except StorageError:
+                logger.exception("whatsapp_decline_alert_storage_failed")
+            finally:
+                self._decline_alerts.task_done()
+
+    async def finish_decline_alerts(self) -> None:
+        """No desligamento, dá um prazo curto para os alertas já agendados saírem."""
+        try:
+            async with asyncio.timeout(_FINISH_ALERTS_SECONDS):
+                await self._decline_alerts.join()
+        except TimeoutError:
+            logger.warning("whatsapp_decline_alerts_abandoned", extra={"waiting": self._decline_alerts.qsize()})
 
     async def notify_companion_declined(self, notices: tuple[RsvpDeclineNotice, ...]) -> None:
         """Dispara alerta imediato ao Chefe da Família quando acompanhante adulto dele mesmo recusa."""

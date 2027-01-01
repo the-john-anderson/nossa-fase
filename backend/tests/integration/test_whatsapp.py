@@ -1,8 +1,10 @@
 """Testes de integração da Fase 4: WhatsApp Meta Cloud API, campanhas, alerta automático ao chefe e webhook."""
 
+import asyncio
 import hashlib
 import hmac
 import json
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, cast, override
 from uuid import UUID, uuid7
@@ -26,6 +28,8 @@ from app.domain.guests import (
     GuestFamilyId,
     GuestListStatus,
     MemberRsvpInput,
+    RsvpDeclineNotice,
+    RsvpRound,
     RsvpStatus,
     SubmitRsvp,
     UpdateGuestMember,
@@ -52,6 +56,8 @@ from tests.conftest import ADMIN_COOKIE, PLANNER_COOKIE, WHATSAPP_APP_SECRET, WH
 from tests.fake_http import body_of
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
+
     from app.infra.db.database import Database
     from tests.conftest import World
 
@@ -74,6 +80,18 @@ class _RecordingGateway:
             reason = "http_429_meta_131048"
             raise WhatsAppDeliveryError(reason)
         return WhatsAppSendResult(meta_message_id=f"wamid.rec.{request.message_id.hex}")
+
+
+@asynccontextmanager
+async def _alerts_running(service: WhatsAppService) -> AsyncGenerator[None]:
+    """Roda a rotina de alertas, como o lifespan do site, e na saída espera os que já foram agendados."""
+    task = asyncio.create_task(service.run_decline_alerts())
+    try:
+        yield
+        await service.finish_decline_alerts()
+    finally:
+        _ = task.cancel()
+        _ = await asyncio.wait([task])
 
 
 async def test_manual_campaign_dispatch_and_history_pagination(client: httpx.AsyncClient) -> None:
@@ -447,6 +465,8 @@ async def test_auto_companion_decline_alert_respects_all_four_conditions(
     )
     assert child_decline.status_code == 200
 
+    async with _alerts_running(world.whatsapp):
+        pass
     before_msgs = await world.whatsapp.list_messages(before=None, limit=20)
     assert before_msgs.messages == ()
 
@@ -460,6 +480,8 @@ async def test_auto_companion_decline_alert_respects_all_four_conditions(
     )
     assert comp_decline.status_code == 200
 
+    async with _alerts_running(world.whatsapp):
+        pass
     after_msgs = await world.whatsapp.list_messages(before=None, limit=20)
     assert len(after_msgs.messages) == 1
     alert = after_msgs.messages[0]
@@ -485,7 +507,7 @@ async def test_auto_alert_failure_never_breaks_rsvp_submission(database: Databas
         qr=SegnoQrCodeRenderer(),
         event_info=load_event_info(Settings().event_info_path),
         secret=SecretStr("segredo-teste-rsvp-wa"),
-        on_decline_notices=wa_service.notify_companion_declined,
+        on_decline_notices=wa_service.request_decline_alert,
     )
     _ = await guests.create_family(
         GuestFamilyId(uuid7()),
@@ -523,10 +545,81 @@ async def test_auto_alert_failure_never_breaks_rsvp_submission(database: Databas
         ),
     )
     assert next(m for m in saved.family.members if m.id == comp.id).rsvp_status is RsvpStatus.DECLINED
+    async with _alerts_running(wa_service):
+        pass
     history = await wa_service.list_messages(before=None, limit=10)
     assert len(history.messages) == 1
     assert history.messages[0].status is WhatsAppMessageStatus.FAILED
     assert history.messages[0].error_detail == "http_429_meta_131048"
+
+
+async def _declined_notice(guests: PostgresGuestRepository) -> RsvpDeclineNotice:
+    family = await _campaign_family(guests, "21944441001", "21944441002")
+    return RsvpDeclineNotice(family_id=family.id, declined_member=family.members[1], head_member=family.members[0])
+
+
+async def test_decline_alert_waits_for_a_slow_meta_without_holding_the_guest(
+    database: Database, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    guests = PostgresGuestRepository(database)
+    reached, answered = asyncio.Event(), asyncio.Event()
+
+    class _SlowGateway(_RecordingGateway):
+        @override
+        async def send_template(self, request: WhatsAppSendRequest) -> WhatsAppSendResult:
+            reached.set()
+            _ = await answered.wait()
+            return await super().send_template(request)
+
+    service = WhatsAppService(
+        guests=guests,
+        messages=PostgresWhatsAppRepository(database),
+        gateway=_SlowGateway(),
+        qr=SegnoQrCodeRenderer(),
+        provider="meta",
+    )
+    notice = await _declined_notice(guests)
+    async with _alerts_running(service):
+        # A chamada não é assíncrona: volta mesmo com a Meta parada.
+        service.request_decline_alert((notice,))
+        async with asyncio.timeout(5):
+            _ = await reached.wait()
+        monkeypatch.setattr("app.application.whatsapp._FINISH_ALERTS_SECONDS", 0.01)
+        await service.finish_decline_alerts()
+        assert "whatsapp_decline_alerts_abandoned" in caplog.text
+        monkeypatch.undo()
+        answered.set()
+    (message,) = (await service.list_messages(before=None, limit=10)).messages
+    assert message.status is WhatsAppMessageStatus.SENT
+
+
+async def test_storage_failure_in_one_decline_alert_does_not_stop_the_next(
+    database: Database, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    guests = PostgresGuestRepository(database)
+    service = WhatsAppService(
+        guests=guests,
+        messages=PostgresWhatsAppRepository(database),
+        gateway=_RecordingGateway(),
+        qr=SegnoQrCodeRenderer(),
+        provider="meta",
+    )
+    notice = await _declined_notice(guests)
+    healthy, calls = guests.get_active_round, 0
+
+    async def flaky() -> RsvpRound:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise StorageError
+        return await healthy()
+
+    monkeypatch.setattr(guests, "get_active_round", flaky)
+    async with _alerts_running(service):
+        service.request_decline_alert((notice,))
+        service.request_decline_alert((notice,))
+    assert "whatsapp_decline_alert_storage_failed" in caplog.text
+    assert len((await service.list_messages(before=None, limit=10)).messages) == 1
 
 
 async def test_meta_webhook_challenge_status_progression_and_parar_opt_out(client: httpx.AsyncClient) -> None:
