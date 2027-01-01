@@ -74,6 +74,13 @@ type ViewId = (typeof COUPLE_VIEWS)[number]['id'];
         }
       </div>
 
+      @if (logoutError(); as error) {
+        <p class="logout-error mt-4" role="alert" data-testid="admin-logout-error">
+          <strong>Você ainda não saiu: a sessão continua aberta neste aparelho.</strong>
+          {{ error.message }} Para tentar de novo, use o botão Sair.
+        </p>
+      }
+
       @if (checking()) {
         <p class="mt-6" role="status">Verificando acesso...</p>
       } @else if (sessionError(); as error) {
@@ -166,6 +173,14 @@ type ViewId = (typeof COUPLE_VIEWS)[number]['id'];
       font-size: var(--text-caption);
     }
 
+    .logout-error {
+      padding: 0.75rem 1rem;
+      border: 2px solid var(--md-error);
+      border-radius: var(--shape-md);
+      background: var(--md-error-container);
+      color: var(--md-on-error-container);
+    }
+
     .planner-card {
       display: grid;
       gap: 0.75rem;
@@ -188,6 +203,7 @@ export class Admin {
   protected readonly session = signal<AdminMe | null>(null);
   protected readonly sessionError = signal<ApiError | null>(null);
   protected readonly loggingOut = signal(false);
+  protected readonly logoutError = signal<ApiError | null>(null);
 
   private readonly api = inject(ApiClient);
   private readonly summary = inject(AdminSummaryState);
@@ -225,12 +241,16 @@ export class Admin {
       return;
     }
     this.loggingOut.set(true);
+    this.logoutError.set(null);
     try {
       await this.api.logoutAdmin();
-    } finally {
-      this.loggingOut.set(false);
       this.session.set(null);
       this.view.set('summary');
+    } catch (cause) {
+      // Só o servidor encerra a sessão: mostrar o login aqui esconderia um painel ainda aberto.
+      this.logoutError.set(toApiError(cause));
+    } finally {
+      this.loggingOut.set(false);
     }
   }
 

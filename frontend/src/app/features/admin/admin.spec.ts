@@ -225,6 +225,33 @@ describe('Admin', () => {
     expect(root.querySelector('[data-testid=admin-login]')).not.toBeNull();
   });
 
+  it('se a saída falha, mantém a sessão, avisa e deixa tentar de novo', async () => {
+    await enterAsCouple();
+    await flush('/api/admin/summary', summaryJson);
+    const alert = (): Element | null => root.querySelector('[data-testid=admin-logout-error]');
+
+    await click('Sair');
+    http.expectOne('/api/admin/auth/logout').error(new ProgressEvent('error'));
+    await settle();
+    expect(alert()?.getAttribute('role')).toBe('alert');
+    expect(alert()?.textContent).toContain('Você ainda não saiu');
+    expect(alert()?.textContent).toContain('Sem resposta do servidor');
+    expect(root.querySelector('[data-testid=admin-login]')).toBeNull();
+    expect(root.querySelector('[data-testid=admin-session-bar]')).not.toBeNull();
+
+    await click('Sair');
+    expect(alert()).toBeNull();
+    await flush('/api/admin/auth/logout', problemJson('rate-limited', 429), 429);
+    expect(alert()?.textContent).toContain('Detalhe de rate-limited.');
+    expect(root.querySelector('[data-testid=admin-login]')).toBeNull();
+
+    await click('Sair');
+    http.expectOne('/api/admin/auth/logout').flush(null, { status: 204, statusText: 'No Content' });
+    await settle();
+    expect(alert()).toBeNull();
+    expect(root.querySelector('[data-testid=admin-login]')).not.toBeNull();
+  });
+
   it('cerimonialista entra sem carregar dados financeiros nem abas dos noivos', async () => {
     await flush('/api/admin/auth/me', plannerMeJson);
     http.expectNone('/api/admin/summary');
