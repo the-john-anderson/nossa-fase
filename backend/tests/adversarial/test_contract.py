@@ -43,6 +43,10 @@ WITHOUT_INPUT: Final = (
     "GET /api/admin/rsvp-rounds",
     "GET /api/admin/guests/summary",
     "GET /api/admin/guests/template.xlsx",
+    "GET /api/admin/checkin/pins",
+    "GET /api/admin/checkin/summary",
+    "POST /api/checkin/logout",
+    "GET /api/checkin/snapshot",
 )
 WITH_INPUT: Final = (
     "GET /api/mural",
@@ -76,6 +80,10 @@ WITH_INPUT: Final = (
     "GET /api/admin/guests/export",
     "POST /api/admin/whatsapp/dispatch",
     "GET /api/admin/whatsapp/messages",
+    "POST /api/admin/checkin/pins",
+    "DELETE /api/admin/checkin/pins/{pin_id}",
+    "POST /api/checkin/auth",
+    "POST /api/checkin/sync",
     "POST /api/refund-requests",
     "PATCH /api/admin/refunds/{order_id}",
     "PATCH /api/admin/mural/{entry_id}",
@@ -194,6 +202,10 @@ def test_valid_requests(operations: dict[str, Operation], label: str) -> None:
         "POST /api/admin/guests/import/commit": {413, 422},
         "POST /api/admin/whatsapp/dispatch": {422},
         "GET /api/admin/whatsapp/messages": {422},
+        "POST /api/admin/checkin/pins": {422},
+        "POST /api/checkin/auth": {401, 422},
+        "GET /api/checkin/snapshot": {401},
+        "POST /api/checkin/sync": {401, 422},
         "GET /api/webhooks/whatsapp": {401, 422},
         "POST /api/webhooks/whatsapp": {401, 422},
     }

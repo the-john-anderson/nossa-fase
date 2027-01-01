@@ -72,6 +72,11 @@ export const routes: Routes = [
     loadComponent: () => import('./features/admin/admin').then((m) => m.Admin),
   },
   {
+    path: 'checkin',
+    title: `Recepção e Check-in | ${BRAND}`,
+    loadComponent: () => import('./features/checkin/checkin').then((m) => m.Checkin),
+  },
+  {
     path: '**',
     title: `Página não encontrada | ${BRAND}`,
     loadComponent: () => import('./features/not-found/not-found').then((m) => m.NotFound),

@@ -560,6 +560,34 @@ permissão na rota: `403 forbidden`.
 - `GET /api/admin/whatsapp/messages?before=&limit=&family_id=&status=` → `{ "provider": "mock" | "meta", "messages": [WhatsAppMessage], "next_before": string | null }`.
   Histórico paginado com cursor `<microssegundos>_<uuid>`. `status` `queued` é a mensagem cujo resultado de envio ainda
   não foi gravado
+- `POST /api/admin/checkin/pins` `{ "label": "Equipe Recepção - Entrada" }` → `201 Created` `IssuedCheckinPin`
+  (`pin` numérico de 8 dígitos retornado uma única vez + `record`: `CheckinPin` válido por 24 horas; o banco armazena
+  apenas o hash HMAC-SHA256 em `checkin_pins.pin_hash`)
+- `GET /api/admin/checkin/pins` → `{ "pins": [CheckinPin] }` (nunca retorna o PIN em texto puro)
+- `DELETE /api/admin/checkin/pins/{pin_id}` → `204 No Content` (revoga o PIN imediatamente; `404` se inexistente)
+- `GET /api/admin/checkin/summary` → `CheckinSummary` (`checked_in_members`, `expected_confirmed_members`,
+  `total_invited_members`, `exceptional_count`, `exceptional_entries`, `recent_events`)
+
+## Check-in offline da recepção (`/api/checkin/*`)
+
+Acesso estritamente isolado das rotas `/api/admin/*`. Usa o cookie `nossafase_checkin_session` (`HttpOnly`, `Secure` em
+produção, `SameSite=Lax`, `Path=/api/checkin`, validade até `expires_at` do PIN). Um cookie de check-in sempre recebe
+`401` em `/api/admin/*`, e revogar ou expirar o PIN invalida a sessão imediatamente.
+
+- `POST /api/checkin/auth` `{ "pin": "1234-5678" }` → `200` `CheckinSession` (`pin_id`, `operator_label`, `expires_at`)
+  + cookie `nossafase_checkin_session`. Protegido pelo bucket de rate limit `NOSSAFASE_RATE_LIMIT_LOGIN` (`401` para PIN
+  inválido, revogado ou expirado)
+- `POST /api/checkin/logout` → `204 No Content` (limpa o cookie `nossafase_checkin_session`)
+- `GET /api/checkin/snapshot` → `200` `CheckinSnapshot` (`server_time`, `operator_label`, `families` não arquivadas com
+  `invite_code`, `qr_code_hash = sha256("NF1:" + qr_token)`, `list_status`, `members` e último estado de check-in, além
+  de `exceptional_entries`). Salvo em IndexedDB (`nossafase.checkin`) para operação 100% offline na tela `/checkin`
+- `POST /api/checkin/sync` `{ "events": [SyncCheckinEventInput], "since": timestamptz | null }` → `200`
+  `CheckinSyncResult` (`accepted_ids`, `delta_events`, `delta_truncated`, `server_time`). Recebe lotes de até 25 eventos idempotentes por
+  `event_id` (UUID v4 gerado no aparelho) com `action` em `check_in` | `undo_check_in` | `exceptional_entry` e
+  `occurred_at` em UTC; conflitos multi-aparelho se resolvem pelo maior `(occurred_at, event_id)` por `member_id`.
+  `delta_events` traz até 500 eventos recebidos desde 60 segundos antes de `since`: a folga cobre envios simultâneos, e o
+  aparelho elimina os repetidos por `event_id`. Com `delta_truncated: true` havia mais que isso, e o aparelho deve baixar
+  `GET /api/checkin/snapshot` de novo
 
 ## Webhook WhatsApp (Meta Cloud API)
 

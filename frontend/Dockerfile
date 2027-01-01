@@ -34,7 +34,7 @@ FROM public.ecr.aws/docker/library/nginx:1.30.9-alpine-slim@sha256:2192246648c6f
 # As correções de segurança do Alpine saem antes de a imagem base ser refeita.
 RUN apk upgrade --no-cache \
     && rm -rf /usr/share/nginx/html /etc/nginx/conf.d /docker-entrypoint.d /docker-entrypoint.sh
-COPY --chmod=0444 nginx/nginx.conf nginx/proxy.conf nginx/security-headers.conf /etc/nginx/
+COPY --chmod=0444 nginx/nginx.conf nginx/proxy.conf nginx/security-headers.conf nginx/security-headers-checkin.conf /etc/nginx/
 COPY --from=build /out/csp.conf /etc/nginx/csp.conf
 COPY --from=build /out/csp-convite.conf /etc/nginx/csp-convite.conf
 COPY --from=build /out/html /usr/share/nginx/html

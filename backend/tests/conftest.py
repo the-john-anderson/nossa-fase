@@ -16,6 +16,7 @@ from app.application.admin import AdminService
 from app.application.admin_login import AdminLoginService
 from app.application.buyers import BuyerService
 from app.application.card_capture import CardCaptureWorker, CardQueue
+from app.application.checkin import CheckinService
 from app.application.checkout import CardControls, CheckoutService, OrderLimits
 from app.application.code_recovery import CodeRecovery
 from app.application.guests import GuestService
@@ -43,6 +44,7 @@ from app.infra.config import Settings
 from app.infra.db.admin import PostgresAdminRepository
 from app.infra.db.admin_login import PostgresAdminLoginRepository
 from app.infra.db.buyers import PostgresBuyerRepository
+from app.infra.db.checkin import PostgresCheckinRepository
 from app.infra.db.database import Database
 from app.infra.db.guests import PostgresGuestRepository
 from app.infra.db.mural import PostgresMuralRepository
@@ -153,6 +155,7 @@ class World:
     guests: GuestService
     invite: InviteService
     whatsapp: WhatsAppService
+    checkin: CheckinService
     refunds: PostgresRefundRepository
     refund_worker: RefundWorker
     pix_auto_worker: PixAutomaticWorker
@@ -295,6 +298,10 @@ def build_world(
         secret=SecretStr("chave-de-teste-do-convite"),
         on_decline_notices=whatsapp.request_decline_alert,
     )
+    checkin = CheckinService(
+        repository=PostgresCheckinRepository(database),
+        secret=SecretStr("chave-de-teste-do-checkin"),
+    )
     refunds = PostgresRefundRepository(database)
     refund_worker = RefundWorker(orders=orders, refunds=refunds, gateway=gateway, email_worker=signals)
     pix_auto_signal = PixAutomaticSignal()
@@ -328,6 +335,7 @@ def build_world(
         guests=guests,
         invite=invite,
         whatsapp=whatsapp,
+        checkin=checkin,
         parse_webhook=PaymentEvent.model_validate_json,
         parse_whatsapp_webhook=parse_meta_webhook,
         resolve_client_ip=_peer_ip,
@@ -357,6 +365,7 @@ def build_world(
         guests=guests,
         invite=invite,
         whatsapp=whatsapp,
+        checkin=checkin,
         refunds=refunds,
         refund_worker=refund_worker,
         pix_auto_worker=pix_auto_worker,

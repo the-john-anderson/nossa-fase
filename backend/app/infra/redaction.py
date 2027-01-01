@@ -42,7 +42,13 @@ _SENSITIVE_KEYS: Final = (
     "internalnotes",
     "hubverifytoken",
     "xhubsignature",
+    "pinhash",
+    "checkinpin",
+    "exceptionalname",
+    "exceptionalnotes",
+    "operatorlabel",
 )
+_EXACT_SENSITIVE_KEYS: Final = frozenset({"pin"})
 _SAFE_KEYS: Final = frozenset({"emailid"})
 
 # Letra ou hífen antes costuma ser pedaço de UUID; "_" e "cpf" colados ao número, não.
@@ -61,7 +67,7 @@ _SECRETS: Final = re.compile(
     # JWT. Só começa no início de um trecho: recomeçar a cada "eyJ" custaria o quadrado do tamanho do texto.
     r"|(?<![\w-])(?=[\w-]*?eyJ)[\w-]++\.[\w-]++\.[\w-]*+"
     r"|(?i:\bbearer\s+)[\w.~+/=-]+"
-    r"|(?i:\b(?:order_token|nossafase_admin_session|nossafase_admin_login|nossafase_guest_session|access_token|asaas-access-token|x-hub-signature-256|hub\.verify_token|authorization)\b[\"']?\s*[=:]\s*[\"']?)[^\s\"',;&]+",
+    r"|(?i:\b(?:order_token|nossafase_admin_session|nossafase_admin_login|nossafase_guest_session|nossafase_checkin_session|access_token|asaas-access-token|x-hub-signature-256|hub\.verify_token|authorization)\b[\"']?\s*[=:]\s*[\"']?)[^\s\"',;&]+",
     re.ASCII,
 )
 
@@ -96,7 +102,11 @@ def redact(value: object) -> object:
 
 def redact_field(key: str, value: object) -> object:
     folded = key.casefold().replace("_", "").replace("-", "")
-    if value is not None and folded not in _SAFE_KEYS and any(name in folded for name in _SENSITIVE_KEYS):
+    if (
+        value is not None
+        and folded not in _SAFE_KEYS
+        and (folded in _EXACT_SENSITIVE_KEYS or any(name in folded for name in _SENSITIVE_KEYS))
+    ):
         return REDACTED
     return redact(value)
 

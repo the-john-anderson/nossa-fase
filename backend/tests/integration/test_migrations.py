@@ -17,6 +17,7 @@ from psycopg.rows import DictRow, dict_row
 from psycopg.sql import SQL, Identifier, Placeholder
 from pydantic import BaseModel, Field, SecretStr
 
+from app.domain.checkin import CheckinAction
 from app.domain.errors import StorageError
 from app.domain.guests import AddedBy, AgeBracket, GuestFamilyId, GuestListStatus, GuestMemberId, RsvpStatus
 from app.domain.models import (
@@ -48,6 +49,7 @@ from app.domain.whatsapp import (
 from app.infra.db.admin import PostgresAdminRepository
 from app.infra.db.admin_login import PostgresAdminLoginRepository
 from app.infra.db.buyers import PostgresBuyerRepository
+from app.infra.db.checkin import PostgresCheckinRepository
 from app.infra.db.database import Database
 from app.infra.db.guests import PostgresGuestRepository
 from app.infra.db.migrator import MIGRATIONS_DIR, migrate
@@ -379,6 +381,27 @@ def _family(order_id: UUID) -> dict[str, Values]:
             "status": "sent",
             "error_detail": None,
         },
+        "checkin_pins": {
+            "id": uuid7(),
+            "created_at": _AT,
+            "expires_at": _AT + timedelta(hours=24),
+            "revoked_at": None,
+            "pin_hash": f"{order_id.hex}{order_id.hex}",
+            "label": "Equipe Recepção",
+            "created_by_email": "john@example.com",
+        },
+        "checkin_events": {
+            "event_id": uuid7(),
+            "family_id": family_id,
+            "member_id": member_id,
+            "occurred_at": _AT,
+            "synced_at": _AT,
+            "action": "check_in",
+            "exceptional_name": None,
+            "exceptional_notes": None,
+            "device_id": "tablet-entrada-1",
+            "operator_label": "Equipe Recepção",
+        },
         "orders": {
             "id": order_id,
             "idempotency_key": uuid7(),
@@ -609,6 +632,21 @@ _REFUSED: Final[dict[str, tuple[tuple[str, Values], ...]]] = {
         ("whatsapp_messages_status_check", {"status": "deleted"}),
         ("whatsapp_messages_error_detail_check", {"error_detail": "a" * 501}),
     ),
+    "checkin_pins": (
+        ("checkin_pins_pin_hash_check", {"pin_hash": "curto"}),
+        ("checkin_pins_label_check", {"label": ""}),
+        ("checkin_pins_created_by_email_check", {"created_by_email": "John@example.com"}),
+        ("checkin_pins_check", {"expires_at": _AT}),
+    ),
+    "checkin_events": (
+        ("checkin_events_action_check", {"action": "arrived"}),
+        ("checkin_events_exceptional_name_check", {"action": "exceptional_entry", "exceptional_name": ""}),
+        ("checkin_events_exceptional_notes_check", {"exceptional_notes": "a" * 301}),
+        ("checkin_events_device_id_check", {"device_id": ""}),
+        ("checkin_events_operator_label_check", {"operator_label": ""}),
+        ("checkin_events_exceptional_check", {"action": "exceptional_entry", "exceptional_name": None}),
+        ("checkin_events_exceptional_check", {"action": "check_in", "exceptional_name": "Convidado Extra"}),
+    ),
 }
 
 # O que muda na segunda gravação da mesma linha. O que continua igual é o que não pode se repetir.
@@ -622,6 +660,9 @@ _REPEATED: Final[tuple[tuple[str, str, Values], ...]] = (
     ("guest_members", "guest_members_one_head_per_family_key", {"id": _OTHER, "is_head": True}),
     ("whatsapp_messages", "whatsapp_messages_pkey", {"meta_message_id": "wamid.outro"}),
     ("whatsapp_messages", "whatsapp_messages_meta_message_id_key", {"id": _OTHER}),
+    ("checkin_pins", "checkin_pins_pkey", {"pin_hash": "b" * 64}),
+    ("checkin_pins", "checkin_pins_pin_hash_key", {"id": _OTHER}),
+    ("checkin_events", "checkin_events_pkey", {}),
     ("orders", "orders_pkey", {"idempotency_key": _OTHER}),
     ("orders", "orders_idempotency_key_key", {"id": _OTHER}),
     ("order_lines", "order_lines_pkey", {"item_id": "air-fryer"}),
@@ -712,6 +753,8 @@ _EXTRA_FKS: Final[tuple[tuple[str, str, Values], ...]] = (
     ("whatsapp_messages", "whatsapp_messages_family_id_fkey", {"round_id": None}),
     ("whatsapp_messages", "whatsapp_messages_member_id_fkey", {"member_id": _OTHER, "round_id": None}),
     ("whatsapp_messages", "whatsapp_messages_round_id_fkey", {"round_id": _OTHER}),
+    ("checkin_events", "checkin_events_family_id_fkey", {"member_id": None}),
+    ("checkin_events", "checkin_events_member_id_fkey", {"family_id": None}),
 )
 
 
@@ -804,6 +847,7 @@ def test_the_schema_accepts_what_the_site_writes(schema: Schema, table: str, cha
         ("whatsapp_messages_template_name_check", WhatsAppTemplate),
         ("whatsapp_messages_trigger_type_check", WhatsAppTriggerType),
         ("whatsapp_messages_status_check", WhatsAppMessageStatus),
+        ("checkin_events_action_check", CheckinAction),
     ],
 )
 def test_the_schema_and_the_domain_know_the_same_values(schema: Schema, constraint: str, known: type[StrEnum]) -> None:
@@ -945,6 +989,14 @@ _MONTHS_OF_ORDERS: Final = """
         CASE WHEN n <= 20 THEN id ELSE '01980000-0000-7000-8000-000000000001'::uuid END,
         at, at, 'convite_inicial', '219' || lpad(n::text, 8, '0'), 'manual_campaign', 'wamid.seed.' || n, 'sent'
     FROM seeds;
+    INSERT INTO checkin_pins (id, created_at, expires_at, pin_hash, label, created_by_email)
+    SELECT id, at, at + interval '1 day', encode(sha256(('pin_' || n)::bytea), 'hex'), 'Recepção ' || n,
+        'admin@example.com'
+    FROM seeds;
+    INSERT INTO checkin_events (event_id, family_id, member_id, occurred_at, synced_at, action, device_id,
+        operator_label)
+    SELECT id, id, id, at, at, 'check_in', 'tablet-' || (n % 5), 'Recepção'
+    FROM seeds;
     UPDATE buyers SET linked_family_id = id WHERE id IN (SELECT id FROM seeds WHERE n <= 100);
 """
 # O auto_explain manda para o cliente o plano de tudo o que a conexão executa, até do que uma chave estrangeira apaga.
@@ -1035,6 +1087,7 @@ def _busy_queries(database: Database) -> tuple[tuple[str, Callable[[], Awaitable
     buyers = PostgresBuyerRepository(database)
     guests = PostgresGuestRepository(database)
     whatsapp = PostgresWhatsAppRepository(database)
+    checkin = PostgresCheckinRepository(database)
     login_repo = PostgresAdminLoginRepository(database)
     due_soon = {"due_on_or_before": (now + timedelta(days=8)).date(), "now": now}
     old_cutoff = now - timedelta(days=165)
@@ -1141,6 +1194,28 @@ def _busy_queries(database: Database) -> tuple[tuple[str, Callable[[], Awaitable
         (
             "whatsapp_messages_round_id_idx",
             partial(_delete_round, database, UUID(int=6)),
+        ),
+        (
+            "checkin_pins_created_at_idx",
+            partial(checkin.list_pins, limit=50),
+        ),
+        (
+            "checkin_events_synced_at_idx",
+            partial(
+                checkin.sync_events,
+                (),
+                operator_label="Recepção",
+                since=now - timedelta(hours=24),
+                now=now,
+            ),
+        ),
+        (
+            "checkin_events_family_id_idx",
+            partial(guests.delete_family, GuestFamilyId(UUID(int=51))),
+        ),
+        (
+            "checkin_events_member_time_idx",
+            partial(guests.delete_member, GuestMemberId(UUID(int=48))),
         ),
     )
 

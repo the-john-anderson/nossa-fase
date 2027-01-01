@@ -5,6 +5,7 @@ import { type ApiError, toApiError } from '../../core/api/api-error';
 import { type AdminMe } from '../../core/api/models';
 import { Button, Chip } from '../../shared';
 import { AdminBuyers } from './admin-buyers';
+import { AdminCheckin } from './admin-checkin';
 import { AdminGuests } from './admin-guests';
 import { AdminLogin } from './admin-login';
 import { AdminModeration } from './admin-moderation';
@@ -23,11 +24,13 @@ const COUPLE_VIEWS = [
   { id: 'buyers', label: 'Compradores' },
   { id: 'guests', label: 'Convidados' },
   { id: 'whatsapp', label: 'WhatsApp' },
+  { id: 'checkin', label: 'Check-in' },
 ] as const;
 
 const PLANNER_VIEWS = [
   { id: 'guests', label: 'Convidados' },
   { id: 'whatsapp', label: 'WhatsApp' },
+  { id: 'checkin', label: 'Check-in' },
 ] as const;
 
 type ViewId = (typeof COUPLE_VIEWS)[number]['id'];
@@ -36,6 +39,7 @@ type ViewId = (typeof COUPLE_VIEWS)[number]['id'];
   selector: 'app-admin',
   imports: [
     AdminBuyers,
+    AdminCheckin,
     AdminGuests,
     AdminLogin,
     AdminModeration,
@@ -135,6 +139,9 @@ type ViewId = (typeof COUPLE_VIEWS)[number]['id'];
           }
           @case ('whatsapp') {
             <app-admin-whatsapp />
+          }
+          @case ('checkin') {
+            <app-admin-checkin />
           }
         }
       }

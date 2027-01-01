@@ -257,4 +257,24 @@ export const BROWSER_ROWS: readonly LegalRow[] = [
     note: 'Armazenamento da aba (sessionStorage)',
     cells: [['Lembra que você já passou pela tela inicial.'], ['Até você fechar a aba.']],
   },
+  {
+    title: 'nossafase_checkin_session',
+    note: 'Cookie',
+    cells: [
+      [
+        'Mantém a sessão da equipe de recepção na tela /checkin depois da digitação do PIN temporário. Só é enviado para as rotas de check-in.',
+      ],
+      ['Até 24 horas ou até o PIN ser revogado no painel.'],
+    ],
+  },
+  {
+    title: 'nossafase.checkin',
+    note: 'Banco local do navegador (IndexedDB)',
+    cells: [
+      [
+        'Guarda a cópia offline da lista de convidados e a fila local de chegadas apenas nos aparelhos da recepção que abrem /checkin.',
+      ],
+      ['Até a equipe sair da tela de check-in ou limpar os dados do navegador.'],
+    ],
+  },
 ];

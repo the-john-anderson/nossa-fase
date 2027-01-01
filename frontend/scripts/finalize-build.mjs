@@ -1,7 +1,9 @@
 // Passo final do build estático: grava a URL pública nas metatags Open Graph (o WhatsApp exige URL absoluta),
 // anuncia no HTML o código da página inicial, confere os arquivos que o nginx espera e se as páginas legais
 // dizem a verdade sobre este build.
+// Por último, atualiza no manifesto do service worker o hash do HTML trocado aqui.
 // As variáveis de ambiente estão descritas em site-config.mjs.
+import { createHash } from 'node:crypto';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
@@ -106,4 +108,16 @@ if (siteUrl === SITE_URL_PLACEHOLDER) {
     await writeFile(outDir + file, html.replaceAll(SITE_URL_PLACEHOLDER, siteUrl));
   }
 }
+// O `ng build` anota no ngsw.json o SHA-1 de cada arquivo antes das trocas acima. Com o hash antigo, o service worker
+// recusaria a versão inteira e /checkin não abriria sem internet.
+const ngsw = JSON.parse(await readFile(outDir + 'ngsw.json', 'utf8'));
+if (!Object.hasOwn(ngsw.hashTable, `/${CSR_FALLBACK}`)) {
+  throw new Error(`/${CSR_FALLBACK} não está no ngsw.json: /checkin não abriria sem internet.`);
+}
+for (const url of Object.keys(ngsw.hashTable).filter((name) => name.endsWith('.html'))) {
+  ngsw.hashTable[url] = createHash('sha1')
+    .update(await readFile(outDir + url.slice(1)))
+    .digest('hex');
+}
+await writeFile(outDir + 'ngsw.json', JSON.stringify(ngsw, null, 2));
 console.log(`Build final: ${siteUrl} | fallback CSR: ${CSR_FALLBACK}`);

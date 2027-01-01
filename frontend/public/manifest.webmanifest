@@ -1,0 +1,18 @@
+{
+  "name": "Nossa Fase — Recepção",
+  "short_name": "Recepção",
+  "description": "Check-in offline por QR Code na entrada da festa.",
+  "start_url": "/checkin",
+  "scope": "/checkin",
+  "display": "standalone",
+  "theme_color": "#1c1838",
+  "background_color": "#120f24",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

@@ -1,0 +1,152 @@
+.ck-section {
+  display: grid;
+  gap: 1.5rem;
+}
+
+.ck-card {
+  min-width: 0;
+  padding: 1.25rem;
+  border: 2px solid var(--md-outline-variant);
+  border-radius: var(--shape-md);
+  background: var(--md-surface-container-low);
+}
+
+.ck-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  margin-bottom: 1rem;
+}
+
+.ck-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.ck-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
+  gap: 1rem;
+}
+
+.ck-metric {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.875rem 1rem;
+  border: 1px solid var(--md-outline-variant);
+  border-radius: var(--shape-sm);
+  background: var(--md-surface);
+}
+
+.ck-metric-label,
+.ck-metric-sub {
+  font-size: var(--text-caption);
+  color: var(--md-on-surface-variant);
+}
+
+.ck-metric-value {
+  font-size: 1.5rem;
+  line-height: 1.2;
+}
+
+.ck-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.75rem;
+  align-items: end;
+}
+
+.ck-field {
+  display: grid;
+  gap: 0.375rem;
+  min-width: 0;
+  font-size: var(--text-caption);
+  font-weight: 700;
+}
+
+.ck-field input {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0.625rem 0.75rem;
+  border: 2px solid var(--md-outline);
+  border-radius: var(--shape-sm);
+  background: var(--md-surface);
+  color: var(--md-on-surface);
+  font: inherit;
+}
+
+.ck-issued {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 1rem;
+  padding: 1rem;
+  border: 2px solid var(--md-primary);
+  border-radius: var(--shape-sm);
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}
+
+.ck-pin-code {
+  margin: 0.25rem 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 1.75rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.ck-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.ck-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-body-sm);
+}
+
+.ck-table th,
+.ck-table td {
+  padding: 0.625rem 0.75rem;
+  border-bottom: 1px solid var(--md-outline-variant);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.ck-table th {
+  font-size: var(--text-caption);
+  color: var(--md-on-surface-variant);
+  white-space: nowrap;
+}
+
+.ck-badge {
+  display: inline-block;
+  padding: 0.125rem 0.5rem;
+  border-radius: var(--shape-chip);
+  font-size: var(--text-caption);
+  font-weight: 700;
+  background: var(--md-surface-container-high);
+}
+
+.ck-badge[data-status='active'] {
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}
+
+.ck-badge[data-status='revoked'] {
+  background: var(--md-error-container);
+  color: var(--md-on-error-container);
+}
+
+@media (max-width: 520px) {
+  .ck-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

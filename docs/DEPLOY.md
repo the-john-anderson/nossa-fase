@@ -307,6 +307,7 @@ da atualização: vocês fariam dois logins, e a cerimonialista, que não está 
    | --- | --- | --- |
    | API nunca | URI Path *starts with* `/api` | **Bypass cache** |
    | Admin nunca | URI Path *starts with* `/admin` | **Bypass cache** |
+   | Check-in nunca | URI Path *starts with* `/checkin` | **Bypass cache** |
    | Mídia | URI Path *starts with* `/assets/` | **Eligible for cache**, respeitando o TTL da origem |
 
    Nunca use "Cache Everything" no site todo: pedidos de um convidado poderiam aparecer para outro.

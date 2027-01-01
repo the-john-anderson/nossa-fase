@@ -415,5 +415,6 @@ export interface RefundRequest {
   readonly comment: string | null;
 }
 
+export * from './checkin-models';
 export * from './guest-models';
 export * from './whatsapp-models';

@@ -16,6 +16,7 @@ from app.application.admin import AdminService
 from app.application.admin_login import DEV_ADMIN_IDENTITY, AdminLoginService
 from app.application.buyers import BuyerService
 from app.application.card_capture import CardCaptureWorker, CardQueue
+from app.application.checkin import CheckinService
 from app.application.checkout import CardControls, CheckoutService, OrderLimits
 from app.application.code_recovery import CodeRecovery
 from app.application.email_worker import EmailOutboxWorker
@@ -35,6 +36,7 @@ from app.infra.catalog import load_catalog
 from app.infra.db.admin import PostgresAdminRepository
 from app.infra.db.admin_login import PostgresAdminLoginRepository
 from app.infra.db.buyers import PostgresBuyerRepository
+from app.infra.db.checkin import PostgresCheckinRepository
 from app.infra.db.database import Database
 from app.infra.db.guests import PostgresGuestRepository
 from app.infra.db.mural import PostgresMuralRepository
@@ -220,6 +222,7 @@ def build_services(settings: Settings) -> Services:
             on_decline_notices=whatsapp.request_decline_alert,
         ),
         whatsapp=whatsapp,
+        checkin=CheckinService(repository=PostgresCheckinRepository(database), secret=settings.idempotency_secret),
         parse_webhook=parse_webhook,
         parse_whatsapp_webhook=parse_meta_webhook,
         resolve_client_ip=_build_ip_resolver(settings),

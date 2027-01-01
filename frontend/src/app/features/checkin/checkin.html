@@ -1,0 +1,513 @@
+<div class="page checkin-page py-8 sm:py-10" data-testid="checkin-page">
+  <header class="checkin-header">
+    <div>
+      <h1 class="text-headline">Recepção e Check-in</h1>
+      <p class="mt-1 text-on-surface-variant">
+        Leitura de QR Code, busca rápida e registro de chegadas com suporte offline.
+      </p>
+    </div>
+    <div class="checkin-status-bar">
+      <span
+        class="status-pill"
+        [attr.data-state]="isOnline() ? 'online' : 'offline'"
+        data-testid="checkin-connection-status"
+      >
+        {{ isOnline() ? 'Online' : 'Offline' }}
+      </span>
+      @if (snapshot(); as snap) {
+        <span class="operator-pill" data-testid="checkin-operator">{{ snap.operator_label }}</span>
+        <button
+          pmButton
+          type="button"
+          variant="outlined"
+          [loading]="leaving()"
+          data-testid="checkin-logout"
+          (click)="logout()"
+        >
+          Sair
+        </button>
+      }
+    </div>
+  </header>
+
+  @if (initializing()) {
+    <p class="mt-6" role="status">Carregando dados da recepção...</p>
+  } @else if (!snapshot() || sessionExpired()) {
+    <section class="checkin-card auth-card" aria-labelledby="checkin-auth-title">
+      <h2 id="checkin-auth-title" class="text-title">Entrar com PIN temporário</h2>
+      <p class="text-body-sm mt-1 text-on-surface-variant">
+        Digite o PIN de 8 dígitos gerado pelos noivos ou pela cerimonialista no painel. Este acesso
+        vale por 24 horas e abre apenas a recepção.
+      </p>
+
+      <form class="pin-form mt-4" (submit)="submitPin($event)" data-testid="checkin-pin-form">
+        <label class="checkin-field" for="checkin-pin-input">
+          PIN da recepção
+          <input
+            id="checkin-pin-input"
+            type="text"
+            inputmode="numeric"
+            autocomplete="one-time-code"
+            placeholder="0000-0000"
+            maxlength="12"
+            [value]="pinInput()"
+            (input)="onPinInput($event)"
+            data-testid="checkin-pin-input"
+          />
+        </label>
+
+        @if (authError(); as error) {
+          <p class="error-box" role="alert" data-testid="checkin-auth-error">{{ error }}</p>
+        }
+
+        <div class="checkin-actions">
+          <button
+            pmButton
+            type="submit"
+            [loading]="authenticating()"
+            data-testid="checkin-pin-submit"
+          >
+            Entrar e baixar lista offline
+          </button>
+        </div>
+      </form>
+    </section>
+  }
+
+  @if (viewState(); as state) {
+    <section class="summary-grid" aria-label="Resumo da recepção">
+      <div class="summary-tile">
+        <span class="summary-label">Presentes na festa</span>
+        <strong class="summary-value" data-testid="checkin-count-present">
+          {{ state.checkedInCount }}
+        </strong>
+        <span class="summary-sub">
+          de {{ state.expectedConfirmedCount }} confirmados ({{ state.totalInvitedCount }}
+          convidados)
+        </span>
+      </div>
+      <div class="summary-tile">
+        <span class="summary-label">Entradas excepcionais</span>
+        <strong class="summary-value" data-testid="checkin-count-exceptional">
+          {{ state.exceptionalEntries.length }}
+        </strong>
+        <span class="summary-sub">fora da lista ou recusados liberados</span>
+      </div>
+      <div class="summary-tile">
+        <span class="summary-label">Fila de sincronização</span>
+        <strong class="summary-value" data-testid="checkin-pending-count">
+          {{ pendingCount() }}
+        </strong>
+        <span class="summary-sub">
+          @if (lastSyncAt(); as synced) {
+            Última sync: {{ synced | fullDate }}
+          } @else {
+            Aguardando primeira sincronização
+          }
+        </span>
+      </div>
+    </section>
+
+    <div class="toolbar-actions">
+      <button
+        pmButton
+        type="button"
+        variant="outlined"
+        [loading]="syncing()"
+        [disabled]="!isOnline()"
+        data-testid="checkin-sync-now"
+        (click)="syncNow(false)"
+      >
+        Sincronizar agora
+      </button>
+      <button
+        pmButton
+        type="button"
+        variant="outlined"
+        [loading]="refreshing()"
+        [disabled]="!isOnline()"
+        data-testid="checkin-refresh-list"
+        (click)="refreshSnapshot()"
+      >
+        Atualizar lista
+      </button>
+      <button
+        pmButton
+        type="button"
+        data-testid="checkin-open-exceptional"
+        (click)="openExceptionalDialog(searchQuery())"
+      >
+        Registrar entrada excepcional
+      </button>
+    </div>
+
+    @if (syncError(); as err) {
+      <p class="error-box" role="alert" data-testid="checkin-sync-error">{{ err }}</p>
+    } @else if (syncStalled() && pendingCount() > 0) {
+      <p class="warning-banner" role="status" data-testid="checkin-sync-stalled">
+        Não foi possível enviar a fila agora. As marcações seguem salvas neste aparelho e uma nova
+        tentativa acontece sozinha em instantes.
+      </p>
+    }
+
+    <div class="checkin-workspace">
+      <section class="checkin-card" aria-labelledby="scanner-title">
+        <div class="card-head">
+          <div>
+            <h2 id="scanner-title" class="text-title">Leitor de QR Code</h2>
+            <p class="text-body-sm text-on-surface-variant">
+              Aponte a câmera para o QR Code do convite ou digite o código de 8 caracteres.
+            </p>
+          </div>
+          <button
+            pmButton
+            type="button"
+            variant="outlined"
+            data-testid="checkin-toggle-camera"
+            (click)="toggleCamera()"
+          >
+            {{ cameraOpen() ? 'Fechar câmera' : 'Abrir câmera' }}
+          </button>
+        </div>
+
+        @if (cameraOpen()) {
+          <div class="camera-box">
+            <video #scannerVideo class="camera-video" playsinline muted></video>
+            @if (cameraEngine(); as engine) {
+              <span class="camera-caption">
+                Leitor ativo ({{ engine === 'barcode-detector' ? 'nativo' : 'fallback jsQR' }})
+              </span>
+            }
+          </div>
+        }
+
+        @if (cameraError(); as err) {
+          <p class="error-box mt-3" role="alert">{{ err }}</p>
+        }
+
+        <form
+          class="manual-code-form mt-4"
+          (submit)="submitManualCode($event)"
+          data-testid="checkin-manual-code-form"
+        >
+          <label class="checkin-field" for="checkin-manual-code">
+            Código do convite ou conteúdo do QR Code
+            <input
+              id="checkin-manual-code"
+              type="text"
+              placeholder="Ex.: ABCD2345 ou NF1:..."
+              [value]="manualCode()"
+              (input)="onManualCodeInput($event)"
+              data-testid="checkin-manual-code-input"
+            />
+          </label>
+          <button pmButton type="submit" variant="outlined" data-testid="checkin-manual-code-btn">
+            Localizar
+          </button>
+        </form>
+
+        @if (qrNotFoundMessage(); as alertText) {
+          <div class="warning-banner mt-4" role="alert" data-testid="checkin-not-found-alert">
+            <p>{{ alertText }}</p>
+            <button pmButton type="button" variant="outlined" (click)="openExceptionalDialog()">
+              Registrar entrada excepcional
+            </button>
+          </div>
+        }
+      </section>
+
+      @if (selectedFamily(); as family) {
+        <section
+          class="checkin-card family-focus-card"
+          aria-labelledby="selected-family-title"
+          data-testid="checkin-selected-family"
+        >
+          <div class="card-head">
+            <div>
+              <h2 id="selected-family-title" class="text-title">{{ family.label }}</h2>
+              <p class="text-body-sm text-on-surface-variant">
+                Código {{ family.invite_code }} · {{ family.group_name }}
+                @if (family.list_status === 'waitlist') {
+                  · <strong>Lista de espera</strong>
+                }
+              </p>
+            </div>
+            <button pmButton type="button" variant="outlined" (click)="clearSelection()">
+              Fechar cartão
+            </button>
+          </div>
+
+          @if (family.list_status === 'waitlist') {
+            <div class="warning-banner mb-4" role="alert">
+              <p>
+                Esta família ainda está na <strong>lista de espera</strong>. Confirme com a
+                cerimonialista antes de liberar ou registre uma entrada excepcional.
+              </p>
+            </div>
+          }
+
+          <ul class="member-list">
+            @for (member of family.members; track member.id) {
+              <li
+                class="member-row"
+                [attr.data-checked-in]="member.checked_in ? 'true' : 'false'"
+                [attr.data-rsvp]="member.rsvp_status"
+                [attr.data-testid]="'checkin-member-' + member.id"
+              >
+                <div class="member-info">
+                  <strong>{{ member.full_name }}</strong>
+                  <div class="member-meta">
+                    <span>{{ ageLabel(member.age_bracket) }}</span>
+                    <span class="rsvp-badge" [attr.data-rsvp]="member.rsvp_status">
+                      {{ rsvpLabel(member.rsvp_status) }}
+                    </span>
+                    @if (member.phone) {
+                      <span>{{ formatPhone(member.phone) }}</span>
+                    }
+                    @if (member.dietary_restrictions) {
+                      <span class="dietary-badge">
+                        Restrição: {{ member.dietary_restrictions }}
+                      </span>
+                    }
+                  </div>
+                  @if (member.rsvp_status === 'declined') {
+                    <p class="declined-note">
+                      Este convidado havia recusado presença. Confirme com a cerimonialista ou
+                      registre como entrada excepcional.
+                    </p>
+                  }
+                </div>
+
+                <label class="checkin-toggle">
+                  <input
+                    type="checkbox"
+                    [checked]="member.checked_in"
+                    (change)="toggleMember(family, member)"
+                    [attr.aria-label]="
+                      (member.checked_in ? 'Desfazer check-in de ' : 'Confirmar chegada de ') +
+                      member.full_name
+                    "
+                    [attr.data-testid]="'checkin-toggle-' + member.id"
+                  />
+                  <span>{{ member.checked_in ? 'Presente' : 'Marcar chegada' }}</span>
+                </label>
+              </li>
+            }
+          </ul>
+        </section>
+      }
+    </div>
+
+    <section class="checkin-card mt-6" aria-labelledby="search-list-title">
+      <div class="card-head">
+        <div>
+          <h2 id="search-list-title" class="text-title">Busca manual offline</h2>
+          <p class="text-body-sm text-on-surface-variant">
+            Pesquise por nome do convidado, família, grupo, telefone ou código do convite.
+          </p>
+        </div>
+      </div>
+
+      <label class="checkin-field" for="checkin-search-input">
+        Buscar convidado
+        <input
+          id="checkin-search-input"
+          type="search"
+          placeholder="Digite nome, telefone ou código..."
+          [value]="searchQuery()"
+          (input)="onSearchInput($event)"
+          data-testid="checkin-search-input"
+        />
+      </label>
+
+      @if (filteredFamilies().length === 0) {
+        <div class="warning-banner mt-4" role="status" data-testid="checkin-search-empty">
+          <p>Nenhum convidado encontrado para "{{ searchQuery() }}".</p>
+          <button
+            pmButton
+            type="button"
+            variant="outlined"
+            (click)="openExceptionalDialog(searchQuery())"
+          >
+            Registrar "{{ searchQuery() || 'convidado' }}" como entrada excepcional
+          </button>
+        </div>
+      } @else {
+        <div class="family-results mt-4" data-testid="checkin-family-list">
+          @for (family of filteredFamilies(); track family.id) {
+            <article class="family-item">
+              <div class="family-item-head">
+                <div>
+                  <h3 class="family-item-title">{{ family.label }}</h3>
+                  <p class="text-caption text-on-surface-variant">
+                    {{ family.invite_code }} · {{ family.group_name }}
+                    @if (family.list_status === 'waitlist') {
+                      · <strong>Lista de espera</strong>
+                    }
+                  </p>
+                </div>
+                <button
+                  pmButton
+                  type="button"
+                  variant="outlined"
+                  (click)="selectFamily(family.id)"
+                  [attr.data-testid]="'checkin-open-family-' + family.invite_code"
+                >
+                  Abrir cartão
+                </button>
+              </div>
+              <ul class="member-list compact">
+                @for (member of family.members; track member.id) {
+                  <li
+                    class="member-row"
+                    [attr.data-checked-in]="member.checked_in ? 'true' : 'false'"
+                    [attr.data-rsvp]="member.rsvp_status"
+                  >
+                    <div class="member-info">
+                      <strong>{{ member.full_name }}</strong>
+                      <div class="member-meta">
+                        <span>{{ ageLabel(member.age_bracket) }}</span>
+                        <span class="rsvp-badge" [attr.data-rsvp]="member.rsvp_status">
+                          {{ rsvpLabel(member.rsvp_status) }}
+                        </span>
+                        @if (member.phone) {
+                          <span>{{ formatPhone(member.phone) }}</span>
+                        }
+                      </div>
+                    </div>
+                    <label class="checkin-toggle">
+                      <input
+                        type="checkbox"
+                        [checked]="member.checked_in"
+                        (change)="toggleMember(family, member)"
+                        [attr.aria-label]="
+                          (member.checked_in ? 'Desfazer check-in de ' : 'Confirmar chegada de ') +
+                          member.full_name
+                        "
+                        [attr.data-testid]="'checkin-list-toggle-' + member.id"
+                      />
+                      <span>{{ member.checked_in ? 'Presente' : 'Chegou' }}</span>
+                    </label>
+                  </li>
+                }
+              </ul>
+            </article>
+          }
+        </div>
+      }
+    </section>
+
+    @if (state.exceptionalEntries.length > 0) {
+      <section
+        class="checkin-card mt-6"
+        aria-labelledby="exceptional-list-title"
+        data-testid="checkin-exceptional-list"
+      >
+        <h2 id="exceptional-list-title" class="text-title">Entradas excepcionais registradas</h2>
+        <ul class="exceptional-list mt-3">
+          @for (entry of state.exceptionalEntries; track entry.event_id) {
+            <li class="exceptional-row">
+              <div>
+                <strong>{{ entry.exceptional_name }}</strong>
+                @if (entry.exceptional_notes) {
+                  <p class="text-body-sm text-on-surface-variant">{{ entry.exceptional_notes }}</p>
+                }
+              </div>
+              <span class="text-caption text-on-surface-variant">
+                {{ entry.occurred_at | fullDate }}
+              </span>
+            </li>
+          }
+        </ul>
+      </section>
+    }
+  }
+</div>
+
+<pm-dialog
+  [(open)]="exceptionalOpen"
+  heading="Registrar entrada excepcional"
+  (closed)="closeExceptionalDialog()"
+>
+  <form
+    class="pin-form"
+    (submit)="submitExceptional($event)"
+    data-testid="checkin-exceptional-form"
+  >
+    <p class="text-body-sm text-on-surface-variant">
+      Use esta opção para convidados fora da lista ou que haviam recusado presença e foram
+      autorizados na porta, para fechar a contagem real do buffet.
+    </p>
+    <label class="checkin-field" for="exceptional-name-input">
+      Nome completo
+      <input
+        id="exceptional-name-input"
+        type="text"
+        maxlength="120"
+        required
+        [value]="exceptionalName()"
+        (input)="onExceptionalNameInput($event)"
+        data-testid="exceptional-name-input"
+      />
+    </label>
+    <label class="checkin-field" for="exceptional-notes-input">
+      Observação (opcional)
+      <textarea
+        id="exceptional-notes-input"
+        rows="3"
+        maxlength="300"
+        placeholder="Ex.: Autorizado pela cerimonialista, acompanhou a família..."
+        [value]="exceptionalNotes()"
+        (input)="onExceptionalNotesInput($event)"
+        data-testid="exceptional-notes-input"
+      ></textarea>
+    </label>
+    @if (exceptionalError(); as err) {
+      <p class="error-box" role="alert">{{ err }}</p>
+    }
+    <div class="checkin-actions">
+      <button pmButton type="submit" data-testid="exceptional-submit">
+        Confirmar entrada excepcional
+      </button>
+      <button pmButton type="button" variant="outlined" (click)="closeExceptionalDialog()">
+        Cancelar
+      </button>
+    </div>
+  </form>
+</pm-dialog>
+
+<pm-dialog
+  [(open)]="leaveConfirmOpen"
+  heading="Sair e apagar a fila?"
+  describedBy="checkin-leave-text"
+>
+  <p id="checkin-leave-text" data-testid="checkin-leave-text">
+    @if (pendingCount() === 1) {
+      1 registro ainda não foi enviado. Se você sair agora, ele será apagado deste aparelho e não
+      poderá ser recuperado.
+    } @else {
+      {{ pendingCount() }} registros ainda não foram enviados. Se você sair agora, eles serão
+      apagados deste aparelho e não poderão ser recuperados.
+    }
+  </p>
+  <button
+    pmDialogActions
+    pmButton
+    type="button"
+    variant="outlined"
+    data-testid="checkin-leave-cancel"
+    (click)="leaveConfirmOpen.set(false)"
+  >
+    Continuar na recepção
+  </button>
+  <button
+    pmDialogActions
+    pmButton
+    type="button"
+    variant="danger"
+    data-testid="checkin-leave-confirm"
+    (click)="confirmLeave()"
+  >
+    Sair e apagar
+  </button>
+</pm-dialog>

@@ -20,7 +20,7 @@
             "tsConfig": "tsconfig.app.json",
             "assets": [{ "glob": "**/*", "input": "public" }],
             "styles": ["src/styles.css"],
-            "allowedCommonJsDependencies": ["automation-events"],
+            "allowedCommonJsDependencies": ["automation-events", "jsqr"],
             "define": {
               "LEGAL_CONTROLLER_NAME": "'John Anderson Ferreira Pereira'",
               "LEGAL_CONTROLLER_DOCUMENT": "''",
@@ -35,6 +35,7 @@
                 { "type": "anyComponentStyle", "maximumWarning": "8kB", "maximumError": "12kB" }
               ],
               "outputHashing": "all",
+              "serviceWorker": "ngsw-config.json",
               "optimization": {
                 "scripts": true,
                 "styles": { "minify": true, "inlineCritical": false },

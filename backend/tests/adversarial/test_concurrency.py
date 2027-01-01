@@ -392,6 +392,7 @@ async def test_two_copies_of_the_site_starting_together_migrate_once(postgres: P
             {"version": 2},
             {"version": 3},
             {"version": 4},
+            {"version": 5},
         ]
         for database in databases:
             await database.close()
