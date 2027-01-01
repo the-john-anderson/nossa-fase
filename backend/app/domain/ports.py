@@ -4,11 +4,16 @@ from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
     from contextlib import AbstractAsyncContextManager
-    from datetime import date, datetime
+    from datetime import date, datetime, timedelta
     from uuid import UUID
 
     from app.domain.models import (
+        AdminIdentity,
         AdminMuralEntry,
+        Buyer,
+        BuyerCursor,
+        BuyerId,
+        BuyerStatusFilter,
         Charge,
         ChargeState,
         DueRefund,
@@ -17,6 +22,8 @@ if TYPE_CHECKING:
         InstallmentStatus,
         MuralEntry,
         MuralEntryId,
+        NewAdminSession,
+        NewLoginCode,
         NewOrder,
         Order,
         OrderId,
@@ -33,6 +40,7 @@ if TYPE_CHECKING:
         Reservation,
         SalesSummary,
         UnconfirmedOrder,
+        UpdateBuyer,
     )
 
 
@@ -341,3 +349,44 @@ class EmailComposer(Protocol):
     def compose(self, email: OutboxEmail, order: Order) -> EmailMessage | None:
         """Monta o e-mail na hora do envio; `None` quando não há para quem mandar."""
         ...
+
+
+class LoginCodeComposer(Protocol):
+    def compose_login_code(self, challenge: UUID, email: str, code: str, *, valid_for: timedelta) -> EmailMessage:
+        """Monta o e-mail com o código de seis dígitos para entrar no painel."""
+        ...
+
+
+class AdminLoginRepository(Protocol):
+    async def recent_activity(self, email: str, *, codes_since: datetime, failures_since: datetime) -> tuple[int, int]:
+        """Quantos códigos saíram e quantas tentativas erradas houve nas janelas de proteção."""
+        ...
+
+    async def save_code(self, code: NewLoginCode) -> None: ...
+
+    async def exchange_code(
+        self, challenge: UUID, *, code_hash: str, session: NewAdminSession, max_attempts: int
+    ) -> bool:
+        """Confere o código sob trava, conta a tentativa antes e, se bater, consome o código e abre a sessão."""
+        ...
+
+    async def find_session(self, token_hash: str, *, now: datetime) -> AdminIdentity | None: ...
+
+    async def revoke_session(self, token_hash: str, *, at: datetime) -> None: ...
+
+    async def forget_old(self, *, codes_before: datetime, sessions_before: datetime) -> None: ...
+
+
+class BuyerRepository(Protocol):
+    async def list_buyers(
+        self,
+        *,
+        before: BuyerCursor | None,
+        limit: int,
+        query: str | None,
+        status: BuyerStatusFilter | None,
+    ) -> tuple[Buyer, ...]: ...
+
+    async def update_buyer(self, buyer_id: BuyerId, changes: UpdateBuyer, *, at: datetime) -> Buyer | None: ...
+
+    async def delete_buyer(self, buyer_id: BuyerId) -> bool: ...

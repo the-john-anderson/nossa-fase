@@ -1,124 +1,164 @@
-from typing import Final
+"""Autenticação OTP do painel, envio em fila, controle de rajadas, limpeza de vencidos e modo dev."""
 
-import httpx
+import asyncio
+import re
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Final
+from uuid import uuid4
+
 import pytest
+import time_machine
+from pydantic import SecretStr
 
-from app.domain.errors import ForbiddenError, UnauthorizedError
-from app.infra.security.admin_auth import DEV_ADMIN_EMAIL, CloudflareAccessAuthenticator, authenticate_dev_admin
-from tests.access_tokens import (
-    AUDIENCE,
-    BAD_CLAIMS,
-    EMAIL,
-    KEY,
-    OTHER_KEY,
-    TEAM,
-    Jwk,
-    access_token,
-    certs,
-    forged_tokens,
-    public_jwk,
-)
-from tests.fake_clock import FakeClock
-from tests.fake_http import FakeHttp, Reply, reply
+from app.application.admin_login import DEV_ADMIN_IDENTITY, AdminLoginService
+from app.domain.errors import EmailDeliveryError, StorageError, UnauthorizedError
+from app.domain.models import AdminRole, EmailMessage
+from app.infra.db.admin_login import PostgresAdminLoginRepository
+from app.infra.email.composer import ThemedEmailComposer
+from tests.conftest import ADMIN_COOKIE, ADMIN_EMAIL, PLANNER_EMAIL, World
+
+if TYPE_CHECKING:
+    import httpx
+
+    from app.infra.db.database import Database
 
 pytestmark = pytest.mark.anyio
 
-CERTS: Final = "GET /cdn-cgi/access/certs"
+_OTP_CODE: Final = re.compile(r"\b(\d{6})\b")
 
 
-def _access(
-    *replies: Reply, allowed: tuple[str, ...] = (), clock: FakeClock | None = None
-) -> tuple[CloudflareAccessAuthenticator, FakeHttp]:
-    api = FakeHttp({CERTS: list(replies or [certs(public_jwk(KEY, "k1"))])})
-    access = CloudflareAccessAuthenticator(
-        client=api.client(), team_domain=TEAM, audience=AUDIENCE, allowed_emails=allowed, clock=clock or FakeClock()
+def _extract_code(message: EmailMessage) -> str:
+    match = _OTP_CODE.search(message.text)
+    assert match is not None
+    return match.group(1)
+
+
+def _service(
+    database: Database,
+    *,
+    sent: list[EmailMessage],
+    fail: list[EmailDeliveryError] | None = None,
+    always_dev: bool = False,
+) -> AdminLoginService:
+    failures = list(fail or ())
+
+    class _Mail:
+        async def send(self, message: EmailMessage) -> None:
+            if failures:
+                raise failures.pop(0)
+            sent.append(message)
+
+    return AdminLoginService(
+        repository=PostgresAdminLoginRepository(database),
+        composer=ThemedEmailComposer(couple_emails=(ADMIN_EMAIL,)),
+        emails=_Mail(),
+        roles={ADMIN_EMAIL: AdminRole.COUPLE, PLANNER_EMAIL: AdminRole.PLANNER},
+        secret=SecretStr("segredo-de-teste-do-otp"),
+        always=DEV_ADMIN_IDENTITY if always_dev else None,
     )
-    return access, api
 
 
-async def test_valid_token_gives_the_email_and_keys_are_cached() -> None:
-    access, api = _access()
-    for _ in range(3):
-        assert await access.authenticate(access_token()) == EMAIL
-    (request,) = api.requests
-    assert str(request.url) == f"{TEAM}/cdn-cgi/access/certs"
+async def test_request_verify_authenticate_and_logout_lifecycle(database: Database) -> None:
+    sent: list[EmailMessage] = []
+    service = _service(database, sent=sent)
+    challenge = uuid4()
+    await service.send_code(challenge, ADMIN_EMAIL)
+    (message,) = sent
+    assert message.to == (ADMIN_EMAIL,)
+    code = _extract_code(message)
 
+    identity, token = await service.verify(challenge, ADMIN_EMAIL.upper(), code)
+    assert (identity.email, identity.role) == (ADMIN_EMAIL, AdminRole.COUPLE)
+    assert await service.authenticate(token) == identity
 
-@pytest.mark.parametrize("name", sorted(BAD_CLAIMS))
-async def test_bad_claims_are_refused(name: str) -> None:
-    access, _ = _access()
+    await service.logout(token)
     with pytest.raises(UnauthorizedError):
-        _ = await access.authenticate(access_token(claims=BAD_CLAIMS[name]))
+        _ = await service.authenticate(token)
 
 
-@pytest.mark.parametrize("name", sorted(forged_tokens()))
-async def test_forged_tokens_are_refused(name: str) -> None:
-    access, _ = _access()
-    with pytest.raises(UnauthorizedError):
-        _ = await access.authenticate(forged_tokens()[name])
+async def test_dev_mode_authenticates_without_cookie_but_respects_real_session(database: Database) -> None:
+    sent: list[EmailMessage] = []
+    service = _service(database, sent=sent, always_dev=True)
+    assert await service.authenticate(None) == DEV_ADMIN_IDENTITY
+    assert await service.authenticate("invalido") == DEV_ADMIN_IDENTITY
+
+    challenge = uuid4()
+    await service.send_code(challenge, PLANNER_EMAIL)
+    identity, token = await service.verify(challenge, PLANNER_EMAIL, _extract_code(sent[0]))
+    assert identity.role is AdminRole.PLANNER
+    assert await service.authenticate(token) == identity
 
 
-async def test_missing_token_never_asks_for_keys() -> None:
-    access, api = _access()
-    with pytest.raises(UnauthorizedError):
-        _ = await access.authenticate(None)
-    assert api.requests == []
+async def test_per_email_throttling_caps_codes_in_ten_minutes(
+    database: Database, caplog: pytest.LogCaptureFixture
+) -> None:
+    sent: list[EmailMessage] = []
+    service = _service(database, sent=sent)
+    for _ in range(7):
+        await service.send_code(uuid4(), ADMIN_EMAIL)
+    assert len(sent) == 5
+    assert "admin_login_throttled" in caplog.text
 
 
-async def test_optional_email_list() -> None:
-    access, _ = _access(allowed=("LAILA@example.com",))
-    assert await access.authenticate(access_token()) == EMAIL
-    with pytest.raises(ForbiddenError):
-        _ = await access.authenticate(access_token(claims={"email": "penetra@example.com"}))
+async def test_email_delivery_retries_and_stops_on_permanent_error(
+    database: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("app.application.admin_login._SEND_PAUSE_SECONDS", 0.0)
+    sent: list[EmailMessage] = []
+    transient = _service(database, sent=sent, fail=[EmailDeliveryError("http_503", retryable=True)])
+    await transient.send_code(uuid4(), ADMIN_EMAIL)
+    assert len(sent) == 1
+
+    sent.clear()
+    permanent = _service(database, sent=sent, fail=[EmailDeliveryError("http_422", retryable=False)])
+    await permanent.send_code(uuid4(), ADMIN_EMAIL)
+    assert sent == []
 
 
-async def test_key_rotation_is_picked_up_but_refreshes_are_rare() -> None:
-    clock = FakeClock()
-    rotated = certs(public_jwk(KEY, "k1"), public_jwk(OTHER_KEY, "k2"))
-    access, api = _access(certs(public_jwk(KEY, "k1")), rotated, clock=clock)
-    assert await access.authenticate(access_token()) == EMAIL
-    for _ in range(5):
+async def test_queue_full_and_background_runner_survive_errors(
+    database: Database, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    sent: list[EmailMessage] = []
+    service = _service(database, sent=sent)
+    for _ in range(105):
+        _ = service.request_code("desconhecido@example.com")
+    assert "admin_login_queue_full" in caplog.text
+
+    calls: asyncio.Queue[None] = asyncio.Queue()
+
+    async def broken(_challenge: object, _email: str) -> None:
+        await calls.put(None)
+        raise StorageError
+
+    fresh = _service(database, sent=[])
+    monkeypatch.setattr(fresh, "send_code", broken)
+    _ = fresh.request_code(ADMIN_EMAIL)
+    task = asyncio.create_task(fresh.run())
+    async with asyncio.timeout(5):
+        await calls.get()
+    _ = task.cancel()
+    _ = await asyncio.wait([task])
+    assert "admin_login_storage_failed" in caplog.text
+
+
+async def test_forget_old_removes_expired_codes_and_sessions(database: Database) -> None:
+    sent: list[EmailMessage] = []
+    service = _service(database, sent=sent)
+    start = datetime(2027, 5, 1, 12, 0, tzinfo=UTC)
+    with time_machine.travel(start, tick=False):
+        challenge = uuid4()
+        await service.send_code(challenge, ADMIN_EMAIL)
+        _, token = await service.verify(challenge, ADMIN_EMAIL, _extract_code(sent[0]))
+        await service.send_code(uuid4(), PLANNER_EMAIL)
+    with time_machine.travel(start + timedelta(days=8), tick=False):
+        await service.forget_old()
         with pytest.raises(UnauthorizedError):
-            _ = await access.authenticate(access_token(OTHER_KEY, kid="k2"))
-    assert len(api.requests) == 1
-    clock.now += 61
-    assert await access.authenticate(access_token(OTHER_KEY, kid="k2")) == EMAIL
-    assert len(api.requests) == 2
+            _ = await service.authenticate(token)
 
 
-@pytest.mark.parametrize(
-    "broken",
-    [
-        {"kty": "RSA", "kid": "k0"},
-        {"kty": "RSA", "kid": "k0", "n": "AQ", "e": "AQAB"},
-        {"kty": "RSA", "kid": "k0", "n": 5, "e": "AQAB"},
-        {"kty": "EC", "kid": "k0"},
-        {"kid": "k0"},
-        {},
-    ],
-)
-async def test_one_broken_key_does_not_lock_everybody_out(broken: Jwk) -> None:
-    access, _ = _access(certs(broken, public_jwk(KEY, "k1")))
-    assert await access.authenticate(access_token()) == EMAIL
-
-
-@pytest.mark.parametrize("failure", [httpx.ConnectError("sem rede"), reply(500), reply(200, {"nada": 1})])
-async def test_without_keys_nobody_enters(failure: Reply) -> None:
-    access, _ = _access(failure)
-    with pytest.raises(UnauthorizedError):
-        _ = await access.authenticate(access_token())
-
-
-async def test_known_keys_survive_an_outage_only_for_a_day() -> None:
-    clock = FakeClock()
-    access, _ = _access(certs(public_jwk(KEY, "k1")), httpx.ConnectError("sem rede"), clock=clock)
-    assert await access.authenticate(access_token()) == EMAIL
-    clock.now += 23 * 3600
-    assert await access.authenticate(access_token()) == EMAIL
-    clock.now += 2 * 3600
-    with pytest.raises(UnauthorizedError):
-        _ = await access.authenticate(access_token())
-
-
-async def test_dev_identity() -> None:
-    assert await authenticate_dev_admin(None) == DEV_ADMIN_EMAIL
+async def test_http_me_and_logout_endpoints(client: httpx.AsyncClient, world: World) -> None:
+    me = await client.get("/api/admin/auth/me", headers=ADMIN_COOKIE)
+    assert me.status_code == 200
+    assert me.json() == {"email": ADMIN_EMAIL, "role": "couple"}
+    assert (await client.post("/api/admin/auth/logout")).status_code == 204
+    assert world.admin_login is not None

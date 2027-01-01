@@ -26,9 +26,9 @@
         Laila. Não há venda nem entrega de mercadorias.
       </p>
       <p>
-        <strong>Uso dos seus dados.</strong> Nome civil, CPF e e-mail são usados apenas para
-        processar o pagamento no Asaas, enviar o recibo e, no boleto, o código para pagar, e
-        informar aos noivos quem enviou o presente. Nunca aparecem no mural público.
+        <strong>Uso dos seus dados.</strong> Nome completo, CPF, e-mail e telefone (WhatsApp) são
+        usados para processar o pagamento no Asaas, enviar o recibo e os avisos do pedido, e
+        permitir o contato e envio de convites pelos noivos. Nunca aparecem no mural público.
       </p>
     </div>
   </header>
@@ -129,15 +129,24 @@
             [formField]="form.cpf"
           />
           <app-payment-field
-            label="E-mail para o recibo"
-            hint="Formato: nome@exemplo.com"
-            inputMode="email"
-            autocomplete="email"
-            data-testid="email"
-            [last]="!isCard()"
-            [formField]="form.email"
+            label="Telefone / WhatsApp com DDD"
+            hint="Formato: (11) 99999-9999"
+            inputMode="tel"
+            autocomplete="tel-national"
+            data-testid="phone"
+            [pmInputMask]="maskPhone"
+            [formField]="form.phone"
           />
         </div>
+        <app-payment-field
+          label="E-mail para o recibo"
+          hint="Formato: nome@exemplo.com"
+          inputMode="email"
+          autocomplete="email"
+          data-testid="email"
+          [last]="!isCard()"
+          [formField]="form.email"
+        />
       </fieldset>
 
       <fieldset>
@@ -265,33 +274,22 @@
           @if (isSplit()) {
             <p class="note">Os mesmos para os dois cartões.</p>
           }
-          <div class="stack">
-            <div class="pair even">
-              <app-payment-field
-                label="CEP da fatura"
-                hint="Formato: 00000-000"
-                inputMode="numeric"
-                autocomplete="billing postal-code"
-                data-testid="postal-code"
-                [pmInputMask]="maskPostalCode"
-                [formField]="form.billing.postal_code"
-              />
-              <app-payment-field
-                label="Número do endereço"
-                hint="O mesmo da fatura"
-                data-testid="address-number"
-                [formField]="form.billing.address_number"
-              />
-            </div>
+          <div class="pair even">
             <app-payment-field
-              label="Telefone com DDD"
-              hint="Formato: (11) 99999-9999"
-              inputMode="tel"
-              autocomplete="tel-national"
-              data-testid="phone"
+              label="CEP da fatura"
+              hint="Formato: 00000-000"
+              inputMode="numeric"
+              autocomplete="billing postal-code"
+              data-testid="postal-code"
+              [pmInputMask]="maskPostalCode"
+              [formField]="form.billing.postal_code"
+            />
+            <app-payment-field
+              label="Número do endereço"
+              hint="O mesmo da fatura"
+              data-testid="address-number"
               last
-              [pmInputMask]="maskPhone"
-              [formField]="form.billing.phone"
+              [formField]="form.billing.address_number"
             />
           </div>
         </fieldset>

@@ -6,6 +6,10 @@ import { toApiMoney } from '../money/money';
 import { toApiError } from './api-error';
 import { type Decoder, object, oneOf } from './decode';
 import {
+  adminBuyersDecoder,
+  type AdminBuyersPage,
+  type AdminMe,
+  adminMeDecoder,
   type AdminMuralEntry,
   adminMuralDecoder,
   adminMuralEntryDecoder,
@@ -18,6 +22,10 @@ import {
   adminRefundsDecoder,
   type AdminSummary,
   adminSummaryDecoder,
+  type Buyer,
+  buyerDecoder,
+  type BuyerStatusFilter,
+  type BuyerUpdateRequest,
   type Catalog,
   catalogDecoder,
   type MuralPage,
@@ -34,6 +42,11 @@ import {
 export interface PageQuery {
   readonly before?: string | null;
   readonly limit?: number;
+}
+
+export interface BuyersQuery extends PageQuery {
+  readonly q?: string | null;
+  readonly status?: BuyerStatusFilter | null;
 }
 
 const READ_TIMEOUT_MS = 15_000;
@@ -91,6 +104,71 @@ export class ApiClient {
 
   getMural(query: PageQuery = {}): Promise<MuralPage> {
     return this.get('/api/mural', muralPageDecoder, query);
+  }
+
+  getAdminMe(): Promise<AdminMe> {
+    return this.get('/api/admin/auth/me', adminMeDecoder);
+  }
+
+  async requestAdminCode(email: string): Promise<void> {
+    await send(
+      this.http.post<unknown>(
+        '/api/admin/auth/request-code',
+        { email },
+        { timeout: READ_TIMEOUT_MS },
+      ),
+      () => null,
+    );
+  }
+
+  verifyAdminCode(email: string, code: string): Promise<AdminMe> {
+    return send(
+      this.http.post<unknown>(
+        '/api/admin/auth/verify-code',
+        { email, code },
+        { timeout: READ_TIMEOUT_MS },
+      ),
+      adminMeDecoder,
+    );
+  }
+
+  async logoutAdmin(): Promise<void> {
+    await send(
+      this.http.post<unknown>('/api/admin/auth/logout', null, { timeout: READ_TIMEOUT_MS }),
+      () => null,
+    );
+  }
+
+  getAdminBuyers(query: BuyersQuery = {}): Promise<AdminBuyersPage> {
+    let params = pageParams(query);
+    if (query.q?.trim()) {
+      params = params.set('q', query.q.trim());
+    }
+    if (query.status) {
+      params = params.set('status', query.status);
+    }
+    return send(
+      this.http.get<unknown>('/api/admin/buyers', { params, timeout: READ_TIMEOUT_MS }),
+      adminBuyersDecoder,
+    );
+  }
+
+  updateAdminBuyer(id: string, body: BuyerUpdateRequest): Promise<Buyer> {
+    return send(
+      this.http.patch<unknown>(`/api/admin/buyers/${encodeURIComponent(id)}`, body, {
+        timeout: READ_TIMEOUT_MS,
+      }),
+      buyerDecoder,
+    );
+  }
+
+  async deleteAdminBuyer(id: string): Promise<void> {
+    await send(
+      this.http.delete<unknown>(`/api/admin/buyers/${encodeURIComponent(id)}`, {
+        timeout: READ_TIMEOUT_MS,
+      }),
+      () => null,
+    );
   }
 
   getAdminSummary(): Promise<AdminSummary> {
@@ -163,14 +241,10 @@ export class ApiClient {
   }
 
   private get<T>(url: string, decoder: Decoder<T>, query: PageQuery = {}): Promise<T> {
-    let params = new HttpParams();
-    if (query.before) {
-      params = params.set('before', query.before);
-    }
-    if (query.limit !== undefined) {
-      params = params.set('limit', query.limit);
-    }
-    return send(this.http.get<unknown>(url, { params, timeout: READ_TIMEOUT_MS }), decoder);
+    return send(
+      this.http.get<unknown>(url, { params: pageParams(query), timeout: READ_TIMEOUT_MS }),
+      decoder,
+    );
   }
 
   private async probe(url: string): Promise<boolean> {
@@ -179,6 +253,17 @@ export class ApiClient {
       () => false,
     );
   }
+}
+
+function pageParams(query: PageQuery): HttpParams {
+  let params = new HttpParams();
+  if (query.before) {
+    params = params.set('before', query.before);
+  }
+  if (query.limit !== undefined) {
+    params = params.set('limit', query.limit);
+  }
+  return params;
 }
 
 function paymentBody(payment: PaymentRequest): object {

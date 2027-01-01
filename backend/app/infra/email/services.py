@@ -1,10 +1,12 @@
 import logging
+import re
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Final
 
 import httpx
 
 from app.domain.errors import EmailDeliveryError
+from app.domain.models import EmailKind
 from app.infra.json_body import encode_json
 
 if TYPE_CHECKING:
@@ -29,9 +31,16 @@ _RETRYABLE: Final = frozenset(
 )
 
 
+_OTP_CODE: Final = re.compile(r"\b(\d{6})\b")
+
+
 class MockEmailService:
     async def send(self, message: EmailMessage) -> None:
-        logger.info("email_simulated", extra={"kind": message.kind.value, "email_id": str(message.id)})
+        extra: dict[str, object] = {"kind": message.kind.value, "email_id": str(message.id)}
+        # MockEmailService é proibido em produção: no ambiente local o código sai no log para permitir testar o login.
+        if message.kind is EmailKind.ADMIN_LOGIN_CODE and (match := _OTP_CODE.search(message.text)):
+            extra["login_code"] = match.group(1)
+        logger.info("email_simulated", extra=extra)
 
 
 class ResendEmailService:

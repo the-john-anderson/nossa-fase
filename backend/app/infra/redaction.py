@@ -55,7 +55,7 @@ _SECRETS: Final = re.compile(
     # JWT. Só começa no início de um trecho: recomeçar a cada "eyJ" custaria o quadrado do tamanho do texto.
     r"|(?<![\w-])(?=[\w-]*?eyJ)[\w-]++\.[\w-]++\.[\w-]*+"
     r"|(?i:\bbearer\s+)[\w.~+/=-]+"
-    r"|(?i:\b(?:order_token|access_token|asaas-access-token|authorization)\b[\"']?\s*[=:]\s*[\"']?)[^\s\"',;]+",
+    r"|(?i:\b(?:order_token|nossafase_admin_session|nossafase_admin_login|access_token|asaas-access-token|authorization)\b[\"']?\s*[=:]\s*[\"']?)[^\s\"',;]+",
     re.ASCII,
 )
 

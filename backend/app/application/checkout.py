@@ -129,6 +129,7 @@ class CheckoutService:
                     idempotency_key=idempotency_key,
                     fingerprint=fingerprint,
                     token_hash=hash_token(token),
+                    payer_phone=command.payer.phone,
                 )
             )
             if not hmac.compare_digest(reservation.fingerprint, fingerprint):
@@ -360,7 +361,7 @@ class CheckoutService:
             exclude={
                 "privacy_version": True,
                 "expected_total": True,
-                "payer": {"cpf"},
+                "payer": {"cpf", "phone"},
                 "payment": {"card": True, "billing": True, "cards": {"__all__": {"card"}}},
             },
         )

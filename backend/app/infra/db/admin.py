@@ -4,6 +4,7 @@ from pydantic import BaseModel, ConfigDict, TypeAdapter
 
 from app.domain.models import ItemTotal, Order, SalesSummary
 from app.domain.money import from_cents
+from app.infra.db.buyers import forget_buyer
 from app.infra.db.order_rules import forget_customer
 from app.infra.db.rows import fetch_all, fetch_orders
 
@@ -110,6 +111,7 @@ class PostgresAdminRepository:
     async def anonymize_order(self, order_id: OrderId, *, at: datetime) -> Order | None:
         key = {"id": order_id}
         async with self._database.transaction() as connection:
+            found = await fetch_all(connection, "SELECT payer_email FROM orders WHERE id = %(id)s FOR UPDATE", key)
             cursor = await connection.execute(
                 "UPDATE orders SET payer_name = NULL, payer_email = NULL, nickname = NULL, message = NULL, "
                 "fingerprint = '', pix_qr_code = NULL, pix_copy_paste = NULL, pix_expires_at = NULL, "
@@ -122,5 +124,7 @@ class PostgresAdminRepository:
                 await forget_customer(connection, order_id)
                 for statement in _PERSONAL_ROWS:
                     _ = await connection.execute(statement, key)
+                if found and isinstance(email := found[0]["payer_email"], str):
+                    await forget_buyer(connection, email)
             orders = await fetch_orders(connection, "WHERE id = %(id)s", key)
         return orders[0] if orders else None

@@ -182,10 +182,10 @@ describe('App', () => {
 
     await TestBed.inject(Router).navigateByUrl('/admin');
     http
-      .expectOne('/api/admin/summary')
+      .expectOne('/api/admin/auth/me')
       .flush(problemJson('unauthorized', 401), { status: 401, statusText: 'Unauthorized' });
     await settle();
-    expect(root.textContent).toContain('Detalhe de unauthorized.');
+    expect(root.textContent).toContain('Entrar no painel');
   });
 
   it('tem página para rota desconhecida e pulo para o conteúdo', async () => {

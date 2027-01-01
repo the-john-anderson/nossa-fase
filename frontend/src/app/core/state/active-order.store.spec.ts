@@ -16,7 +16,7 @@ const request: OrderRequest = {
   privacy_version: '2026-12-24',
   expected_total: cents(32_000),
   lines: [{ item_id: 'sofa-soneca', amount: cents(32_000) }],
-  payer: { full_name: 'Fulana', cpf: '1', email: 'fulana@example.com' },
+  payer: { full_name: 'Fulana', cpf: '1', email: 'fulana@example.com', phone: '11999998888' },
   payment: { method: 'pix' },
 };
 

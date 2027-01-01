@@ -11,6 +11,8 @@ from app.application.pix_automatic_worker import PixAutomaticSignal
 from app.application.refund_worker import RefundWorker
 from app.domain import ports
 from app.infra.db.admin import PostgresAdminRepository
+from app.infra.db.admin_login import PostgresAdminLoginRepository
+from app.infra.db.buyers import PostgresBuyerRepository
 from app.infra.db.mural import PostgresMuralRepository
 from app.infra.db.orders import PostgresOrderRepository, PostgresPaymentEventTransaction
 from app.infra.db.outbox import PostgresEmailOutbox
@@ -35,12 +37,15 @@ ADAPTERS: Final[list[tuple[type, type]]] = [
     (ports.RefundRepository, PostgresRefundRepository),
     (ports.MuralRepository, PostgresMuralRepository),
     (ports.AdminRepository, PostgresAdminRepository),
+    (ports.AdminLoginRepository, PostgresAdminLoginRepository),
+    (ports.BuyerRepository, PostgresBuyerRepository),
     (ports.EmailOutbox, PostgresEmailOutbox),
     (ports.OrderNotifier, InProcessNotifier),
     (ports.Wakeable, EmailOutboxWorker),
     (ports.Wakeable, PixAutomaticSignal),
     (ports.Wakeable, RefundWorker),
     (ports.EmailComposer, ThemedEmailComposer),
+    (ports.LoginCodeComposer, ThemedEmailComposer),
     (ports.CardBrake, SlidingWindowCardBrake),
 ]
 

@@ -37,7 +37,7 @@ from tests.adversarial.support import (
     order_token_of,
     place,
 )
-from tests.conftest import ADMIN_ASSERTION, World, build_world, post_order
+from tests.conftest import ADMIN_COOKIE, World, build_world, post_order
 from tests.factories import CardPaymentFactory, PaymentEventFactory, PlaceOrderFactory, card_payment
 from tests.fake_http import body_of, errors, reply
 from tests.postgres import dump, query
@@ -51,7 +51,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.anyio
 
-ADMIN: Final = {"Cf-Access-Jwt-Assertion": ADMIN_ASSERTION}
+ADMIN: Final = ADMIN_COOKIE
 URL: Final = "/api/refund-requests"
 COMMENT: Final = "Digitei um zero a mais, desculpa!"
 

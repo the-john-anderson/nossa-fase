@@ -48,7 +48,6 @@ export interface CardModel {
 export interface BillingModel {
   readonly postal_code: string;
   readonly address_number: string;
-  readonly phone: string;
 }
 
 /** Só vive no componente do checkout: nunca vai para store, storage ou log. */
@@ -58,6 +57,7 @@ export interface CheckoutModel {
   readonly full_name: string;
   readonly cpf: string;
   readonly email: string;
+  readonly phone: string;
   readonly accept_terms: boolean;
   readonly method: PaymentMethod;
   /** Parcelas escolhidas para o Pix Automático (2..N). */
@@ -93,7 +93,7 @@ export const EMPTY_CARD: CardModel = {
   cvv: '',
   installments: 1,
 };
-export const EMPTY_BILLING: BillingModel = { postal_code: '', address_number: '', phone: '' };
+export const EMPTY_BILLING: BillingModel = { postal_code: '', address_number: '' };
 
 const cardSchema = schema<CardModel>((card) => {
   required(card.number, { message: 'Informe o número do cartão.' });
@@ -158,6 +158,13 @@ export function checkoutForm(
         'E-mail inválido. Use o formato nome@exemplo.com.',
       ),
     );
+    required(path.phone, { message: 'Informe um telefone com DDD (WhatsApp).' });
+    validate(path.phone, ({ value }) =>
+      check(
+        value() === '' || isValidPhone(value()),
+        'Telefone inválido. Informe DDD e número, como (11) 99999-9999.',
+      ),
+    );
     required(path.accept_terms, {
       message: 'Para continuar, aceite os Termos de Uso e a Política de Privacidade.',
     });
@@ -181,13 +188,6 @@ export function checkoutForm(
       check(value() === '' || digitsOf(value()).length === 8, 'CEP inválido. São 8 dígitos.'),
     );
     requiredText(billing.address_number, () => 10, 'Informe o número do endereço da fatura.');
-    required(billing.phone, { message: 'Informe um telefone com DDD.' });
-    validate(billing.phone, ({ value }) =>
-      check(
-        value() === '' || isValidPhone(value()),
-        'Telefone inválido. Informe DDD e número, como (11) 99999-9999.',
-      ),
-    );
 
     validate(path, () => check(rules.totalProblem() === null, rules.totalProblem() ?? ''));
   });
@@ -253,6 +253,7 @@ export function toPaymentFields(
       full_name: model.full_name.trim(),
       cpf: digitsOf(model.cpf),
       email: model.email.trim(),
+      phone: digitsOf(model.phone),
     },
     payment: toPayment(model, plans),
   };
@@ -300,7 +301,6 @@ function toBilling(billing: BillingModel): BillingRequest {
   return {
     postal_code: digitsOf(billing.postal_code),
     address_number: billing.address_number.trim(),
-    phone: digitsOf(billing.phone),
   };
 }
 
@@ -319,6 +319,7 @@ export function mapServerErrors(
     'payer.full_name': fields.full_name,
     'payer.cpf': fields.cpf,
     'payer.email': fields.email,
+    'payer.phone': fields.phone,
     'payment.method': fields.method,
     ...(fields.method().value() === 'pix_automatic'
       ? { 'payment.installments': fields.pix_auto_installments }
@@ -335,7 +336,6 @@ export function mapServerErrors(
     'payment.cards.1.amount': fields.first_amount,
     'payment.billing.postal_code': fields.billing.postal_code,
     'payment.billing.address_number': fields.billing.address_number,
-    'payment.billing.phone': fields.billing.phone,
   };
   return errors.flatMap(({ field, message }) => {
     const fieldTree = targets[field];

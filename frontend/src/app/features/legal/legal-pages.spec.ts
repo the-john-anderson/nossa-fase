@@ -47,7 +47,7 @@ describe.each([
     expect(root.dataset['testid']).toBe(testId);
     expect(textOf(root.querySelector('h1'))).toBe(heading);
     expect(textOf(root.querySelector('[data-testid="legal-version"]'))).toBe(
-      `Versão ${PRIVACY_VERSION}, em vigor desde 30 de dezembro de 2026`,
+      `Versão ${PRIVACY_VERSION}, em vigor desde 31 de dezembro de 2026`,
     );
     const card = root.querySelector('[data-testid="controller-info"]');
     expect(textOf(card)).toContain('Fulana de Tal & Cia.');
@@ -107,7 +107,7 @@ describe('Conteúdo da Política de Privacidade', () => {
   it('liga cada dado a uma finalidade, a uma base legal e ao lugar onde fica', async () => {
     const root = await render(Privacy);
     expect(rowOf(root, 'CPF de quem paga')).toMatch(/art\. 7º, V\).*art\. 7º, II\).*não é gravado/);
-    expect(rowOf(root, 'Nome completo e e-mail de quem paga')).toMatch(
+    expect(rowOf(root, 'Nome completo, e-mail e telefone (WhatsApp) de quem paga')).toMatch(
       /aviso de pagamento desfeito.*interrupção do Pix Automático.*art\. 7º, V\).*mural/,
     );
     expect(rowOf(root, 'Dados do cartão')).toMatch(/código de segurança.*não são gravados/);

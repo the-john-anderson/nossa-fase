@@ -11,8 +11,10 @@ import httpx
 from pydantic import SecretStr
 
 from app.api.order_events import OrderStreams
-from app.api.services import AdminAuthenticate, ApiOptions, ClientIpResolver, RateLimits, Services
+from app.api.services import ApiOptions, ClientIpResolver, RateLimits, Services
 from app.application.admin import AdminService
+from app.application.admin_login import DEV_ADMIN_IDENTITY, AdminLoginService
+from app.application.buyers import BuyerService
 from app.application.card_capture import CardCaptureWorker, CardQueue
 from app.application.checkout import CardControls, CheckoutService, OrderLimits
 from app.application.code_recovery import CodeRecovery
@@ -25,9 +27,11 @@ from app.application.payment_events import PaymentEventService
 from app.application.pix_automatic_worker import PixAutomaticSignal, PixAutomaticWorker
 from app.application.refund_worker import RefundWorker
 from app.application.refunds import RefundService
-from app.domain.models import MAX_INSTALLMENTS_OTHER_BRANDS, OrderId, PaymentCapabilities, PaymentMethod
+from app.domain.models import MAX_INSTALLMENTS_OTHER_BRANDS, AdminRole, OrderId, PaymentCapabilities, PaymentMethod
 from app.infra.catalog import load_catalog
 from app.infra.db.admin import PostgresAdminRepository
+from app.infra.db.admin_login import PostgresAdminLoginRepository
+from app.infra.db.buyers import PostgresBuyerRepository
 from app.infra.db.database import Database
 from app.infra.db.mural import PostgresMuralRepository
 from app.infra.db.orders import PostgresOrderRepository
@@ -39,7 +43,6 @@ from app.infra.notifier import InProcessNotifier
 from app.infra.payments.asaas import AsaasPaymentGateway
 from app.infra.payments.asaas_webhook import parse_webhook
 from app.infra.payments.mock import MockPaymentGateway
-from app.infra.security.admin_auth import CloudflareAccessAuthenticator, authenticate_dev_admin
 from app.infra.security.client_ip import resolve_client_ip
 from app.infra.security.rate_limit import ClientLimiter, SlidingWindowCardBrake, StreamSlots
 
@@ -90,21 +93,24 @@ def build_services(settings: Settings) -> Services:
     )
     # Uma só para a fila de e-mails e a anonimização: é ela que impede um e-mail com dados já apagados.
     order_locks: KeyedLock[OrderId] = KeyedLock()
+    composer = ThemedEmailComposer(
+        couple_emails=settings.couple_emails,
+        site_url=settings.site_url,
+        contact_email=settings.contact_email,
+        contact_phone=settings.contact_phone,
+    )
+    email_service = _build_email_service(settings, client)
     email_worker = EmailOutboxWorker(
         outbox=PostgresEmailOutbox(database),
         orders=orders,
-        composer=ThemedEmailComposer(
-            couple_emails=settings.couple_emails,
-            site_url=settings.site_url,
-            contact_email=settings.contact_email,
-            contact_phone=settings.contact_phone,
-        ),
-        service=_build_email_service(settings, client),
+        composer=composer,
+        service=email_service,
         order_locks=order_locks,
     )
+    admin_login = _build_admin_login(settings, database=database, composer=composer, emails=email_service)
     refunds = PostgresRefundRepository(database)
     refund_worker = RefundWorker(orders=orders, refunds=refunds, gateway=gateway, email_worker=email_worker)
-    sweeper = OrderSweeper(checkout=checkout, notifier=notifier)
+    sweeper = OrderSweeper(checkout=checkout, notifier=notifier, on_sweep=admin_login.forget_old)
     code_recovery = CodeRecovery(checkout)
     pix_auto_signal = PixAutomaticSignal()
     payment_events = PaymentEventService(
@@ -135,6 +141,7 @@ def build_services(settings: Settings) -> Services:
                     "order_sweeper": sweeper.run,
                     "code_recovery": code_recovery.run,
                     "card_capture": card_capture.run,
+                    "admin_login": admin_login.run,
                 }
                 async with _background(workers):
                     with _on_stop_signal(notifier.close):
@@ -175,7 +182,8 @@ def build_services(settings: Settings) -> Services:
             notifier=notifier,
             email_worker=email_worker,
         ),
-        authenticate_admin=_build_admin_auth(settings, client),
+        admin_login=admin_login,
+        buyers=BuyerService(PostgresBuyerRepository(database)),
         parse_webhook=parse_webhook,
         resolve_client_ip=_build_ip_resolver(settings),
         rate_limits=RateLimits(
@@ -187,6 +195,9 @@ def build_services(settings: Settings) -> Services:
             ),
             refunds=ClientLimiter(
                 limit=settings.rate_limit_refunds, window_seconds=settings.rate_limit_refunds_window_seconds
+            ),
+            login=ClientLimiter(
+                limit=settings.rate_limit_login, window_seconds=settings.rate_limit_login_window_seconds
             ),
         ),
         is_ready=database.is_ready,
@@ -243,15 +254,22 @@ def _build_email_service(settings: Settings, client: httpx.AsyncClient) -> Email
     )
 
 
-def _build_admin_auth(settings: Settings, client: httpx.AsyncClient) -> AdminAuthenticate:
-    if settings.admin_auth_mode == "dev":
-        return authenticate_dev_admin
-    return CloudflareAccessAuthenticator(
-        client=client,
-        team_domain=settings.cf_access_team_domain or "",
-        audience=settings.cf_access_aud or "",
-        allowed_emails=settings.admin_emails,
-    ).authenticate
+def _build_admin_login(
+    settings: Settings, *, database: Database, composer: ThemedEmailComposer, emails: EmailService
+) -> AdminLoginService:
+    roles = {
+        **dict.fromkeys(settings.couple_emails, AdminRole.COUPLE),
+        **dict.fromkeys(settings.planner_emails, AdminRole.PLANNER),
+    }
+    always = DEV_ADMIN_IDENTITY if settings.admin_auth_mode == "dev" else None
+    return AdminLoginService(
+        repository=PostgresAdminLoginRepository(database),
+        composer=composer,
+        emails=emails,
+        roles=roles,
+        secret=settings.idempotency_secret,
+        always=always,
+    )
 
 
 def _build_ip_resolver(settings: Settings) -> ClientIpResolver:

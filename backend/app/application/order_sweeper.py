@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING, Final
 from app.domain.errors import StorageError
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from app.application.checkout import CheckoutService
     from app.domain.ports import OrderNotifier
 
@@ -21,9 +23,16 @@ _INTERVAL_SECONDS: Final = 300.0
 
 
 class OrderSweeper:
-    def __init__(self, *, checkout: CheckoutService, notifier: OrderNotifier) -> None:
+    def __init__(
+        self,
+        *,
+        checkout: CheckoutService,
+        notifier: OrderNotifier,
+        on_sweep: Callable[[], Awaitable[None]] | None = None,
+    ) -> None:
         self._checkout: CheckoutService = checkout
         self._notifier: OrderNotifier = notifier
+        self._on_sweep: Callable[[], Awaitable[None]] | None = on_sweep
 
     async def run(self) -> None:
         while True:
@@ -37,6 +46,8 @@ class OrderSweeper:
         now = datetime.now(UTC)
         if forgotten := await self._checkout.forget_unpaid(created_before=now - UNPAID_TTL):
             logger.info("unpaid_orders_deleted", extra={"count": forgotten})
+        if self._on_sweep is not None:
+            await self._on_sweep()
         expired = await self._checkout.expire_unconfirmed(attempted_before=now - UNCONFIRMED_TTL)
         for order_id in expired:
             logger.info("order_expired_without_charge", extra={"order_id": str(order_id)})

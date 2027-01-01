@@ -142,12 +142,14 @@ test('a política diz quais dados são usados, para quê e com que base legal', 
   const data = section(page, 'dados');
   const row = (name: RegExp): Locator =>
     data.getByRole('row').filter({ has: page.getByRole('rowheader', { name }) });
-  await expectTexts(row(/^Nome completo e e-mail/), [
+  await expectTexts(row(/^Nome completo, e-mail e telefone \(WhatsApp\)/), [
     'recibo',
     'aviso de pagamento desfeito',
     'aviso de interrupção do Pix Automático',
+    'contato e envio de convites',
     'art. 7º, V',
     'art. 7º, II',
+    'art. 7º, IX',
   ]);
   await expectTexts(row(/^CPF/), ['Asaas', 'não é gravado', 'art. 7º, V', 'art. 7º, II']);
   await expectTexts(row(/^Dados do cartão/), ['Só no Asaas', 'não são gravados']);

@@ -27,6 +27,8 @@ if TYPE_CHECKING:
 _MAX_LENGTH_DIGITS: Final = 18
 _ORDERS_PATH: Final = "/api/orders"
 _REFUNDS_PATH: Final = "/api/refund-requests"
+_LOGIN_REQUEST_PATH: Final = "/api/admin/auth/request-code"
+_LOGIN_VERIFY_PATH: Final = "/api/admin/auth/verify-code"
 # O webhook tem token próprio e não pode perder eventos: quem o inunda sem o token para no limite do nginx. O outro
 # não faz nada além de responder. Já o /api/ready consulta o banco, então conta como qualquer rota.
 _UNLIMITED_PATHS: Final = frozenset({"/api/webhooks/asaas", "/api/health"})
@@ -113,7 +115,12 @@ class RateLimitMiddleware:
         if (wait := self._limits.requests.hit(context.client_ip)) is not None:
             # Aqui não se consulta o banco: este limite existe para que uma enxurrada custe quase nada.
             return RateLimitedError(retry_after=wait)
-        strict = {_ORDERS_PATH: self._limits.orders, _REFUNDS_PATH: self._limits.refunds}.get(context.path)
+        strict = {
+            _ORDERS_PATH: self._limits.orders,
+            _REFUNDS_PATH: self._limits.refunds,
+            _LOGIN_REQUEST_PATH: self._limits.login,
+            _LOGIN_VERIFY_PATH: self._limits.login,
+        }.get(context.path)
         if scope["method"] != "POST" or strict is None or (wait := strict.hit(context.client_ip)) is None:
             return None
         is_order = context.path == _ORDERS_PATH

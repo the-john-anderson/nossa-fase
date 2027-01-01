@@ -34,8 +34,8 @@ from tests.adversarial.support import (
     place,
     submit,
 )
-from tests.conftest import ADMIN_ASSERTION, World, build_world
-from tests.factories import Json, PaymentEventFactory, order_with
+from tests.conftest import ADMIN_COOKIE, World, build_world
+from tests.factories import VALID_PHONE, Json, PaymentEventFactory, order_with
 from tests.postgres import dump
 
 if TYPE_CHECKING:
@@ -47,7 +47,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.anyio
 
-ADMIN: Final = {"Cf-Access-Jwt-Assertion": ADMIN_ASSERTION}
+ADMIN: Final = ADMIN_COOKIE
 BOLETO: Final[Json] = {"method": "boleto"}
 LINE: Final = "46191110000000000000000000000000198765000032100"
 BARCODE: Final = "46191987650000321001110000000000000000000000"
@@ -298,7 +298,10 @@ async def test_boleto_emails_are_capped_per_address_case_insensitively(
         orders = [
             await place(
                 world,
-                order_with(BOLETO, payer={"full_name": "Maria da Silva", "cpf": "52998224725", "email": address}),
+                order_with(
+                    BOLETO,
+                    payer={"full_name": "Maria da Silva", "cpf": "52998224725", "email": address, "phone": VALID_PHONE},
+                ),
             )
             for address in variants
         ]
@@ -312,7 +315,10 @@ async def test_boleto_emails_are_capped_per_address_case_insensitively(
         # Outro endereço ainda recebe o boleto normalmente.
         other = await place(
             world,
-            order_with(BOLETO, payer={"full_name": "João", "cpf": "52998224725", "email": "joao@example.com"}),
+            order_with(
+                BOLETO,
+                payer={"full_name": "João", "cpf": "52998224725", "email": "joao@example.com", "phone": VALID_PHONE},
+            ),
         )
         due_with_other = await world.outbox.due_emails(now=start + timedelta(minutes=1), limit=50)
         assert other.id in {email.order_id for email in due_with_other}
@@ -323,7 +329,13 @@ async def test_boleto_emails_are_capped_per_address_case_insensitively(
         fresh = await place(
             world,
             order_with(
-                BOLETO, payer={"full_name": "Maria da Silva", "cpf": "52998224725", "email": "maria@example.com"}
+                BOLETO,
+                payer={
+                    "full_name": "Maria da Silva",
+                    "cpf": "52998224725",
+                    "email": "maria@example.com",
+                    "phone": VALID_PHONE,
+                },
             ),
         )
         due_after = await world.outbox.due_emails(now=after_window + timedelta(minutes=1), limit=50)
@@ -341,7 +353,10 @@ async def test_boleto_emails_respect_the_configurable_daily_cap(
         orders = [
             await place(
                 shop,
-                order_with(BOLETO, payer={"full_name": "Convidado", "cpf": "52998224725", "email": address}),
+                order_with(
+                    BOLETO,
+                    payer={"full_name": "Convidado", "cpf": "52998224725", "email": address, "phone": VALID_PHONE},
+                ),
             )
             for address in addresses
         ]
@@ -356,7 +371,10 @@ async def test_boleto_emails_respect_the_configurable_daily_cap(
     with time_machine.travel(after_window, tick=False):
         next_day = await place(
             shop,
-            order_with(BOLETO, payer={"full_name": "Convidado", "cpf": "52998224725", "email": "d@example.com"}),
+            order_with(
+                BOLETO,
+                payer={"full_name": "Convidado", "cpf": "52998224725", "email": "d@example.com", "phone": VALID_PHONE},
+            ),
         )
         due_after = await shop.outbox.due_emails(now=after_window + timedelta(minutes=1), limit=50)
         assert next_day.id in {email.order_id for email in due_after}

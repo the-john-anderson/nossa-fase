@@ -10,8 +10,8 @@ import pytest
 
 from app.domain.models import OrderId
 from tests.adversarial.support import JSON, as_object, assert_problem, order_id_of, raw_request, submit
-from tests.conftest import ADMIN_ASSERTION, post_order
-from tests.factories import VALID_CPF, card_payment, pix_payload
+from tests.conftest import ADMIN_COOKIE, post_order
+from tests.factories import VALID_CPF, VALID_PHONE, card_payment, pix_payload
 
 if TYPE_CHECKING:
     import httpx
@@ -94,7 +94,7 @@ async def test_only_json_is_read(client: httpx.AsyncClient, world: World, conten
     hidden = await client.patch(
         f"/api/admin/mural/{uuid4()}",
         content=b'{"hidden":true}',
-        headers={"Cf-Access-Jwt-Assertion": ADMIN_ASSERTION, "Content-Type": content_type},
+        headers=ADMIN_COOKIE | {"Content-Type": content_type},
     )
     _ = assert_problem(hidden, 422, "validation")
     assert world.gateway.charges == {}
@@ -206,9 +206,11 @@ async def test_the_total_includes_the_immortal_upgrade(client: httpx.AsyncClient
         {"lines": [{"item_id": "sofa-soneca", "amount": "320.00"}] * 2},
         {"lines": [{"item_id": f"item-{n}", "amount": "1.00"} for n in range(101)]},
         {"payer": None},
-        {"payer": {"full_name": "A", "cpf": VALID_CPF, "email": "a@b.com\r\nBcc: x@y.com"}},
-        {"payer": {"full_name": "A\u202e", "cpf": VALID_CPF, "email": "a@b.com"}},
-        {"payer": {"full_name": "A", "cpf": int(VALID_CPF), "email": "a@b.com"}},
+        {"payer": {"full_name": "A", "cpf": VALID_CPF, "email": "a@b.com\r\nBcc: x@y.com", "phone": VALID_PHONE}},
+        {"payer": {"full_name": "A\u202e", "cpf": VALID_CPF, "email": "a@b.com", "phone": VALID_PHONE}},
+        {"payer": {"full_name": "A", "cpf": int(VALID_CPF), "email": "a@b.com", "phone": VALID_PHONE}},
+        {"payer": {"full_name": "A", "cpf": VALID_CPF, "email": "a@b.com", "phone": int(VALID_PHONE)}},
+        {"payer": {"full_name": "A", "cpf": VALID_CPF, "email": "a@b.com"}},
         {"payment": card_payment() | {"installments": "3"}},
         {"payment": card_payment() | {"installments": 0}},
         {"payment": card_payment() | {"installments": -3}},

@@ -313,10 +313,15 @@ async def test_card_secrets_and_cpf_stay_out_of_the_stored_signature(client: htt
         {"payment": payment | {"card": card | {"expiry_month": "06", "expiry_year": "2091"}}},
         {"payment": payment | {"card": card | {"holder_name": "M SILVA"}}},
         {"payment": payment | {"card": card | {"number": "4242424200041111"}}},
-        {"payment": payment | {"billing": {"postal_code": "20040002", "address_number": "9", "phone": "21988887777"}}},
+        {"payment": payment | {"billing": {"postal_code": "20040002", "address_number": "9"}}},
         {
             "payment": payment,
-            "payer": {"full_name": "Maria da Silva", "cpf": "11144477735", "email": "maria@example.com"},
+            "payer": {
+                "full_name": "Maria da Silva",
+                "cpf": "11144477735",
+                "email": "maria@example.com",
+                "phone": "21988887777",
+            },
         },
     )
     for body in same_order:
@@ -330,10 +335,10 @@ async def test_card_secrets_and_cpf_stay_out_of_the_stored_signature(client: htt
 
 async def test_validation_errors_name_the_field_and_hide_the_value(client: httpx.AsyncClient) -> None:
     payment = card_payment("4111111111111112")
-    payer = {"full_name": "Maria", "cpf": "52998224724", "email": "x", VALID_CPF: "chave estranha"}
+    payer = {"full_name": "Maria", "cpf": "52998224724", "email": "x", "phone": "123", VALID_CPF: "chave estranha"}
     response = await post_order(client, str(uuid4()), payment=payment, payer=payer)
     assert response.status_code == 422
-    for field in ("payment.card.number", "payer.cpf", "payer.email", "payer"):
+    for field in ("payment.card.number", "payer.cpf", "payer.email", "payer.phone", "payer"):
         assert f'"field":"{field}"' in response.text
     for secret in ("4111111111111112", "52998224724", VALID_CPF):
         assert secret not in response.text

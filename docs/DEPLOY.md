@@ -5,7 +5,7 @@ anterior. Vai publicar uma cópia em outro endereço? Troque `nossafase.live` pe
 
 ```text
 convidado ──https──> Cloudflare ──túnel──> cloudflared ──> nginx ──> API ──TLS──> PostgreSQL
-                     (cache, Access)       └──── servidor na Azure ────┘          (gerenciado pela Azure)
+                     (cache)               └──── servidor na Azure ────┘          (gerenciado pela Azure)
 ```
 
 O servidor não abre nenhuma porta para a internet além do SSH: quem chama a Cloudflare é ele. O banco só aceita conexão
@@ -262,29 +262,35 @@ o e-mail.
 3. Na aba **Routes** do túnel, use **Add route > Published application**: domínio `nossafase.live`, sem subdomínio e sem
    path, **Service URL** `http://frontend:8080`. O registro de DNS é criado sozinho.
 
-### Access: a tranca do `/admin`
+### Acesso ao `/admin` (OTP por e-mail)
 
-O painel tem nome completo e e-mail dos convidados. A tela e a API precisam da tranca, **na mesma aplicação**, porque o
-site confere um único código AUD.
+O painel tem nome completo, e-mail e telefone dos convidados. O login é feito pelo próprio site, com código numérico
+temporário de 6 dígitos enviado por e-mail (via Resend) e sessão em cookie `HttpOnly` de 24 horas — não é preciso
+configurar o Cloudflare Access.
 
-1. Em **Zero Trust > Access controls > Applications**, crie uma aplicação **Self-hosted** chamada `Nossa Fase admin`.
-2. Adicione **dois** endereços públicos: `nossafase.live` com path `admin*` e `nossafase.live` com path `api/admin*`.
-   Não use `admin/*`: a barra deixaria o próprio `/admin` de fora.
-3. Crie uma política **Allow** com a regra **Emails** e só os e-mails de vocês dois. O login por código no e-mail (One-time
-   PIN) já basta. Sessão de 24 horas é um bom valor.
-4. Preencha o `.env`:
-   - `NOSSAFASE_CF_ACCESS_AUD`: o **Application Audience (AUD) Tag** da aplicação;
-   - `NOSSAFASE_CF_ACCESS_TEAM_DOMAIN`: `https://SEU-TIME.cloudflareaccess.com`, em minúsculas e sem barra no final (o nome
-     do time está nas configurações do Zero Trust);
-   - `NOSSAFASE_ADMIN_EMAILS`: os mesmos e-mails da política, com vírgula entre eles.
-5. Feche o cookie de login (`CF_Authorization`), que vem aberto por padrão. Na aplicação, em **Edit > Advanced settings >
-   Cookie settings**:
-   - **HttpOnly:** ligado. Impede que um script na página leia o cookie; o site não precisa lê-lo.
-   - **SameSite:** `Lax`. Outros sites não conseguem usar o login de vocês em chamadas escondidas. Não use `Strict`: a
-     Cloudflare avisa que ele pode causar redirecionamentos demais (`ERR_TOO_MANY_REDIRECTS`).
-   - **Cookie Path:** desligado. A tela fica em `/admin` e a API em `/api/admin`, e as duas usam o mesmo login.
+1. Preencha no `.env`:
+   - `NOSSAFASE_COUPLE_EMAILS`: os e-mails dos noivos (acesso completo: financeiro, pedidos, devoluções, mural e
+     compradores), separados por vírgula;
+   - `NOSSAFASE_PLANNER_EMAILS`: opcional, e-mails da cerimonialista (acesso operacional, sem financeiro, pedidos,
+     devoluções, mural nem compradores). Não repita um e-mail que já está em `NOSSAFASE_COUPLE_EMAILS`.
+2. O `docker-compose.prod.yml` fixa `NOSSAFASE_ADMIN_AUTH_MODE=otp` e `NOSSAFASE_COOKIE_SECURE=true`. Sem e-mail
+   autorizado ou em modo `dev`, o backend se recusa a subir em produção.
 
-Não proteja `/api/*` inteiro: o checkout e o webhook do Asaas parariam.
+#### Se o site já usava o Cloudflare Access
+
+Quem seguiu uma versão anterior deste guia tem uma aplicação do Access na frente do `/admin`. Ela continua valendo depois
+da atualização: vocês fariam dois logins, e a cerimonialista, que não está naquela política, nem chegaria ao site.
+
+1. **Antes de atualizar**, confira quem está em `NOSSAFASE_COUPLE_EMAILS`. Essa lista só recebia avisos; agora **cada
+   endereço dela tem acesso total ao painel**. `NOSSAFASE_ADMIN_EMAILS` deixou de existir: quem entrava por ela precisa
+   estar em `NOSSAFASE_COUPLE_EMAILS`. Tire quem só deve receber avisos e encaminhe a essa pessoa pela caixa de e-mail.
+2. Atualize (seção 9) e entre no `/admin` com o código de 6 dígitos. Nesta vez, o Access ainda pede o login dele antes.
+3. Funcionou? Em **Zero Trust > Access controls > Applications**, apague a aplicação `Nossa Fase admin`. Abra o `/admin`
+   em uma janela anônima: deve aparecer direto a tela de login do site. Se preferir manter as duas trancas, inclua o
+   e-mail da cerimonialista na política em vez de apagar a aplicação.
+4. Por último, tire do `.env` `NOSSAFASE_ADMIN_EMAILS`, `NOSSAFASE_CF_ACCESS_AUD` e `NOSSAFASE_CF_ACCESS_TEAM_DOMAIN`. A
+   versão nova as ignora, mas a antiga não sobe sem elas e não deixa ninguém entrar no painel sem a aplicação do Access:
+   se ainda puder precisar voltar atrás, adie os passos 3 e 4.
 
 ### Cache e segurança
 
@@ -448,10 +454,11 @@ Confira:
 - [ ] `https://nossafase.live` abre, com a prévia certa ao colar o link no WhatsApp.
 - [ ] `https://nossafase.live/privacidade` e `https://nossafase.live/termos` mostram o nome e o e-mail certos, sem aviso
       de preenchimento. Mande uma mensagem para esse e-mail e confirme que ela chega.
-- [ ] Numa janela anônima, `https://nossafase.live/admin` **e** `https://nossafase.live/api/admin/summary` pedem o login
-      da Cloudflare. Se qualquer um dos dois abrir direto, pare e refaça o Access.
-- [ ] Depois do login, o `/admin` carrega os pedidos. Nas ferramentas do navegador (F12), em **Application > Cookies** (no
-      Firefox, **Armazenamento > Cookies**), o `CF_Authorization` do site aparece com `HttpOnly` marcado e `SameSite` `Lax`.
+- [ ] Numa janela anônima, `https://nossafase.live/admin` abre a tela de login por código de 6 dígitos e
+      `https://nossafase.live/api/admin/summary` responde `401`.
+- [ ] Depois de pedir e digitar o código recebido por e-mail, o `/admin` carrega os pedidos. Nas ferramentas do
+      navegador (F12), em **Application > Cookies**, o `nossafase_admin_session` aparece com `HttpOnly`, `Secure` e
+      `SameSite=Lax`. Clicar em **Sair** encerra a sessão imediatamente.
 - [ ] Um pedido por Pix no sandbox, com o pagamento confirmado pelo painel do Asaas, muda a tela para pago sozinha,
       publica o recado e envia os dois e-mails. O recibo traz o contato e o link da Política de Privacidade, com links
       diretos para `https://nossafase.live/...` (sem passar por `resend-clicks.com` e sem pixel de abertura — confirme
@@ -571,6 +578,12 @@ entregou esses avisos e não os repete sozinho. Compare os pendentes e os pagos 
 
 1. Apague de novo, no `/admin`, os dados de cada pedido da
    [lista de exclusões](LGPD_COMPLIANCE.md#lista-de-exclusões). Se o prazo de 25/11/2027 já passou, repita o passo 11.
+   Para um cadastro de comprador que foi excluído à parte, use o código dele, que está na mesma lista. A resposta precisa
+   ser `DELETE 1`, ou `DELETE 0` se ele já saiu junto com o pedido:
+
+   ```bash
+   banco psql -c "DELETE FROM buyers WHERE id = 'CODIGO-DO-CADASTRO'"
+   ```
 2. Oculte de novo, na aba **Mural**, os recados que vocês tinham ocultado.
 3. Apague o servidor antigo, que ainda tem os dados de todos e continua gastando. Os backups dele vão junto, e os do
    novo só começam no dia em que ele foi criado: tenha certeza de que não falta nada.
@@ -583,7 +596,8 @@ Daqui em diante, `SEU-SERVIDOR` é o nome novo. Marque nele também o dia da man
 
 ## 9. Atualizar e voltar atrás
 
-Só atualize com o CI verde, e evite a semana do casamento.
+Só atualize com o CI verde, e evite a semana do casamento. Se o `/admin` ainda passa pelo Cloudflare Access, leia antes
+[o que muda no login](#se-o-site-já-usava-o-cloudflare-access).
 
 ```bash
 cd nossa-fase
@@ -660,7 +674,7 @@ sudo reboot
 | "O site não conseguiu criá-la no Asaas" no e-mail | O vencimento de uma parcela do Pix Automático chegou e o Asaas não respondeu ao site. O mais comum é a chave de API desabilitada ou trocada: procurem `asaas_request_failed` em `docker compose logs backend` (`401` ou `403` quer dizer chave). Troquem a chave e subam o site; ele tenta de novo sozinho em até 6 horas |
 | "O estorno precisa de vocês" no e-mail | O estorno automático do cartão não foi concluído. Abram a cobrança no Asaas pelo código que está na aba **Devoluções**; com dois cartões são dois códigos, e um deles pode já ter sido estornado. Se ela já aparece estornada, não façam nada. Se não, confiram o saldo da conta e estornem por lá. O motivo está em `refund_needs_the_couple`, em `docker compose logs backend`; `401` ou `403` quer dizer chave de API sem a permissão de estornar |
 | Total do `/admin` diferente do Asaas | Vale o extrato do Asaas. Os totais do site são brutos: não descontam taxas nem estorno **parcial**. No Pix Automático, o `/admin` separa o total prometido do que já entrou. E um pedido contestado no cartão fica como estornado mesmo que vocês ganhem a contestação (o log mostra `paid_event_after_refund`) |
-| `/admin` pede login e depois dá erro de acesso | `NOSSAFASE_CF_ACCESS_AUD`, `NOSSAFASE_CF_ACCESS_TEAM_DOMAIN` ou `NOSSAFASE_ADMIN_EMAILS` |
+| `/admin` não envia código ou recusa o código | Confira `NOSSAFASE_COUPLE_EMAILS`, `NOSSAFASE_PLANNER_EMAILS`, `NOSSAFASE_RESEND_API_KEY`, o domínio verificado no Resend e se a verificação foi feita no mesmo navegador em até 10 minutos |
 | O site abre, mas a lojinha e o mural dão erro, com `PoolTimeout` no log | O banco está fora do ar ou reiniciando. No Cloud Shell, `az postgres flexible-server show --resource-group casamento --name SEU-SERVIDOR --query state` precisa responder `Ready`. Se for `Stopped`, ligue com `az postgres flexible-server start --resource-group casamento --name SEU-SERVIDOR`. Quando ele volta, o site volta sozinho. Já estava `Ready`? Confira o firewall, duas linhas abaixo |
 | `abertura do banco` no log, e a API não sobe | O motivo vem na mesma linha. `password authentication failed`: a senha do `.env` não é a do usuário do site. `failed to resolve host`: nome do servidor errado, ou senha com `@` ou `/`. `certificate verify failed`: confira o fim do endereço em [Abrir o banco](#abrir-o-banco). `ConnectionTimeout`: firewall, na linha abaixo, ou banco parado, na linha acima |
 | `ConnectionTimeout` ou `no pg_hba.conf entry` | O firewall do banco não conhece o IP da máquina, que muda se ela for recriada. Veja o IP com `az vm show --resource-group casamento --name nossafase --show-details --query publicIps` e libere-o com `az postgres flexible-server firewall-rule create --resource-group casamento --server-name SEU-SERVIDOR --name maquina --start-ip-address IP_DA_MAQUINA`. Leva até 5 minutos para valer |
@@ -689,8 +703,8 @@ de convidados podem ter sido expostos, siga também o
 ## 11. Apagar os dados e encerrar
 
 `/privacidade` promete que os dados pessoais saem do site em **25/11/2027**, 180 dias depois da festa. Nada faz isso
-sozinho: coloquem um lembrete na agenda dos dois. O `scripts/lgpd_purge.py` apaga nome, e-mail, apelido, recado e o
-resto do que identifica alguém, e deixa presentes, valores e datas. Com o site no ar, no servidor:
+sozinho: coloquem um lembrete na agenda dos dois. O `scripts/lgpd_purge.py` apaga nome, e-mail, telefone, apelido,
+recado e o resto do que identifica alguém, e deixa presentes, valores e datas. Com o site no ar, no servidor:
 
 ```bash
 cd nossa-fase
@@ -699,7 +713,7 @@ docker compose exec -T backend python - --dry-run < scripts/lgpd_purge.py
 # 2. Apaga. Antes do prazo, recusa
 docker compose exec -T backend python - < scripts/lgpd_purge.py
 # 3. Descarta já as versões antigas das linhas, que o PostgreSQL guardaria por um tempo
-banco psql -c 'VACUUM (ANALYZE) orders, refund_requests, pix_automatic_plans, order_tokens'
+banco psql -c 'VACUUM (ANALYZE) orders, buyers, refund_requests, pix_automatic_plans, order_tokens'
 ```
 
 **Os backups ainda têm os dados por um tempo**, e não dá para apagar uma cópia da Azure à mão. As antigas somem sozinhas

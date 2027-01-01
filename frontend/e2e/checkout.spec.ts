@@ -90,7 +90,9 @@ test.describe('bloco de pagamento', () => {
     );
     await expect(block).toContainText('Os itens são convertidos em dinheiro para John e Laila.');
     await expect(block).toContainText('Não há venda nem entrega de mercadorias.');
-    await expect(block).toContainText(/Nome civil, CPF e e-mail são usados apenas para/);
+    await expect(block).toContainText(
+      /Nome completo, CPF, e-mail e telefone \(WhatsApp\) são usados para/,
+    );
     await expect(block).toContainText('Nunca aparecem no mural público.');
     await expectSerious(block);
     await expectHealthy(page);
@@ -313,7 +315,7 @@ test.describe('bandeira e parcelas', () => {
           nickname: null,
           privacy_version: PRIVACY_VERSION,
           lines: [{ item_id: 'teclado-barulhento', amount: '300.00' }],
-          payer: { full_name: PAYER.name, cpf: CPF, email: PAYER.email },
+          payer: { full_name: PAYER.name, cpf: CPF, email: PAYER.email, phone: PAYER.phone },
           payment: {
             method: 'credit_card',
             installments,
@@ -324,7 +326,7 @@ test.describe('bandeira e parcelas', () => {
               expiry_year: '2040',
               cvv: number === CARDS.amex ? '1234' : '123',
             },
-            billing: { postal_code: '01310100', address_number: '100', phone: '11999998888' },
+            billing: { postal_code: '01310100', address_number: '100' },
           },
         },
       });

@@ -1,7 +1,7 @@
-from typing import Annotated
+from typing import Annotated, Final
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Query, Request
+from fastapi import APIRouter, Cookie, Depends, Query, Request
 from pydantic import TypeAdapter
 
 from app.api.body import read_json
@@ -13,25 +13,31 @@ from app.api.schemas import (
     HideEntry,
 )
 from app.api.services import Services
-from app.domain.models import AdminMuralEntry, OrderId, SalesSummary
+from app.domain.errors import ForbiddenError
+from app.domain.models import AdminMuralEntry, AdminRole, OrderId, SalesSummary
 from app.infra.request_context import current_request_context
 
 _hide_commands: TypeAdapter[HideEntry] = TypeAdapter(HideEntry)
 
+ADMIN_SESSION_COOKIE: Final = "nossafase_admin_session"
+ADMIN_LOGIN_COOKIE: Final = "nossafase_admin_login"
 Before = Annotated[UUID | None, Query()]
 Limit = Annotated[int, Query(ge=1, le=100)]
 
 
-def new_admin_router(services: Services) -> APIRouter:
-    """Router vazio com o login do painel: toda rota posta nele já nasce protegida."""
+def new_admin_router(services: Services, *, roles: tuple[AdminRole, ...] = (AdminRole.COUPLE,)) -> APIRouter:
+    """Router vazio com o login e o papel do painel: toda rota posta nele já nasce protegida."""
+    allowed = frozenset(roles)
 
     async def require_admin(
-        cf_access_jwt_assertion: Annotated[str | None, Header(include_in_schema=False)] = None,
+        session_token: Annotated[str | None, Cookie(alias=ADMIN_SESSION_COOKIE, include_in_schema=False)] = None,
     ) -> None:
-        email = await services.authenticate_admin(cf_access_jwt_assertion)
+        identity = await services.admin_login.authenticate(session_token)
         context = current_request_context()
         if context is not None:
-            context.admin_email = email
+            context.admin_email = identity.email
+        if identity.role not in allowed:
+            raise ForbiddenError
 
     return APIRouter(
         prefix="/admin",

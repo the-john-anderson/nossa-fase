@@ -25,9 +25,11 @@ from app.domain.money import ZERO, Money
 OrderId = NewType("OrderId", UUID)
 MuralEntryId = NewType("MuralEntryId", UUID)
 OutboxId = NewType("OutboxId", UUID)
+AdminSessionId = NewType("AdminSessionId", UUID)
+BuyerId = NewType("BuyerId", UUID)
 
 # Versão vigente dos Termos de Uso e da Política de Privacidade. Muda junto com a do frontend (core/legal/legal.ts).
-PRIVACY_VERSION: Final = "2026-12-30"
+PRIVACY_VERSION: Final = "2026-12-31"
 # Assina o recado de quem não informou apelido. O nome civil do pagador nunca entra no lugar.
 ANONYMOUS_NICKNAME: Final = "Anônimo"
 # O Asaas aceita até 21 parcelas em Visa e Mastercard e até 12 nas outras bandeiras.
@@ -144,6 +146,20 @@ class EmailKind(StrEnum):
     REFUND_RECEIVED = "refund_received"
     REFUND_FAILED = "refund_failed"
     REFUND_DONE = "refund_done"
+    # Código de seis dígitos para entrar no painel. Enviado fora da fila de pedidos.
+    ADMIN_LOGIN_CODE = "admin_login_code"
+
+
+class AdminRole(StrEnum):
+    """Papel no painel. Os noivos veem tudo; a cerimonialista não vê finanças nem compradores."""
+
+    COUPLE = "couple"
+    PLANNER = "planner"
+
+
+class BuyerStatusFilter(StrEnum):
+    PAID = "paid"
+    UNPAID = "unpaid"
 
 
 # Os dois que saem quando o pagamento cai.
@@ -325,6 +341,8 @@ Email = Annotated[
     ),
 ]
 RawText = Annotated[str, StringConstraints(min_length=1, max_length=_RAW_TEXT_MAX)]
+Phone = Annotated[str, StringConstraints(pattern=r"^[0-9]{10,11}$")]
+OtpCode = Annotated[str, StringConstraints(pattern=r"^[0-9]{6}$")]
 
 
 class LineInput(DomainModel):
@@ -336,6 +354,7 @@ class Payer(DomainModel):
     full_name: PlainLine
     cpf: Annotated[SecretStr, Field(max_length=11), AfterValidator(_check_cpf)]
     email: Email
+    phone: Phone
 
 
 class PixPayment(DomainModel):
@@ -370,7 +389,6 @@ def _expired_card() -> PydanticCustomError:
 class Billing(DomainModel):
     postal_code: Annotated[str, StringConstraints(pattern=r"^[0-9]{8}$")]
     address_number: Annotated[PlainLine, StringConstraints(max_length=10)]
-    phone: Annotated[str, StringConstraints(pattern=r"^[0-9]{10,11}$")]
 
 
 class CardPayment(DomainModel):
@@ -682,6 +700,7 @@ class NewOrder(DomainModel):
     idempotency_key: UUID
     fingerprint: str
     token_hash: str
+    payer_phone: Phone
 
 
 class Reservation(DomainModel):
@@ -790,3 +809,60 @@ class EmailMessage(DomainModel):
     subject: str
     html: str
     text: str
+
+
+# --- Login do painel e base de compradores ------------------------------------------------------------------------
+
+
+class AdminIdentity(DomainModel):
+    email: str
+    role: AdminRole
+
+
+class RequestLoginCode(DomainModel):
+    email: Email
+
+
+class VerifyLoginCode(DomainModel):
+    email: Email
+    code: OtpCode
+
+
+class NewLoginCode(DomainModel):
+    id: UUID
+    email: str
+    code_hash: str
+    created_at: datetime
+    expires_at: datetime
+
+
+class NewAdminSession(DomainModel):
+    id: AdminSessionId
+    token_hash: str
+    email: str
+    role: AdminRole
+    created_at: datetime
+    expires_at: datetime
+
+
+class Buyer(DomainModel):
+    id: BuyerId
+    email: str
+    full_name: str
+    phone: Phone
+    has_paid_order: bool
+    orders_count: int
+    last_order_status: OrderStatus
+    last_order_at: datetime
+    linked_family_id: UUID | None = None
+    created_at: datetime
+
+
+class UpdateBuyer(DomainModel):
+    full_name: PlainLine
+    phone: Phone
+
+
+class BuyerCursor(DomainModel):
+    last_order_at: datetime
+    id: BuyerId

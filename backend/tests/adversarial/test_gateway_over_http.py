@@ -13,7 +13,6 @@ from pydantic import SecretStr
 from app.application.email_worker import MAX_AGE, EmailOutboxWorker
 from app.infra.email.composer import ThemedEmailComposer
 from app.infra.email.services import ResendEmailService
-from tests.access_tokens import access_token
 from tests.adversarial.production import QR_CODE, Production, running_production
 from tests.adversarial.support import as_object, assert_problem, order_id_of, place
 from tests.factories import PaymentEventFactory, card_payment
@@ -145,7 +144,8 @@ async def test_a_webhook_with_another_value_does_not_pay(shop: Production, value
     answer = await shop.webhook("PAYMENT_RECEIVED", order_id, value=value)
     # Um número que nem cabe é recusado na leitura; os outros são registrados sem efeito.
     assert answer.status_code == (422 if "e" in value else 200)
-    summary = await shop.client.get("/api/admin/summary", headers={"Cf-Access-Jwt-Assertion": access_token()})
+    _ = await shop.login_admin()
+    summary = await shop.client.get("/api/admin/summary")
     assert '"paid_orders":0,"pending_orders":1' in summary.text
 
 

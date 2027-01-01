@@ -1,0 +1,93 @@
+.login-card {
+  display: grid;
+  gap: 1.25rem;
+  max-width: 32rem;
+  margin-top: 1.5rem;
+  padding: 1.75rem;
+  border: 2px solid var(--md-outline-variant);
+  border-radius: var(--shape-lg);
+  background: var(--md-surface-container-low);
+}
+
+.login-head {
+  --icon-size: 1.5rem;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+
+h2 {
+  font-size: var(--text-title);
+}
+
+.soft,
+.hint {
+  color: var(--md-on-surface-variant);
+  font-size: var(--text-caption);
+}
+
+form {
+  display: grid;
+  gap: 1rem;
+}
+
+.field {
+  display: grid;
+  gap: 0.375rem;
+}
+
+label {
+  font-weight: 700;
+}
+
+input {
+  width: 100%;
+  min-height: 48px;
+  padding: 0.625rem 0.875rem;
+  border: 2px solid var(--md-outline);
+  border-radius: var(--shape-md);
+  background: var(--md-surface);
+  color: var(--md-on-surface);
+  font: inherit;
+  font-size: max(1rem, 1em);
+}
+
+input:focus-visible {
+  outline: 3px solid var(--md-primary);
+  outline-offset: 2px;
+}
+
+.code-input {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 1.375rem;
+  font-weight: 700;
+  letter-spacing: 0.35em;
+  text-align: center;
+}
+
+.target {
+  font-size: var(--text-caption);
+  overflow-wrap: anywhere;
+}
+
+.notice {
+  padding: 0.75rem 1rem;
+  border: 2px solid var(--md-secondary);
+  border-radius: var(--shape-md);
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+}
+
+.alert {
+  padding: 0.75rem 1rem;
+  border: 2px solid var(--md-error);
+  border-radius: var(--shape-md);
+  background: var(--md-error-container);
+  color: var(--md-on-error-container);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.625rem;
+}

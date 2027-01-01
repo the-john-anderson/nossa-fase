@@ -16,7 +16,7 @@
         CPF e dados do cartão não são gravados neste site. Passam pelo nosso servidor só no momento
         do pagamento e seguem para o Asaas, que processa a cobrança.
       </li>
-      <li>Nome completo, CPF e e-mail nunca aparecem no mural público.</li>
+      <li>Nome completo, CPF, e-mail e telefone nunca aparecem no mural público.</li>
       <li>
         O recado é opcional. Se você deixar um, ele fica público com o apelido que escolher, ou como
         Anônimo, e sai do mural quando você pedir.
@@ -60,9 +60,10 @@
     <h3>O que é obrigatório</h3>
     <p>
       Nome completo e CPF, porque o Asaas não emite a cobrança nem a autorização de Pix Automático
-      sem eles, e e-mail, para enviar o recibo, o boleto e os avisos do pagamento (como pagamento
-      desfeito ou interrupção do Pix Automático). Sem esses três dados não é possível pagar. Apelido
-      e recado são opcionais.
+      sem eles; e-mail, para enviar o recibo, o boleto e os avisos do pagamento (como pagamento
+      desfeito ou interrupção do Pix Automático); e telefone com WhatsApp, usado na prevenção a
+      fraude do cartão e guardado para contato e envio de convites pelos noivos. Sem esses quatro
+      dados não é possível pagar. Apelido e recado são opcionais.
     </p>
 
     <h3>O que fica público</h3>
@@ -152,9 +153,9 @@
         ficam arquivados no site.
       </li>
       <li>
-        <strong>Também apagamos</strong> nome, e-mail, apelido, código de cliente no Asaas,
-        assinatura do envio, credencial de acompanhamento, fila de e-mails e motivo e comentário da
-        devolução de cada pedido.
+        <strong>Também apagamos</strong> nome, e-mail, telefone (e o registro no cadastro de
+        compradores), apelido, código de cliente no Asaas, assinatura do envio, credencial de
+        acompanhamento, fila de e-mails e motivo e comentário da devolução de cada pedido.
       </li>
       <li>
         <strong>Uma exceção, no Pix Automático:</strong> se o pedido está pago, a autorização está
@@ -209,8 +210,9 @@
     />
     <p>
       A Cloudflare pode gravar um cookie próprio, como o <code>cf_clearance</code>, se precisar
-      conferir que um acesso não é automático. O painel dos noivos usa um cookie de login da
-      Cloudflare, que os convidados não recebem.
+      conferir que um acesso não é automático. O painel administrativo usa cookies próprios de login
+      e sessão (<code>nossafase_admin_login</code>, por 10 minutos, e
+      <code>nossafase_admin_session</code>, por 24 horas), que os convidados nunca recebem.
     </p>
     <p>
       Você pode apagar tudo isso nas configurações do navegador. Se houver um pagamento em
@@ -281,7 +283,10 @@
         CPF e dados do cartão não são gravados, e um filtro remove dados pessoais dos registros do
         servidor.
       </li>
-      <li>Só os noivos entram no painel que mostra nomes e valores, com login próprio.</li>
+      <li>
+        Só os noivos entram no painel que mostra nomes, telefones e valores, por código temporário
+        de seis dígitos enviado ao e-mail autorizado.
+      </li>
       <li>
         As cópias de segurança são automáticas e criptografadas e ficam na Microsoft Azure, em São
         Paulo. Só os noivos conseguem restaurá-las.

@@ -30,6 +30,7 @@ from app.domain.models import (
 )
 
 VALID_CPF: Final = "52998224725"
+VALID_PHONE: Final = "11999999999"
 VALID_CARD: Final = "4111111111111111"
 DECLINED_CARD: Final = "4000000000000002"
 AMBIGUOUS_CARD: Final = "4000000000000044"
@@ -51,6 +52,7 @@ class PayerFactory(ModelFactory[Payer]):
     full_name = "Maria da Silva"
     cpf = SecretStr(VALID_CPF)
     email = "maria@example.com"
+    phone = VALID_PHONE
 
 
 class CardFactory(ModelFactory[Card]):
@@ -64,7 +66,6 @@ class CardFactory(ModelFactory[Card]):
 class BillingFactory(ModelFactory[Billing]):
     postal_code = "01001000"
     address_number = "123"
-    phone = "11999999999"
 
 
 class CardPaymentFactory(ModelFactory[CardPayment]):
@@ -162,7 +163,12 @@ def pix_payload(**changes: object) -> Json:
         "nickname": "Tia do Pavê",
         "privacy_version": PRIVACY_VERSION,
         "lines": [{"item_id": "sofa-soneca", "amount": "320.00"}],
-        "payer": {"full_name": "Maria da Silva", "cpf": VALID_CPF, "email": "maria@example.com"},
+        "payer": {
+            "full_name": "Maria da Silva",
+            "cpf": VALID_CPF,
+            "email": "maria@example.com",
+            "phone": VALID_PHONE,
+        },
         "payment": {"method": "pix"},
     }
     return payload | changes
@@ -179,7 +185,7 @@ def card_payment(number: str = VALID_CARD, installments: int = 1) -> Json:
             "expiry_year": "2090",
             "cvv": "123",
         },
-        "billing": {"postal_code": "01001000", "address_number": "123", "phone": "11999999999"},
+        "billing": {"postal_code": "01001000", "address_number": "123"},
     }
 
 

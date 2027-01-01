@@ -186,6 +186,8 @@ GRANT SELECT (order_id, number, status, amount_cents, due_date, paid_at, returne
     stuck_alert_at) ON pix_automatic_installments TO ai_readonly;
 GRANT SELECT (order_id, state, requested_at, closed_at, next_attempt_at, attempts) ON refund_requests TO ai_readonly;
 GRANT SELECT (type, received_at) ON webhook_events TO ai_readonly;
+GRANT SELECT (id, has_paid_order, orders_count, last_order_status, last_order_at, created_at, updated_at)
+    ON buyers TO ai_readonly;
 \password ai_readonly
 ```
 

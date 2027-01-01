@@ -1,6 +1,7 @@
-"""O backend montado como em produção. Só a rede é simulada: Asaas, Resend e Cloudflare respondem por aqui."""
+"""O backend montado como em produção. Só a rede é simulada: Asaas e Resend respondem por aqui."""
 
 import asyncio
+import re
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final
@@ -13,9 +14,8 @@ from pydantic import SecretStr
 from app.api.application import create_app
 from app.composition import build_services
 from app.infra.config import Settings
-from tests.access_tokens import AUDIENCE, EMAIL, KEY, TEAM, certs, public_jwk
 from tests.factories import pix_payload
-from tests.fake_http import Reply, reply
+from tests.fake_http import Reply, body_of, reply
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -24,12 +24,14 @@ ASAAS_KEY: Final = "chave-de-producao-do-asaas"
 RESEND_KEY: Final = "chave-de-producao-do-resend"
 WEBHOOK_TOKEN: Final = "token-de-producao-do-webhook-com-folga"
 IDEMPOTENCY_SECRET: Final = "segredo-de-producao-da-idempotencia"
+COUPLE_EMAIL: Final = "john@example.com"
+PLANNER_EMAIL: Final = "cerimonialista@example.com"
 PROXY: Final = "10.0.0.2"
 QR_CODE: Final = {"encodedImage": "iVBORw0KGgo=", "payload": "00020126", "expirationDate": "2027-05-02 23:59:59"}
+_OTP_CODE: Final = re.compile(r"\b(\d{6})\b")
 
 _ASAAS: Final = "https://api.asaas.com/v3"
 _ROUTES: Final = {
-    f"GET {TEAM}/cdn-cgi/access/certs": "certs",
     f"POST {_ASAAS}/customers": "customers",
     f"POST {_ASAAS}/payments": "payments",
     f"GET {_ASAAS}/payments": "search",
@@ -50,17 +52,16 @@ def production_settings(database_url: SecretStr, **changes: object) -> Settings:
         "email_provider": "resend",
         "resend_api_key": SecretStr(RESEND_KEY),
         "email_from": "Lojinha <lojinha@loja.test>",
-        "couple_emails": "john@example.com,laila@example.com",
-        "admin_auth_mode": "cloudflare",
-        "admin_emails": EMAIL,
-        "cf_access_team_domain": TEAM,
-        "cf_access_aud": AUDIENCE,
+        "couple_emails": f"{COUPLE_EMAIL},laila@example.com",
+        "planner_emails": PLANNER_EMAIL,
+        "admin_auth_mode": "otp",
         "idempotency_secret": SecretStr(IDEMPOTENCY_SECRET),
         "cookie_secure": True,
         "trusted_proxies": "10.0.0.0/8",
         # Os testes de limite baixam estes valores; os outros disparam muitas requisições do mesmo IP.
         "rate_limit_orders": 1000,
         "rate_limit_refunds": 1000,
+        "rate_limit_login": 1000,
         "rate_limit_requests": 10_000,
     }
     # Validada com o endereço de produção, a configuração troca só o banco: o dos testes não fala TLS.
@@ -69,7 +70,6 @@ def production_settings(database_url: SecretStr, **changes: object) -> Settings:
 
 def _default_answers() -> dict[str, Reply]:
     return {
-        "certs": certs(public_jwk(KEY, "k1")),
         "customers": reply(200, {"id": "cus_1"}),
         "payments": reply(200, {"id": "pay_1"}),
         "search": reply(200, {"data": []}),
@@ -129,6 +129,19 @@ class Production:
     async def next_email(self) -> httpx.Request:
         async with asyncio.timeout(5):
             return await self.network.emails.get()
+
+    async def login_admin(self, email: str = COUPLE_EMAIL) -> tuple[str, str]:
+        asked = await self.client.post("/api/admin/auth/request-code", json={"email": email})
+        assert asked.status_code == 202, asked.text
+        sent = await self.next_email()
+        match = _OTP_CODE.search(str(body_of(sent)["text"]))
+        assert match is not None
+        code = match.group(1)
+        verified = await self.client.post("/api/admin/auth/verify-code", json={"email": email, "code": code})
+        assert verified.status_code == 200, verified.text
+        token = self.client.cookies.get("nossafase_admin_session")
+        assert token is not None
+        return code, token
 
     def charges(self) -> int:
         """Quantas vezes o Asaas foi mandado cobrar."""

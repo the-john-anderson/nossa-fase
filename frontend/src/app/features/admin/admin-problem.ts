@@ -4,9 +4,8 @@ import { type ApiError } from '../../core/api/api-error';
 import { Button } from '../../shared';
 
 /**
- * Erro do painel. Sem sessão, só uma navegação completa resolve: é ela que passa pelo login do
- * Cloudflare Access. Com a sessão vencida, o Access redireciona a chamada da API para outro domínio
- * e o navegador a bloqueia, então `network` também oferece o recarregamento.
+ * Erro do painel. Sem sessão ou com sessão vencida, recarregar `/admin` abre a tela de login por
+ * código de 6 dígitos.
  */
 @Component({
   selector: 'app-admin-problem',
@@ -17,8 +16,12 @@ import { Button } from '../../shared';
         <h2>Só entra quem é da casa</h2>
         <p>{{ error().message }}</p>
         <p>
-          O painel é protegido pelo Cloudflare Access. Recarregue a página para abrir o login e
-          entre com o e-mail autorizado. Se você já entrou, a sessão pode ter vencido.
+          @if (error().kind === 'forbidden') {
+            Esta área é exclusiva dos noivos.
+          } @else {
+            A sessão expirou ou não está ativa. Recarregue a página para entrar com o código de 6
+            dígitos enviado ao seu e-mail.
+          }
         </p>
       } @else {
         <h2>O painel não respondeu</h2>

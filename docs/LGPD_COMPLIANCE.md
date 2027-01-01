@@ -11,7 +11,7 @@ pessoais, por quê, e o que vocês precisam fazer com as próprias mãos.
 | --- | --- |
 | Versão da Política e dos Termos | `2026-12-30` |
 | Dados pessoais no site | até **25/11/2027**, 180 dias depois da festa. Só o código do cliente no Asaas pode passar disso, enquanto houver parcela do Pix Automático por criar (seção 4) |
-| Pedido que não foi pago | apagado por inteiro em 30 dias; o código Pix e a linha do boleto, assim que o pedido é pago, recusado ou vence |
+| Pedido que não foi pago | apagado em 30 dias; o código Pix e a linha do boleto, assim que o pedido é pago, recusado ou vence. O contato na base de compradores não sai junto: fica até 25/11/2027 ou a exclusão (seção 4) |
 | Backups | 30 dias, na Azure. Ela pode levar até 3 dias a mais para apagar os arquivos, já sem dar para restaurar deles |
 | Quem responde (controlador) | John Anderson Ferreira Pereira, por e-mail e WhatsApp. O padrão fica no `define` de `frontend/angular.json`; `LEGAL_CONTROLLER_NAME`, `LEGAL_CONTACT_EMAIL`, `LEGAL_CONTACT_PHONE` e `LEGAL_CONTROLLER_DOCUMENT` no `.env` têm prioridade |
 
@@ -43,16 +43,17 @@ Registro simplificado, para apresentar à ANPD se ela pedir. Os titulares são o
 
 | Operação | Dados | Finalidade | Base legal (LGPD) | Quem mais trata | Retenção | Medidas |
 | --- | --- | --- | --- | --- | --- | --- |
-| **Cobrança por Pix ou boleto** | Nome, CPF, e-mail, presentes, valores, código Pix ou linha, código de barras e vencimento do boleto | Emitir e confirmar o pagamento | Art. 7º, V e II | Asaas; Cloudflare e Azure, no caminho | Site: até 25/11/2027, ou 30 dias se não foi pago. Código Pix e boleto: só enquanto se espera o pagamento. CPF: nunca gravado. Asaas: 10 anos ou mais | HTTPS; CPF só em memória; filtro nos logs |
-| **Cobrança por Pix Automático** | Nome, CPF, e-mail, presentes, valores, QR Code da 1ª parcela, código da autorização, código do cliente no Asaas e cronograma de parcelas (valores, vencimentos, situação e datas de pagamento) | Cobrar a 1ª parcela, registrar a autorização de débito recorrente e agendar no Asaas as parcelas mensais seguintes sem guardar o CPF | Art. 7º, V e II | Asaas; Cloudflare e Azure, no caminho | Site: até 25/11/2027, ou 30 dias se não foi pago. QR Code: só enquanto espera a 1ª parcela. Código do cliente no Asaas: sai no expurgo ou, se ainda houver parcela por criar em um pedido pago e com a autorização ativa, logo depois de a última ser criada. CPF: nunca gravado. Cronograma e código da autorização: ficam sem o nome depois do expurgo. Asaas: 10 anos ou mais | HTTPS; CPF só em memória; filtro nos logs; o convidado cancela débitos futuros quando quiser no aplicativo do banco (ou o casal cancela pelo painel) |
-| **Cobrança em um ou dois cartões** | Nome, CPF, e-mail, presentes, valores e, de cada cartão, número, nome impresso, validade e CVV; CEP, número do endereço, telefone e IP. Com dois cartões, o valor e as parcelas de cada um | Autorizar, cobrar e prevenir fraude | Art. 7º, V, II e IX | Asaas; Cloudflare e Azure, no caminho | Cartão, endereço, telefone e IP: nunca gravados no site. Valor, parcelas, código da cobrança e data da devolução de cada cartão: ficam com o pedido, sem o nome depois do expurgo | Idem, mais o freio de cartões recusados. Ver seção 6 |
+| **Cobrança por Pix ou boleto** | Nome, CPF, e-mail, telefone (WhatsApp), presentes, valores, código Pix ou linha, código de barras e vencimento do boleto | Emitir e confirmar o pagamento; guardar contato para os noivos | Art. 7º, V, II e IX | Asaas; Cloudflare e Azure, no caminho | Site: até 25/11/2027, ou 30 dias se não foi pago (contato em `buyers` até 25/11/2027 ou exclusão). Código Pix e boleto: só enquanto se espera o pagamento. CPF: nunca gravado. Asaas: 10 anos ou mais | HTTPS; CPF só em memória; telefone gravado apenas em `buyers`, nunca em `orders` ou logs |
+| **Cobrança por Pix Automático** | Nome, CPF, e-mail, telefone (WhatsApp), presentes, valores, QR Code da 1ª parcela, código da autorização, código do cliente no Asaas e cronograma de parcelas (valores, vencimentos, situação e datas de pagamento) | Cobrar a 1ª parcela, registrar a autorização de débito recorrente e agendar no Asaas as parcelas mensais seguintes sem guardar o CPF | Art. 7º, V, II e IX | Asaas; Cloudflare e Azure, no caminho | Site: até 25/11/2027, ou 30 dias se não foi pago. QR Code: só enquanto espera a 1ª parcela. Código do cliente no Asaas: sai no expurgo ou, se ainda houver parcela por criar em um pedido pago e com a autorização ativa, logo depois de a última ser criada. CPF: nunca gravado. Cronograma e código da autorização: ficam sem o nome depois do expurgo. Asaas: 10 anos ou mais | HTTPS; CPF só em memória; filtro nos logs; o convidado cancela débitos futuros quando quiser no aplicativo do banco (ou o casal cancela pelo painel) |
+| **Cobrança em um ou dois cartões** | Nome, CPF, e-mail, telefone (WhatsApp), presentes, valores e, de cada cartão, número, nome impresso, validade e CVV; CEP, número do endereço e IP. Com dois cartões, o valor e as parcelas de cada um | Autorizar, cobrar e prevenir fraude | Art. 7º, V, II e IX | Asaas; Cloudflare e Azure, no caminho | Cartão, endereço e IP: nunca gravados no site. Telefone: guardado apenas em `buyers` até 25/11/2027 ou exclusão. Valor, parcelas, código da cobrança e data da devolução de cada cartão: ficam com o pedido, sem o nome depois do expurgo | Idem, mais o freio de cartões recusados. Ver seção 6 |
+| **Base de compradores (`buyers`)** | Nome completo, e-mail, telefone (WhatsApp), contagem e status do último pedido | Contato e envio de convites pelos noivos | Art. 7º, IX (legítimo interesse dos noivos na organização do evento; seção 3) | Azure (banco) | Até 25/11/2027, ou exclusão manual / anonimização do último pedido do titular | Acesso exclusivo aos noivos (`role = couple`); nunca em API pública nem em logs; `STATISTICS 0` no PostgreSQL |
 | **Boleto, recibo, avisos de pagamento e aviso ao casal** | Nome, e-mail, código do pedido, presentes, forma e data do pagamento, valores (de cada cartão, se forem dois, ou das parcelas no Pix Automático); no e-mail do boleto, linha digitável e vencimento, sem repetir o nome do pagador nem o recado; no recibo e no aviso ao casal, também apelido e recado, se houver | Entregar o boleto, comprovar o pagamento, avisar se o pagamento com dois cartões for desfeito (`payment_undone`), avisar quando o Pix Automático for interrompido (`pix_auto_stopped`) e avisar os noivos (inclusive alertas do Pix Automático, `pix_auto_alert`) | Art. 7º, V; apelido e recado, art. 7º, I | Resend (EUA) | Fila no site: até 25/11/2027. Resend: 30 dias. Caixa do casal: apagar no mesmo prazo do site | Sem CPF nem cartão no e-mail; e-mail de boleto sem nome do pagador e com teto diário (3 por endereço em 24h e `NOSSAFASE_BOLETO_EMAILS_PER_DAY`, padrão 30/dia); **Open Tracking e Click Tracking desligados** no domínio do Resend (sem pixel de abertura nem reescrita de links, mantendo o `#<order_id>` de `/devolucao` fora de terceiros) |
 | **Devolução** | Código do pedido, e-mail, motivo, comentário (opcional) e datas. No boleto, os dados da conta para receber e os documentos que o Asaas exigir, que o convidado informa direto ao Asaas e não passam pelo site | Devolver o valor e responder | Art. 7º, V | Asaas; Resend (EUA) | Site: até 25/11/2027. Resend: 30 dias. Caixa do casal: apagar no mesmo prazo do site | O comentário só aparece no painel e no aviso ao casal; limite de tentativas; mesma resposta para código ou e-mail errado; no Pix Automático, o convidado cancela parcelas futuras no app do banco e o casal estorna parcelas já pagas pelo Asaas |
 | **Mural** | Apelido (opcional), recado, nome dos presentes, data | Publicar a homenagem | Art. 7º, I | Cloudflare e Azure; é público | Até o convidado pedir, ou 25/11/2027 | Padrão é "sem recado"; nunca mostra nome completo nem valor; `noindex` |
 | **Acompanhar o pedido** | Cookie `order_token`, código do pedido no navegador | Só quem pagou vê o próprio pedido, e não há cobrança repetida | Art. 7º, V | Cloudflare e Azure, no caminho | Cookie: 7 dias; 30 no boleto. No banco, só o hash, até 25/11/2027 | `HttpOnly`, `Secure`, `SameSite=Strict` |
 | **Aceite** | Versão, data e hora | Provar o que foi aceito | Art. 7º, VI | Azure | Fica com o pedido, sem o nome depois do expurgo | Gravado pelo servidor |
 | **Segurança** | IP | Conter ataque e excesso de pedidos | Art. 7º, IX (seção 3) | Cloudflare | No servidor, minutos em memória | Logs do site sem IP nem navegador |
-| **Painel** | E-mail dos noivos | Controlar quem entra | Art. 7º, VI | Cloudflare Access | Logs rotativos: 5 arquivos de 10 MB por serviço | Login na Cloudflare e lista de e-mails na API |
+| **Painel (OTP e sessão)** | E-mail dos noivos e cerimonialista, hash do código OTP e hash da sessão | Controlar quem entra e separar permissões (`couple` vs `planner`) | Art. 7º, VI | Resend (envio do código) e Azure | Códigos OTP: apagados após 2 dias; sessões: válidas 24h e apagadas após 7 dias | Allowlist fechada via `.env`; apenas HMAC-SHA256 / SHA-256 no banco; cookies `HttpOnly`, `Secure` |
 | **Backup** | Cópia do banco | Não perder os pedidos | Art. 7º, IX (seção 3) | Azure | 30 dias | Feito e criptografado pela Azure; não dá para baixar, só restaurar com a conta de vocês |
 
 O servidor, o banco (PostgreSQL gerenciado) e os backups automáticos ficam na Azure, em São Paulo. A conexão entre o
@@ -60,16 +61,17 @@ servidor e o banco é criptografada: sem isso, o site não sobe em produção.
 
 ## 3. Legítimo interesse: a avaliação (art. 10)
 
-Usado só na segurança, na prevenção a fraude e no backup. Segue as fases do guia da ANPD de fevereiro de 2024.
+Usado na segurança, na prevenção a fraude, no backup e no contato com os compradores. Segue as fases do guia da ANPD de
+fevereiro de 2024.
 
-| Fase | Segurança e fraude (IP) | Backup |
-| --- | --- | --- |
-| **Finalidade** | Barrar ataques e teste de cartões roubados, que prejudicam os convidados e o site | Recuperar pedidos pagos depois de uma falha |
-| **Necessidade** | Sem IP não há como limitar abuso. Fica em memória, por até 10 minutos, e não vai para o banco nem para os logs | A cópia é do banco inteiro, mas o banco já não tem CPF nem cartão. 30 dias bastam para notar um erro |
-| **Balanceamento** | Quem paga pela internet espera essa proteção. Não há perfil nem outro uso | Quem deu um presente espera que o registro não se perca. O risco é alguém entrar na conta da Azure e restaurar uma cópia |
-| **Salvaguardas** | Aviso em `/privacidade`; revisão humana de quem for barrado por engano | Criptografia da Azure, conta com verificação em duas etapas, exclusão em 30 dias, exclusões refeitas ao restaurar |
+| Fase | Segurança e fraude (IP) | Backup | Contato com compradores (`buyers`) |
+| --- | --- | --- | --- |
+| **Finalidade** | Barrar ataques e teste de cartões roubados, que prejudicam os convidados e o site | Recuperar pedidos pagos depois de uma falha | Agradecer o presente e convidar para a festa quem tentou ou concluiu uma compra |
+| **Necessidade** | Sem IP não há como limitar abuso. Fica em memória, por até 10 minutos, e não vai para o banco nem para os logs | A cópia é do banco inteiro, mas o banco já não tem CPF nem cartão. 30 dias bastam para notar um erro | Só nome, e-mail, telefone e a situação dos pedidos, sem CPF, cartão nem valores. Sem um contato não há como convidar |
+| **Balanceamento** | Quem paga pela internet espera essa proteção. Não há perfil nem outro uso | Quem deu um presente espera que o registro não se perca. O risco é alguém entrar na conta da Azure e restaurar uma cópia | Quem compra um presente de casamento conhece os noivos e pode esperar o contato deles. A expectativa é menor em quem não concluiu a compra, e o contato dele fica mais tempo que o pedido: **confirmar**. Não há propaganda, perfil nem venda de dados |
+| **Salvaguardas** | Aviso em `/privacidade`; revisão humana de quem for barrado por engano | Criptografia da Azure, conta com verificação em duas etapas, exclusão em 30 dias, exclusões refeitas ao restaurar | Aviso em `/privacidade`; só os noivos veem; nada em API pública nem em logs; quem se opõe sai na hora, pela aba Compradores; tudo sai em 25/11/2027 |
 
-Conclusão: os dois usos cabem no legítimo interesse, enquanto essas salvaguardas existirem.
+Conclusão: os três usos cabem no legítimo interesse, enquanto essas salvaguardas existirem.
 
 ## 4. Quando um convidado pede algo (arts. 18 a 20)
 
@@ -79,13 +81,13 @@ dados: o pedido veio do e-mail do pagamento, ou ela sabe o código do pedido. Nu
 
 | Pedido | O que fazer |
 | --- | --- |
-| **Confirmar, ver ou levar os dados** (I, II, V) | Rodar a consulta abaixo e mandar o resultado para o e-mail do pedido. CPF e cartão não estão no site: para eles, indicar o Asaas |
-| **Corrigir** (III) | O painel não edita. Nome ou e-mail errado: corrigir no banco, como abaixo. Recado: ocultar no painel, porque um texto novo exigiria outro envio |
-| **Apagar** (IV e VI) | Botão **Apagar dados pessoais**, no `/admin`, em Contribuições, detalhes do pedido. Depois, os passos da lista de exclusões |
+| **Confirmar, ver ou levar os dados** (I, II, V) | Rodar as duas consultas abaixo, a dos pedidos e a do cadastro de comprador, e mandar o resultado para o e-mail do pedido. CPF e cartão não estão no site: para eles, indicar o Asaas |
+| **Corrigir** (III) | O nome e o telefone do cadastro: **Editar**, na aba Compradores do `/admin`. Isso não muda os pedidos: o nome no pedido e o e-mail, nos dois lugares, se corrigem no banco, como abaixo. Recado: ocultar no painel, porque um texto novo exigiria outro envio |
+| **Apagar** (IV e VI) | Botão **Apagar dados pessoais**, no `/admin`, em Contribuições, detalhes do pedido, em **cada** pedido da pessoa. Depois, conferir a aba Compradores: se o cadastro continua lá, ou se não resta pedido nenhum (o não pago some em 30 dias, mas o contato fica), usar **Excluir**. Por fim, os passos da lista de exclusões |
 | **Saber com quem foi compartilhado** (VII) | Seção 3 de `/privacidade`. Sobre transferência internacional, também em 15 dias |
 | **Retirar o recado** (IX) | **Ocultar**, na aba Mural, tira do ar na hora. Se a pessoa retirou o consentimento, usar também **Apagar dados pessoais** |
 | **Devolver o dinheiro** | Não é um pedido da LGPD: indicar o formulário `/devolucao`. No cartão, com um ou dois, o estorno é automático; no Pix e no boleto, vocês decidem e estornam no painel do Asaas. No Pix Automático, o convidado pode cancelar as parcelas futuras direto no aplicativo do banco quando quiser; para devolver as já pagas, vocês estornam cada uma no painel do Asaas, e o site cancela a autorização quando todas voltam. Havendo parcela para vencer, cancelem antes no `/admin` |
-| **Opor-se ou pedir revisão** (art. 18, § 2º, e art. 20) | Ler o caso e responder com o motivo |
+| **Opor-se ou pedir revisão** (art. 18, § 2º, e art. 20) | Ler o caso e responder com o motivo. Quem não quer mais contato nem convite: **Excluir**, na aba Compradores. Um pedido novo com o mesmo e-mail cria o cadastro de novo |
 
 Os comandos abaixo são para colar no `psql`, que o comando `banco` abre no servidor
 ([`DEPLOY.md`](DEPLOY.md#abrir-o-banco)). O primeiro traz todos os pedidos de um e-mail, um campo por linha, com os
@@ -114,19 +116,40 @@ WHERE lower(o.payer_email) = lower('CONVIDADO@EXEMPLO.COM')
 ORDER BY o.created_at \gx
 ```
 
-O segundo corrige um dado. Apóstrofo no nome se escreve dobrado, como em `D''Ávila`. A resposta precisa ser `UPDATE 1`:
-`UPDATE 0` quer dizer que o código está errado ou que os dados do pedido já foram apagados.
+O segundo traz o cadastro de comprador, com o telefone. Ele pode existir mesmo quando o primeiro não acha nada:
+
+```sql
+SELECT id AS cadastro, full_name, email_normalized, phone, has_paid_order, orders_count, last_order_status,
+       last_order_at, linked_family_id, created_at, updated_at
+FROM buyers
+WHERE email_normalized = lower('CONVIDADO@EXEMPLO.COM') \gx
+```
+
+O terceiro corrige o nome em um pedido. Apóstrofo no nome se escreve dobrado, como em `D''Ávila`. A resposta precisa ser
+`UPDATE 1`: `UPDATE 0` quer dizer que o código está errado ou que os dados do pedido já foram apagados.
 
 ```sql
 UPDATE orders SET payer_name = 'NOME CERTO' WHERE id = 'CODIGO-DO-PEDIDO' AND anonymized_at IS NULL;
 ```
 
+O quarto corrige o e-mail nos pedidos e no cadastro, sempre juntos: é pelo e-mail que o site acha o cadastro ao apagar
+um pedido. Se o segundo comando responder que o e-mail já existe (`buyers_email_normalized_key`), a pessoa já tem um
+cadastro com o endereço certo: excluam o do errado na aba Compradores.
+
+```sql
+UPDATE orders SET payer_email = 'CERTO@EXEMPLO.COM' WHERE lower(payer_email) = lower('ERRADO@EXEMPLO.COM');
+UPDATE buyers SET email_normalized = lower('CERTO@EXEMPLO.COM'), updated_at = now()
+WHERE email_normalized = lower('ERRADO@EXEMPLO.COM');
+```
+
 **O que o botão de apagar faz.** Saem das tabelas, na hora: nome, e-mail, apelido, recado, entrada no mural, código Pix,
 boleto, código do cliente no Asaas, assinatura do envio, credencial de acompanhamento, fila de e-mails e motivo e
-comentário da devolução. Ficam presentes, valores (e, com dois cartões, o valor e as parcelas de cada um; no Pix
-Automático, o cronograma de parcelas), datas, aceite, situação da devolução e o código das cobranças ou da autorização.
-Pelo código, quem tem a senha do Asaas ainda acha o pagador lá: por isso `/privacidade` diz isso em vez de prometer
-anonimato completo. Pedido à espera de pagamento não pode ser apagado; esperem ele ser pago, recusado ou vencer.
+comentário da devolução. O cadastro na aba Compradores, com o telefone, sai junto quando não resta outro pedido
+identificado com aquele e-mail; enquanto restar, ele fica. Ficam presentes, valores (e, com dois cartões, o valor e as
+parcelas de cada um; no Pix Automático, o cronograma de parcelas), datas, aceite, situação da devolução e o código das
+cobranças ou da autorização. Pelo código, quem tem a senha do Asaas ainda acha o pagador lá: por isso `/privacidade` diz
+isso em vez de prometer anonimato completo. Pedido à espera de pagamento não pode ser apagado; esperem ele ser pago,
+recusado ou vencer.
 
 **O que o botão não alcança.** O dado sai do site, mas ainda existe por um tempo em dois lugares:
 
@@ -137,7 +160,7 @@ anonimato completo. Pedido à espera de pagamento não pode ser apagado; esperem
   é reaproveitado. Para adiantar a limpeza, colem isto no `psql`:
 
   ```sql
-  VACUUM (ANALYZE) orders, refund_requests, pix_automatic_plans, order_tokens;
+  VACUUM (ANALYZE) orders, buyers, refund_requests, pix_automatic_plans, order_tokens;
   ```
 
 **A exceção do Pix Automático.** O código do cliente no Asaas (`pix_automatic_plans.customer_id`) fica no banco enquanto
@@ -150,9 +173,10 @@ mesmo a cancela no aplicativo do banco. Isso encerra as cobranças.
 ### Lista de exclusões
 
 Mantenham uma lista fora do site com três colunas: **código do pedido, data e o que foi feito** (sem nome nem e-mail).
-A cada exclusão:
+Se o cadastro de comprador foi excluído à parte, anotem também o código dele, o campo `cadastro` da segunda consulta:
+rodem-na antes de excluir. A cada exclusão:
 
-1. usem o botão e anotem na lista;
+1. usem o botão, ou **Excluir** na aba Compradores, e anotem na lista;
 2. apaguem da caixa de e-mail o aviso daquele presente;
 3. respondam ao convidado que o dado ainda fica nos backups por até 33 dias, sem uso (30 de prazo e até 3 para a Azure
    apagar os arquivos), e que o Asaas guarda os registros dele por lei.
@@ -324,7 +348,7 @@ Perguntem se o contador vê aí uma prestação de serviço.
 
 | O código faz | Vocês fazem |
 | --- | --- |
-| Não grava CPF, cartão, endereço, telefone nem IP | Responder ao canal em 15 dias |
+| Não grava CPF, cartão, endereço nem IP; o telefone fica só na base de compradores | Responder ao canal em 15 dias |
 | Não publica nome completo nem valores | Apagar avisos na caixa de e-mail e cópias do banco feitas à mão |
 | Recusa pedido sem o aceite da versão vigente | Rodar o expurgo em 25/11/2027 |
 | Apaga um pedido das tabelas do banco, na hora, pelo painel | Refazer exclusões depois de restaurar um backup |

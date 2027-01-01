@@ -21,12 +21,12 @@ from app.domain.models import (
 )
 from app.infra.db.mural import PostgresMuralRepository
 from app.infra.db.rows import fetch_all
-from tests.conftest import ADMIN_ASSERTION, WEBHOOK_TOKEN, World
+from tests.conftest import ADMIN_COOKIE, WEBHOOK_TOKEN, World
 from tests.factories import CardPaymentFactory, PaymentEventFactory, PlaceOrderFactory
 
 pytestmark = pytest.mark.anyio
 
-ADMIN = {"Cf-Access-Jwt-Assertion": ADMIN_ASSERTION}
+ADMIN = ADMIN_COOKIE
 
 
 async def _place(world: World, command: PlaceOrder | None = None) -> Order:

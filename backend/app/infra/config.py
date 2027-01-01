@@ -193,12 +193,8 @@ class Settings(BaseSettings):
     contact_email: Email | None = None
     contact_phone: Mobile | None = None
 
-    admin_auth_mode: Literal["dev", "cloudflare"] = "dev"
-    cf_access_team_domain: Annotated[
-        str | None, StringConstraints(pattern=r"^https://[a-z0-9-]+\.cloudflareaccess\.com$")
-    ] = None
-    cf_access_aud: Annotated[str | None, StringConstraints(pattern=r"^[A-Za-z0-9_-]{16,128}$")] = None
-    admin_emails: Annotated[tuple[Email, ...], NoDecode, BeforeValidator(_split_commas)] = ()
+    admin_auth_mode: Literal["dev", "otp"] = "dev"
+    planner_emails: Annotated[tuple[Email, ...], NoDecode, BeforeValidator(_split_commas)] = ()
 
     idempotency_secret: SecretStr = Field(default_factory=_random_secret)
     cookie_secure: bool = False
@@ -210,6 +206,8 @@ class Settings(BaseSettings):
     rate_limit_card_declines_window_seconds: Annotated[int, Field(ge=1)] = 600
     rate_limit_refunds: Annotated[int, Field(ge=1)] = 10
     rate_limit_refunds_window_seconds: Annotated[int, Field(ge=1)] = 600
+    rate_limit_login: Annotated[int, Field(ge=1)] = 20
+    rate_limit_login_window_seconds: Annotated[int, Field(ge=1)] = 600
     rate_limit_requests: Annotated[int, Field(ge=1)] = 240
     rate_limit_requests_window_seconds: Annotated[int, Field(ge=1)] = 60
     max_body_bytes: Annotated[int, Field(ge=1024)] = 32 * 1024
@@ -255,9 +253,14 @@ class Settings(BaseSettings):
         return []
 
     def _admin_problems(self) -> list[str]:
-        if self.admin_auth_mode == "cloudflare" and not (self.cf_access_team_domain and self.cf_access_aud):
-            return ["ADMIN_AUTH_MODE=cloudflare exige CF_ACCESS_TEAM_DOMAIN e CF_ACCESS_AUD"]
-        return []
+        problems: list[str] = []
+        couple = {email.strip().lower() for email in self.couple_emails}
+        planner = {email.strip().lower() for email in self.planner_emails}
+        if couple & planner:
+            problems.append("o mesmo e-mail não pode estar em COUPLE_EMAILS e PLANNER_EMAILS")
+        if self.admin_auth_mode == "otp" and not (couple or planner):
+            problems.append("ADMIN_AUTH_MODE=otp exige COUPLE_EMAILS ou PLANNER_EMAILS")
+        return problems
 
     def _production_problems(self) -> list[str]:
         given = self.model_fields_set
@@ -275,7 +278,6 @@ class Settings(BaseSettings):
                 not self.trusted_proxies,
                 "TRUSTED_PROXIES é obrigatório em produção: sem ele, todos os convidados dividem um só limite",
             ),
-            (not self.admin_emails, "ADMIN_EMAILS é obrigatório em produção"),
             (
                 any(network.prefixlen < _WIDEST_PROXY_PREFIX for network in self.trusted_proxies),
                 "TRUSTED_PROXIES não pode confiar em qualquer origem em produção",

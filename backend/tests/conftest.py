@@ -10,8 +10,11 @@ from pydantic import SecretStr
 
 from app.api.application import create_app
 from app.api.order_events import OrderStreams
+from app.api.routers.admin import ADMIN_SESSION_COOKIE
 from app.api.services import ApiOptions, RateLimits, Services
 from app.application.admin import AdminService
+from app.application.admin_login import AdminLoginService
+from app.application.buyers import BuyerService
 from app.application.card_capture import CardCaptureWorker, CardQueue
 from app.application.checkout import CardControls, CheckoutService, OrderLimits
 from app.application.code_recovery import CodeRecovery
@@ -22,16 +25,27 @@ from app.application.payment_events import PaymentEventService
 from app.application.pix_automatic_worker import PixAutomaticSignal, PixAutomaticWorker
 from app.application.refund_worker import RefundWorker
 from app.application.refunds import RefundService
-from app.domain.errors import UnauthorizedError
-from app.domain.models import Catalog, OrderId, PaymentCapabilities, PaymentEvent, PaymentMethod
+from app.domain.models import (
+    AdminIdentity,
+    AdminRole,
+    Catalog,
+    EmailMessage,
+    OrderId,
+    PaymentCapabilities,
+    PaymentEvent,
+    PaymentMethod,
+)
 from app.infra.catalog import load_catalog
 from app.infra.config import Settings
 from app.infra.db.admin import PostgresAdminRepository
+from app.infra.db.admin_login import PostgresAdminLoginRepository
+from app.infra.db.buyers import PostgresBuyerRepository
 from app.infra.db.database import Database
 from app.infra.db.mural import PostgresMuralRepository
 from app.infra.db.orders import PostgresOrderRepository
 from app.infra.db.outbox import PostgresEmailOutbox
 from app.infra.db.refunds import PostgresRefundRepository
+from app.infra.email.composer import ThemedEmailComposer
 from app.infra.notifier import InProcessNotifier
 from app.infra.payments.mock import MockPaymentGateway
 from app.infra.security.rate_limit import ClientLimiter, SlidingWindowCardBrake, StreamSlots
@@ -44,8 +58,12 @@ if TYPE_CHECKING:
     from fastapi import FastAPI
     from starlette.datastructures import Headers
 
-ADMIN_ASSERTION: Final = "assinatura-de-teste"
+ADMIN_SESSION: Final = "sessao-casal-de-teste"
+PLANNER_SESSION: Final = "sessao-planner-de-teste"
 ADMIN_EMAIL: Final = "noivos@example.com"
+PLANNER_EMAIL: Final = "cerimonialista@example.com"
+ADMIN_COOKIE: Final = {"Cookie": f"{ADMIN_SESSION_COOKIE}={ADMIN_SESSION}"}
+PLANNER_COOKIE: Final = {"Cookie": f"{ADMIN_SESSION_COOKIE}={PLANNER_SESSION}"}
 WEBHOOK_TOKEN: Final = "token-de-teste-com-mais-de-32-caracteres"
 
 # "ci" é determinístico; "dev" procura casos novos a cada execução. HYPOTHESIS_PROFILE escolhe à mão.
@@ -80,6 +98,24 @@ class SignalRecorder(InProcessNotifier):
         self.wakes += 1
 
 
+@dataclass
+class LoginMailSink:
+    sent: list[EmailMessage] = field(default_factory=list)
+
+    async def send(self, message: EmailMessage) -> None:
+        self.sent.append(message)
+
+
+class _TestAdminLoginService(AdminLoginService):
+    @override
+    async def authenticate(self, token: str | None) -> AdminIdentity:
+        if token == ADMIN_SESSION:
+            return AdminIdentity(email=ADMIN_EMAIL, role=AdminRole.COUPLE)
+        if token == PLANNER_SESSION:
+            return AdminIdentity(email=PLANNER_EMAIL, role=AdminRole.PLANNER)
+        return await super().authenticate(token)
+
+
 @dataclass(frozen=True)
 class World:
     """O backend montado com PostgreSQL de verdade, gateway mock e autenticação de teste."""
@@ -99,6 +135,9 @@ class World:
     rate_limits: RateLimits
     order_locks: KeyedLock[OrderId]
     admin: AdminService
+    admin_login: AdminLoginService
+    login_mail: LoginMailSink
+    buyers: BuyerService
     refunds: PostgresRefundRepository
     refund_worker: RefundWorker
     pix_auto_worker: PixAutomaticWorker
@@ -203,6 +242,7 @@ def build_world(
         requests=ClientLimiter(limit=10_000, window_seconds=60),
         orders=ClientLimiter(limit=1_000, window_seconds=60),
         refunds=ClientLimiter(limit=1_000, window_seconds=60),
+        login=ClientLimiter(limit=1_000, window_seconds=60),
     )
     admin = AdminService(
         PostgresAdminRepository(database),
@@ -212,6 +252,15 @@ def build_world(
         notifier=signals,
         email_worker=signals,
     )
+    login_mail = LoginMailSink()
+    admin_login = _TestAdminLoginService(
+        repository=PostgresAdminLoginRepository(database),
+        composer=ThemedEmailComposer(couple_emails=(ADMIN_EMAIL,)),
+        emails=login_mail,
+        roles={ADMIN_EMAIL: AdminRole.COUPLE, PLANNER_EMAIL: AdminRole.PLANNER},
+        secret=SecretStr("chave-de-teste-do-login"),
+    )
+    buyers = BuyerService(PostgresBuyerRepository(database))
     refunds = PostgresRefundRepository(database)
     refund_worker = RefundWorker(orders=orders, refunds=refunds, gateway=gateway, email_worker=signals)
     pix_auto_signal = PixAutomaticSignal()
@@ -237,7 +286,8 @@ def build_world(
         refunds=RefundService(orders=orders, refunds=refunds, email_worker=signals, refund_worker=signals),
         mural=MuralService(PostgresMuralRepository(database)),
         admin=admin,
-        authenticate_admin=_authenticate,
+        admin_login=admin_login,
+        buyers=buyers,
         parse_webhook=PaymentEvent.model_validate_json,
         resolve_client_ip=_peer_ip,
         rate_limits=rate_limits,
@@ -260,6 +310,9 @@ def build_world(
         rate_limits=rate_limits,
         order_locks=order_locks,
         admin=admin,
+        admin_login=admin_login,
+        login_mail=login_mail,
+        buyers=buyers,
         refunds=refunds,
         refund_worker=refund_worker,
         pix_auto_worker=pix_auto_worker,
@@ -272,12 +325,6 @@ async def client(world: World) -> AsyncGenerator[httpx.AsyncClient]:
     transport = httpx.ASGITransport(app=world.app, raise_app_exceptions=False)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as opened:
         yield opened
-
-
-async def _authenticate(assertion: str | None) -> str:
-    if assertion != ADMIN_ASSERTION:
-        raise UnauthorizedError
-    return ADMIN_EMAIL
 
 
 def _peer_ip(peer: str | None, _headers: Headers) -> str:

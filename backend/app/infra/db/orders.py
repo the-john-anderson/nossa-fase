@@ -9,6 +9,7 @@ from uuid import UUID, uuid7
 from pydantic import BaseModel, ConfigDict, TypeAdapter
 
 from app.domain.models import (
+    BuyerId,
     Charge,
     ChargeState,
     EmailKind,
@@ -28,6 +29,7 @@ from app.domain.models import (
     UnconfirmedOrder,
 )
 from app.domain.money import to_cents
+from app.infra.db.buyers import follow_order, record_attempt
 from app.infra.db.order_rules import forget_customer, lock_order
 from app.infra.db.outbox import insert_email
 from app.infra.db.rows import fetch_all, fetch_orders
@@ -94,6 +96,7 @@ class PostgresOrderRepository:
         async with self._database.transaction() as connection:
             if await _insert_order(connection, new_order):
                 await _insert_token(connection, new_order.order.id, new_order.token_hash)
+                await record_attempt(connection, BuyerId(uuid7()), new_order.order, phone=new_order.payer_phone)
                 return Reservation(order=new_order.order, fingerprint=new_order.fingerprint, created=True)
             # A chave já tem dono. Se era um envio simultâneo, o INSERT só voltou depois de ele terminar de gravar.
             (existing,) = await fetch_all(
@@ -233,6 +236,7 @@ class PostgresOrderRepository:
             )
 
     async def mark_declined(self, order_id: OrderId, *, email: EmailKind | None = None) -> None:
+        now = datetime.now(UTC)
         async with self._database.transaction() as connection:
             _ = await connection.execute(
                 "UPDATE orders SET charge_state = 'not_charged', "  # noqa: S608
@@ -240,8 +244,9 @@ class PostgresOrderRepository:
                 "WHERE id = %(id)s",
                 {"id": order_id},
             )
+            await follow_order(connection, order_id, at=now)
             if email is not None:
-                await insert_email(connection, OutboxId(uuid7()), order_id, email, at=datetime.now(UTC))
+                await insert_email(connection, OutboxId(uuid7()), order_id, email, at=now)
 
     async def unconfirmed_orders(self, *, attempted_before: datetime, limit: int) -> tuple[UnconfirmedOrder, ...]:
         async with self._database.connection() as connection:
@@ -283,6 +288,7 @@ class PostgresOrderRepository:
                 {"id": order_id},
             )
             _ = await connection.execute(_CANCEL_SCHEDULED, {"id": order_id})
+            await follow_order(connection, order_id, at=datetime.now(UTC))
             return True
 
     async def due_pix_automatic_installments(
@@ -424,6 +430,7 @@ class PostgresOrderRepository:
             )
             _ = await connection.execute(_CANCEL_SCHEDULED, key)
             await forget_customer(connection, order_id)
+            await follow_order(connection, order_id, at=at)
             plan = order.pix_automatic
             has_unpaid = plan is not None and plan.paid_count < len(plan.installments)
             if order.status is OrderStatus.PAID and order.payer_email is not None and has_unpaid:
@@ -583,6 +590,7 @@ class PostgresPaymentEventTransaction:
             "WHERE id = %(id)s",
             {"id": order_id, "status": status.value, "paid_at": paid_at},
         )
+        await follow_order(self._connection, order_id, at=paid_at or datetime.now(UTC))
 
     async def publish_mural_entry(self, entry_id: MuralEntryId, order_id: OrderId, *, at: datetime) -> None:
         _ = await self._connection.execute(
