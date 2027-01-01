@@ -91,7 +91,7 @@ class CheckinService:
         if stored is None:
             raise UnauthorizedError
         expected = self._session_signature(stored)
-        if not hmac.compare_digest(expected, signature):
+        if not hmac.compare_digest(expected.encode(), signature.encode()):
             raise UnauthorizedError
         return CheckinSession(
             pin_id=stored.pin.id,

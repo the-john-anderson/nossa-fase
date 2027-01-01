@@ -286,6 +286,10 @@ export class Checkin {
         await this.syncNow(true);
       }
       const fresh = await this.api.getCheckinSnapshot();
+      if (this.snapshot() === null) {
+        // Saiu da recepção durante a busca: a lista não volta para o aparelho.
+        return;
+      }
       await this.storeFreshSnapshot(fresh);
       this.snackbar.show('Lista de convidados atualizada.');
     } catch (error) {
@@ -519,14 +523,7 @@ export class Checkin {
 
   private async leave(): Promise<void> {
     this.stopCamera();
-    if (this.isOnline()) {
-      try {
-        await this.api.logoutCheckin();
-      } catch {
-        // Limpa estado local mesmo sem rede.
-      }
-    }
-    // Antes de limpar o aparelho: uma sincronização em voo vê a saída e não grava mais nada.
+    // Antes de tudo: sem a lista na tela ninguém marca mais nada, e o que estiver em voo vê a saída e não grava.
     this.snapshot.set(null);
     await this.storage.clearAll();
     this.deltaEvents.set([]);
@@ -537,6 +534,13 @@ export class Checkin {
     this.syncError.set(null);
     this.syncStalled.set(false);
     this.sessionExpired.set(false);
+    if (this.isOnline()) {
+      try {
+        await this.api.logoutCheckin();
+      } catch {
+        // O aparelho já está limpo, mesmo sem resposta do servidor.
+      }
+    }
   }
 
   private async enqueueAndSync(event: SyncCheckinEventInput): Promise<void> {

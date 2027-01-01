@@ -587,6 +587,34 @@ describe('Checkin component', () => {
     expect(await storage.load()).toMatchObject({ snapshot: null, lastSyncAt: null });
   });
 
+  it('ao sair, tira a lista da tela e do aparelho sem esperar a resposta do servidor', async () => {
+    const { root, settle } = await openWithSnapshot(await makeSnapshot());
+    click(root, 'checkin-logout');
+    await settle();
+    const leaving = http.expectOne({ method: 'POST', url: '/api/checkin/logout' });
+    expect(root.querySelector(`[data-testid="checkin-list-toggle-${HEAD_ID}"]`)).toBeNull();
+    expect(await storage.load()).toMatchObject({ snapshot: null, pendingEvents: [] });
+    leaving.flush(null, { status: 204, statusText: 'No Content' });
+    await settle();
+  });
+
+  it('ao sair com a lista sendo atualizada, ela não volta para o aparelho', async () => {
+    const snap = await makeSnapshot();
+    const { root, settle } = await openWithSnapshot(snap);
+    click(root, 'checkin-refresh-list');
+    await settle();
+    const inFlight = http.expectOne({ method: 'GET', url: '/api/checkin/snapshot' });
+    click(root, 'checkin-logout');
+    await settle();
+    http
+      .expectOne({ method: 'POST', url: '/api/checkin/logout' })
+      .flush(null, { status: 204, statusText: 'No Content' });
+    inFlight.flush(snap);
+    await settle();
+    expect((await storage.load()).snapshot).toBeNull();
+    expect(root.querySelector('[data-testid=checkin-pin-form]')).not.toBeNull();
+  });
+
   it('desfaz a chegada marcada por um aparelho com o relógio adiantado', async () => {
     const ahead = new Date(Date.now() + 20 * 60_000).toISOString();
     const snap = await makeSnapshot();

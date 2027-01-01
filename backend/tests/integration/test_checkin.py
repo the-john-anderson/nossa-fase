@@ -18,6 +18,7 @@ from app.domain.checkin import (
     CheckinSyncResult,
     IssuedCheckinPin,
 )
+from app.domain.errors import UnauthorizedError
 from app.domain.guests import AgeBracket, CreateGuestFamily, CreateGuestMember, GuestFamily, GuestListStatus
 from tests.conftest import ADMIN_COOKIE, PLANNER_COOKIE
 
@@ -142,6 +143,14 @@ async def test_pin_expires_after_24_hours_and_invalid_cookies_are_rejected(clien
         traveller.move_to(start + timedelta(hours=24, seconds=1))
         assert (await client.get("/api/checkin/snapshot", headers=cookie)).status_code == 401
         assert (await client.post("/api/checkin/auth", json={"pin": issued.pin})).status_code == 401
+
+
+async def test_a_reception_cookie_outside_ascii_is_refused_and_not_an_error(
+    client: httpx.AsyncClient, world: World
+) -> None:
+    issued, _ = await _open_checkin_session(client)
+    with pytest.raises(UnauthorizedError):
+        _ = await world.checkin.verify_session(f"{issued.record.id}.\xe9")
 
 
 async def test_snapshot_includes_qr_hash_and_excludes_archived(client: httpx.AsyncClient, world: World) -> None:
