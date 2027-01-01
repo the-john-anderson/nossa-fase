@@ -30,6 +30,8 @@ import {
   adminRoundsDecoder,
   type AdminSummary,
   adminSummaryDecoder,
+  adminWhatsAppMessagesDecoder,
+  type AdminWhatsAppMessagesPage,
   type Buyer,
   buyerDecoder,
   buyerPromoteDecoder,
@@ -41,6 +43,9 @@ import {
   type CreateGuestFamilyRequest,
   type CreateGuestMemberRequest,
   type CreateRsvpRoundRequest,
+  type DispatchWhatsAppRequest,
+  type DispatchWhatsAppResult,
+  dispatchWhatsAppResultDecoder,
   type EventSettings,
   eventSettingsDecoder,
   type EventSettingsUpdateRequest,
@@ -69,6 +74,7 @@ import {
   type SubmitRsvpRequest,
   type UpdateGuestFamilyRequest,
   type UpdateGuestMemberRequest,
+  type WhatsAppMessageStatus,
 } from './models';
 
 export interface PageQuery {
@@ -94,6 +100,11 @@ export interface GuestExportQuery {
   readonly format: 'xlsx' | 'csv';
   readonly list_status?: GuestListStatus | null;
   readonly group?: string | null;
+}
+
+export interface WhatsAppMessagesQuery extends PageQuery {
+  readonly family_id?: string | null;
+  readonly status?: WhatsAppMessageStatus | null;
 }
 
 const READ_TIMEOUT_MS = 15_000;
@@ -420,6 +431,27 @@ export class ApiClient {
       params.set('group', query.group.trim());
     }
     return `/api/admin/guests/export?${params.toString()}`;
+  }
+
+  dispatchAdminWhatsApp(body: DispatchWhatsAppRequest): Promise<DispatchWhatsAppResult> {
+    return send(
+      this.http.post<unknown>('/api/admin/whatsapp/dispatch', body, { timeout: ORDER_TIMEOUT_MS }),
+      dispatchWhatsAppResultDecoder,
+    );
+  }
+
+  getAdminWhatsAppMessages(query: WhatsAppMessagesQuery = {}): Promise<AdminWhatsAppMessagesPage> {
+    let params = pageParams(query);
+    if (query.family_id) {
+      params = params.set('family_id', query.family_id);
+    }
+    if (query.status) {
+      params = params.set('status', query.status);
+    }
+    return send(
+      this.http.get<unknown>('/api/admin/whatsapp/messages', { params, timeout: READ_TIMEOUT_MS }),
+      adminWhatsAppMessagesDecoder,
+    );
   }
 
   getAdminSummary(): Promise<AdminSummary> {

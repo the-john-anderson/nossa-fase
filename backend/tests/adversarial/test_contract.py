@@ -74,11 +74,15 @@ WITH_INPUT: Final = (
     "POST /api/admin/guests/import/preview",
     "POST /api/admin/guests/import/commit",
     "GET /api/admin/guests/export",
+    "POST /api/admin/whatsapp/dispatch",
+    "GET /api/admin/whatsapp/messages",
     "POST /api/refund-requests",
     "PATCH /api/admin/refunds/{order_id}",
     "PATCH /api/admin/mural/{entry_id}",
     PLACE_ORDER,
     "POST /api/webhooks/asaas",
+    "GET /api/webhooks/whatsapp",
+    "POST /api/webhooks/whatsapp",
     "POST /api/dev/orders/{order_id}/confirm",
 )
 PAYMENTS: Final[tuple[object, ...]] = (
@@ -155,7 +159,7 @@ def operations(postgres: PostgresServer) -> Generator[dict[str, Operation]]:
 
 def _send(case: Case) -> int:
     """Confere status, tipo, cabeçalhos e corpo com o contrato, e que nada inválido foi aceito."""
-    headers = {"asaas-access-token": WEBHOOK_TOKEN} if "webhooks" in case.path else {}
+    headers = {"asaas-access-token": WEBHOOK_TOKEN} if case.path == "/api/webhooks/asaas" else {}
     response = case.call_and_validate(headers=headers, timeout=10)
     if response.status_code >= 400:
         assert response.headers["content-type"] == ["application/problem+json"]
@@ -188,6 +192,10 @@ def test_valid_requests(operations: dict[str, Operation], label: str) -> None:
         "PATCH /api/admin/guests/members/{member_id}": {404, 422},
         "POST /api/admin/guests/import/preview": {413, 422},
         "POST /api/admin/guests/import/commit": {413, 422},
+        "POST /api/admin/whatsapp/dispatch": {422},
+        "GET /api/admin/whatsapp/messages": {422},
+        "GET /api/webhooks/whatsapp": {401, 422},
+        "POST /api/webhooks/whatsapp": {401, 422},
     }
     refusals = refusals_by_label.get(label, {404})
 

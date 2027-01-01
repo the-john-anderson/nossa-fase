@@ -457,6 +457,61 @@ describe('ApiClient', () => {
     expect(api.guestExportUrl({ format: 'csv', list_status: 'waitlist', group: 'Amigos' })).toBe(
       '/api/admin/guests/export?format=csv&list_status=waitlist&group=Amigos',
     );
+
+    const dispatched = api.dispatchAdminWhatsApp({
+      template_name: 'convite_inicial',
+      recipient_filter: 'all_invited',
+      include_qr_image_header: false,
+    });
+    const dispatchReq = http.expectOne({ method: 'POST', url: '/api/admin/whatsapp/dispatch' });
+    expect(dispatchReq.request.body).toEqual({
+      template_name: 'convite_inicial',
+      recipient_filter: 'all_invited',
+      include_qr_image_header: false,
+    });
+    dispatchReq.flush({
+      template_name: 'convite_inicial',
+      trigger_type: 'manual_campaign',
+      round_id: ORDER_ID,
+      targeted: 1,
+      sent: 1,
+      failed: 0,
+      skipped_declined: 0,
+      skipped_opt_out: 0,
+      skipped_no_phone: 0,
+    });
+    expect((await dispatched).sent).toBe(1);
+
+    const waMessages = api.getAdminWhatsAppMessages({
+      limit: 25,
+      family_id: ORDER_ID,
+      status: 'sent',
+    });
+    http
+      .expectOne(`/api/admin/whatsapp/messages?limit=25&family_id=${ORDER_ID}&status=sent`)
+      .flush({
+        provider: 'mock',
+        messages: [
+          {
+            id: MURAL_ID,
+            family_id: ORDER_ID,
+            member_id: ORDER_ID,
+            round_id: ORDER_ID,
+            family_label: 'Família Silva',
+            member_name: 'Maria Silva',
+            template_name: 'convite_inicial',
+            phone: '21999998888',
+            trigger_type: 'manual_campaign',
+            meta_message_id: 'wamid.mock.1',
+            status: 'sent',
+            error_detail: null,
+            created_at: '2026-01-01T00:00:00Z',
+            updated_at: '2026-01-01T00:00:00Z',
+          },
+        ],
+        next_before: null,
+      });
+    expect((await waMessages).messages[0]?.status).toBe('sent');
   });
 
   it('simula o pagamento e consulta a saúde', async () => {

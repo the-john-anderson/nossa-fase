@@ -178,6 +178,22 @@ async function mockAdmin(page: Page, patchStatus = 200): Promise<void> {
       });
       return;
     }
+    if (request.method() === 'POST' && path.endsWith('/whatsapp/dispatch')) {
+      await route.fulfill({
+        json: {
+          template_name: 'convite_inicial',
+          trigger_type: 'manual_campaign',
+          round_id: rsvpRound.id,
+          targeted: 1,
+          sent: 1,
+          failed: 0,
+          skipped_declined: 0,
+          skipped_opt_out: 0,
+          skipped_no_phone: 0,
+        },
+      });
+      return;
+    }
     if (request.method() === 'PATCH') {
       if (path.includes('/buyers/')) {
         const body = request.postDataJSON() as { full_name: string; phone: string };
@@ -200,21 +216,44 @@ async function mockAdmin(page: Page, patchStatus = 200): Promise<void> {
       return;
     }
     await route.fulfill({
-      json: path.endsWith('/guests/summary')
-        ? guestSummary
-        : path.endsWith('/guests/families')
-          ? { families: [guestFamily], active_round: rsvpRound, settings: eventSettings }
-          : path.endsWith('/rsvp-rounds')
-            ? { rounds: [rsvpRound] }
-            : path.endsWith('/summary')
-              ? summary
-              : path.endsWith('/orders')
-                ? { orders: [order], next_before: null }
-                : path.endsWith('/refunds')
-                  ? { open: [refundOrder], finished: [] }
-                  : path.endsWith('/buyers')
-                    ? { buyers: [buyer], next_before: null }
-                    : { entries: [entry], next_before: null },
+      json: path.endsWith('/whatsapp/messages')
+        ? {
+            provider: 'mock',
+            messages: [
+              {
+                id: entry.id,
+                family_id: guestFamily.id,
+                member_id: guestFamily.id,
+                round_id: rsvpRound.id,
+                family_label: guestFamily.label,
+                member_name: 'Maria Convidada',
+                template_name: 'convite_inicial',
+                phone: '21999998888',
+                trigger_type: 'manual_campaign',
+                meta_message_id: 'wamid.mock.e2e',
+                status: 'sent',
+                error_detail: null,
+                created_at: '2026-01-01T12:00:00Z',
+                updated_at: '2026-01-01T12:00:00Z',
+              },
+            ],
+            next_before: null,
+          }
+        : path.endsWith('/guests/summary')
+          ? guestSummary
+          : path.endsWith('/guests/families')
+            ? { families: [guestFamily], active_round: rsvpRound, settings: eventSettings }
+            : path.endsWith('/rsvp-rounds')
+              ? { rounds: [rsvpRound] }
+              : path.endsWith('/summary')
+                ? summary
+                : path.endsWith('/orders')
+                  ? { orders: [order], next_before: null }
+                  : path.endsWith('/refunds')
+                    ? { open: [refundOrder], finished: [] }
+                    : path.endsWith('/buyers')
+                      ? { buyers: [buyer], next_before: null }
+                      : { entries: [entry], next_before: null },
     });
   });
 }
@@ -473,6 +512,12 @@ test('compradores: lista, edita contato e é acessível', async ({ page }) => {
 
   await page.getByRole('button', { name: 'Convidados' }).click();
   await expect(page.getByTestId('guests-dual-counters')).toContainText('2.00 / 150');
+  await expectHealthy(page);
+
+  await page.getByRole('button', { name: 'WhatsApp' }).click();
+  await expect(page.getByTestId('wa-history-table')).toContainText('Maria Convidada');
+  await page.getByTestId('wa-dispatch-button').click();
+  await expect(page.getByTestId('wa-dispatch-summary')).toContainText('1 enviada(s)');
   await expectHealthy(page);
 });
 

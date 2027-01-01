@@ -1,5 +1,5 @@
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from fastapi import FastAPI
 
@@ -19,11 +19,15 @@ from app.api.routers.invite import build_invite_router
 from app.api.routers.orders import build_dev_router, build_orders_router
 from app.api.routers.public import build_public_router
 from app.api.routers.refunds import build_admin_refunds_router, build_refunds_router
+from app.api.routers.whatsapp import build_admin_whatsapp_router, build_whatsapp_webhook_router
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
     from app.api.services import Services
+
+# A Meta junta avisos em lotes de até 3 MB. Recusar um por tamanho perderia todos os avisos dele, inclusive um PARAR.
+_MAX_WHATSAPP_WEBHOOK_BYTES: Final = 3 * 1024 * 1024
 
 
 def create_app(services: Services) -> FastAPI:
@@ -53,7 +57,9 @@ def create_app(services: Services) -> FastAPI:
     app.include_router(build_admin_router(services), prefix="/api")
     app.include_router(build_admin_buyers_router(services), prefix="/api")
     app.include_router(build_admin_guests_router(services), prefix="/api")
+    app.include_router(build_admin_whatsapp_router(services), prefix="/api")
     app.include_router(build_admin_refunds_router(services), prefix="/api")
+    app.include_router(build_whatsapp_webhook_router(services), prefix="/api")
     if options.dev_routes_enabled:
         app.include_router(build_dev_router(services), prefix="/api")
     if options.docs_enabled:
@@ -65,6 +71,7 @@ def create_app(services: Services) -> FastAPI:
         path_limits={
             "/api/admin/guests/import/preview": options.max_import_bytes,
             "/api/admin/guests/import/commit": options.max_import_bytes,
+            "/api/webhooks/whatsapp": _MAX_WHATSAPP_WEBHOOK_BYTES,
         },
     )
     app.add_middleware(

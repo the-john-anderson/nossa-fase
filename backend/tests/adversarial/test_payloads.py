@@ -37,6 +37,14 @@ async def test_oversized_bodies_are_refused_everywhere(client: httpx.AsyncClient
     _ = assert_problem(response, 413, "payload-too-large")
 
 
+async def test_the_whatsapp_webhook_takes_bigger_batches_but_not_endless_ones(client: httpx.AsyncClient) -> None:
+    path = "/api/webhooks/whatsapp"
+    accepted = await client.post(path, content=b" " * (LIMIT + 1), headers=_headers())
+    _ = assert_problem(accepted, 401, "unauthorized")
+    refused = await client.post(path, content=b" " * (3 * 1024 * 1024 + 1), headers=_headers())
+    _ = assert_problem(refused, 413, "payload-too-large")
+
+
 @pytest.mark.parametrize(
     "declared", [b"99999999999", b"9" * 5000, b"-1", b"1e9", b"", b"0", b"\xb2", b"10, 10", b"0x10"]
 )

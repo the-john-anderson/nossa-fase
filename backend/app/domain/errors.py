@@ -215,6 +215,14 @@ class EmailDeliveryError(Exception):
         self.retryable: bool = retryable
 
 
+class WhatsAppDeliveryError(Exception):
+    """Falha no envio à Meta Cloud API. `reason` é um código técnico, sem dado pessoal."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason: str = reason
+
+
 class RefundRefusedError(Exception):
     """O gateway recusou o estorno. `reason` é um código, sem dado pessoal."""
 

@@ -1,0 +1,171 @@
+<section class="wa-section" aria-labelledby="wa-heading">
+  <div class="wa-card">
+    <div class="wa-head">
+      <div>
+        <h2 id="wa-heading" class="text-title">Disparos via WhatsApp (Meta Cloud API)</h2>
+        <p class="text-caption text-on-surface-variant">
+          Envia para todos os convidados com telefone cadastrado (chefe e acompanhantes), ignorando
+          automaticamente recusados e quem respondeu <strong>PARAR</strong>.
+        </p>
+      </div>
+      <span
+        class="provider-badge"
+        [class.is-meta]="provider() === 'meta'"
+        data-testid="whatsapp-provider-badge"
+      >
+        {{ provider() === 'meta' ? 'Meta Cloud API ativa' : 'Modo simulado (mock)' }}
+      </span>
+    </div>
+
+    <form class="wa-form" (submit)="dispatch($event)">
+      <div class="wa-grid">
+        <label class="wa-field">
+          <span>Template aprovado na Meta</span>
+          <select
+            data-testid="wa-template-select"
+            [value]="selectedTemplate()"
+            (change)="onTemplateChange($event)"
+          >
+            @for (opt of templateOptions; track opt.id) {
+              <option [value]="opt.id">{{ opt.label }}</option>
+            }
+          </select>
+        </label>
+
+        <label class="wa-field">
+          <span>Público-alvo</span>
+          <select
+            data-testid="wa-filter-select"
+            [value]="selectedRecipientFilter()"
+            (change)="onRecipientFilterChange($event)"
+          >
+            @for (opt of recipientFilters; track opt.id) {
+              <option [value]="opt.id">{{ opt.label }}</option>
+            }
+          </select>
+        </label>
+      </div>
+
+      @if (isEveTemplate()) {
+        <label class="wa-checkbox">
+          <input
+            type="checkbox"
+            [checked]="includeQrHeader()"
+            (change)="onIncludeQrChange($event)"
+          />
+          <span>Anexar imagem PNG do QR Code no cabeçalho do template da véspera</span>
+        </label>
+      }
+
+      <div class="wa-actions">
+        <button
+          pmButton
+          type="submit"
+          variant="filled"
+          data-testid="wa-dispatch-button"
+          [loading]="dispatching()"
+        >
+          Disparar agora
+        </button>
+      </div>
+    </form>
+
+    @if (dispatchError(); as error) {
+      <app-admin-problem class="mt-4 block" [error]="error" (retry)="runDispatch()" />
+    }
+
+    @if (lastResult(); as result) {
+      <div class="wa-summary" role="status" data-testid="wa-dispatch-summary">
+        <strong>Disparo concluído:</strong>
+        {{ result.sent }} enviada(s) de {{ result.targeted }} elegível(is)
+        @if (result.failed > 0) {
+          • {{ result.failed }} falha(s)
+        }
+        • ignorados: {{ result.skipped_declined }} recusado(s),
+        {{ result.skipped_opt_out }} opt-out, {{ result.skipped_no_phone }} sem telefone.
+      </div>
+    }
+  </div>
+
+  <div class="wa-card">
+    <div class="wa-history-head">
+      <h3 class="text-title">Histórico de envios</h3>
+      <div class="flex flex-wrap gap-1.5" role="group" aria-label="Filtrar por situação">
+        @for (opt of statusFilters; track opt.label) {
+          <button
+            pmChip
+            type="button"
+            [selected]="statusFilter() === opt.id"
+            (click)="setStatusFilter(opt.id)"
+          >
+            {{ opt.label }}
+          </button>
+        }
+      </div>
+    </div>
+
+    @if (messages.error(); as error) {
+      <app-admin-problem class="mt-4 block" [error]="error" (retry)="messages.retry()" />
+    } @else if (messages.refreshing() && messages.items().length === 0) {
+      <p class="mt-4 text-on-surface-variant" role="status">Carregando histórico...</p>
+    } @else if (messages.items().length === 0) {
+      <p class="mt-4 text-on-surface-variant">Nenhuma mensagem registrada para este filtro.</p>
+    } @else {
+      <div
+        class="wa-table-wrap"
+        tabindex="0"
+        role="region"
+        aria-label="Histórico de envios do WhatsApp"
+      >
+        <table class="wa-table" data-testid="wa-history-table">
+          <thead>
+            <tr>
+              <th>Data</th>
+              <th>Convidado</th>
+              <th>Telefone</th>
+              <th>Template</th>
+              <th>Origem</th>
+              <th>Situação</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (msg of messages.items(); track msg.id) {
+              <tr>
+                <td>{{ msg.created_at | fullDate }}</td>
+                <td>
+                  <strong>{{ msg.member_name }}</strong>
+                  <div class="text-caption text-on-surface-variant">{{ msg.family_label }}</div>
+                </td>
+                <td>{{ formatPhone(msg.phone) }}</td>
+                <td>{{ templateLabels[msg.template_name] }}</td>
+                <td>{{ triggerLabels[msg.trigger_type] }}</td>
+                <td>
+                  <span class="status-pill" [attr.data-status]="msg.status">
+                    {{ statusLabels[msg.status] }}
+                  </span>
+                  @if (msg.error_detail) {
+                    <div class="text-caption text-error">{{ msg.error_detail }}</div>
+                  }
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+
+      @if (messages.hasMore()) {
+        <div class="mt-4">
+          <button
+            pmButton
+            type="button"
+            variant="outlined"
+            [loading]="messages.loadingMore()"
+            (click)="messages.loadMore()"
+          >
+            Carregar mais
+          </button>
+        </div>
+      }
+    }
+  </div>
+</section>

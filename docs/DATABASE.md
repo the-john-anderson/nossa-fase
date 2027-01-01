@@ -201,6 +201,8 @@ GRANT SELECT (id, list_status, priority, group_name, max_slots, promoted_at, cre
 GRANT SELECT (id, family_id, age_bracket, is_head, added_by, rsvp_status, last_confirmed_round_id,
     last_responded_at, whatsapp_opt_out, created_at, updated_at)
     ON guest_members TO ai_readonly;
+GRANT SELECT (id, family_id, member_id, round_id, template_name, trigger_type, status, created_at, updated_at)
+    ON whatsapp_messages TO ai_readonly;
 \password ai_readonly
 ```
 

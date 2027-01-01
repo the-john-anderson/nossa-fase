@@ -18,7 +18,7 @@ from psycopg.sql import SQL, Identifier, Placeholder
 from pydantic import BaseModel, Field, SecretStr
 
 from app.domain.errors import StorageError
-from app.domain.guests import AddedBy, AgeBracket, GuestFamilyId, GuestListStatus, RsvpStatus
+from app.domain.guests import AddedBy, AgeBracket, GuestFamilyId, GuestListStatus, GuestMemberId, RsvpStatus
 from app.domain.models import (
     PAYMENT_EMAILS,
     AdminRole,
@@ -38,6 +38,13 @@ from app.domain.models import (
     RefundReason,
     RefundState,
 )
+from app.domain.whatsapp import (
+    WhatsAppMessageCursor,
+    WhatsAppMessageId,
+    WhatsAppMessageStatus,
+    WhatsAppTemplate,
+    WhatsAppTriggerType,
+)
 from app.infra.db.admin import PostgresAdminRepository
 from app.infra.db.admin_login import PostgresAdminLoginRepository
 from app.infra.db.buyers import PostgresBuyerRepository
@@ -49,6 +56,7 @@ from app.infra.db.orders import PostgresOrderRepository
 from app.infra.db.outbox import PostgresEmailOutbox
 from app.infra.db.refunds import PostgresRefundRepository
 from app.infra.db.rows import fetch_all
+from app.infra.db.whatsapp import PostgresWhatsAppRepository
 from app.infra.payments.mock import MockPaymentGateway
 from tests.adversarial.support import MailRecorder, as_object, mail_worker, order_id_of, order_token_of, submit
 from tests.conftest import build_world
@@ -307,6 +315,7 @@ def _family(order_id: UUID) -> dict[str, Values]:
     """Uma linha válida em cada tabela, todas do mesmo pedido, na ordem em que as chaves deixam gravar."""
     round_id = uuid7()
     family_id = uuid7()
+    member_id = uuid7()
     return {
         "event_settings": {
             "id": 1,
@@ -341,7 +350,7 @@ def _family(order_id: UUID) -> dict[str, Values]:
             "updated_at": _AT,
         },
         "guest_members": {
-            "id": uuid7(),
+            "id": member_id,
             "family_id": family_id,
             "full_name": "Maria da Silva",
             "phone": "21999999999",
@@ -355,6 +364,20 @@ def _family(order_id: UUID) -> dict[str, Values]:
             "whatsapp_opt_out": False,
             "created_at": _AT,
             "updated_at": _AT,
+        },
+        "whatsapp_messages": {
+            "id": uuid7(),
+            "family_id": family_id,
+            "member_id": member_id,
+            "round_id": round_id,
+            "created_at": _AT,
+            "updated_at": _AT,
+            "template_name": "convite_inicial",
+            "phone": "21999999999",
+            "trigger_type": "manual_campaign",
+            "meta_message_id": f"wamid.{order_id.hex}",
+            "status": "sent",
+            "error_detail": None,
         },
         "orders": {
             "id": order_id,
@@ -578,6 +601,14 @@ _REFUSED: Final[dict[str, tuple[tuple[str, Values], ...]]] = {
         ("guest_members_dietary_restrictions_check", {"dietary_restrictions": "a" * 301}),
         ("guest_members_adult_phone_check", {"age_bracket": "adult", "phone": None}),
     ),
+    "whatsapp_messages": (
+        ("whatsapp_messages_template_name_check", {"template_name": "desconhecido"}),
+        ("whatsapp_messages_phone_check", {"phone": "123"}),
+        ("whatsapp_messages_trigger_type_check", {"trigger_type": "broadcast"}),
+        ("whatsapp_messages_meta_message_id_check", {"meta_message_id": ""}),
+        ("whatsapp_messages_status_check", {"status": "deleted"}),
+        ("whatsapp_messages_error_detail_check", {"error_detail": "a" * 501}),
+    ),
 }
 
 # O que muda na segunda gravação da mesma linha. O que continua igual é o que não pode se repetir.
@@ -589,6 +620,8 @@ _REPEATED: Final[tuple[tuple[str, str, Values], ...]] = (
     ("guest_families", "guest_families_qr_token_key", {"id": _OTHER, "invite_code": "ABCDEFGJ"}),
     ("guest_members", "guest_members_pkey", {"is_head": False}),
     ("guest_members", "guest_members_one_head_per_family_key", {"id": _OTHER, "is_head": True}),
+    ("whatsapp_messages", "whatsapp_messages_pkey", {"meta_message_id": "wamid.outro"}),
+    ("whatsapp_messages", "whatsapp_messages_meta_message_id_key", {"id": _OTHER}),
     ("orders", "orders_pkey", {"idempotency_key": _OTHER}),
     ("orders", "orders_idempotency_key_key", {"id": _OTHER}),
     ("order_lines", "order_lines_pkey", {"item_id": "air-fryer"}),
@@ -676,6 +709,9 @@ _EXTRA_FKS: Final[tuple[tuple[str, str, Values], ...]] = (
     ("guest_members", "guest_members_family_id_fkey", {"last_confirmed_round_id": None}),
     ("guest_members", "guest_members_last_confirmed_round_id_fkey", {"last_confirmed_round_id": _OTHER}),
     ("buyers", "buyers_linked_family_id_fkey", {"linked_family_id": _OTHER}),
+    ("whatsapp_messages", "whatsapp_messages_family_id_fkey", {"round_id": None}),
+    ("whatsapp_messages", "whatsapp_messages_member_id_fkey", {"member_id": _OTHER, "round_id": None}),
+    ("whatsapp_messages", "whatsapp_messages_round_id_fkey", {"round_id": _OTHER}),
 )
 
 
@@ -684,8 +720,14 @@ def test_the_schema_refuses_orphan_guest_references(
     schema: Schema, table: str, constraint: str, changes: Values
 ) -> None:
     family = _family(uuid7())
-    if constraint == "guest_members_last_confirmed_round_id_fkey":
+    if constraint in {
+        "guest_members_last_confirmed_round_id_fkey",
+        "whatsapp_messages_member_id_fkey",
+        "whatsapp_messages_round_id_fkey",
+    }:
         _insert(schema, "guest_families", family["guest_families"])
+    if constraint == "whatsapp_messages_round_id_fkey":
+        _insert(schema, "guest_members", family["guest_members"] | {"last_confirmed_round_id": None})
     with pytest.raises(psycopg.errors.ForeignKeyViolation) as refused:
         _insert(schema, table, family[table] | changes)
     assert refused.value.diag.constraint_name == constraint
@@ -759,6 +801,9 @@ def test_the_schema_accepts_what_the_site_writes(schema: Schema, table: str, cha
         ("guest_members_age_bracket_check", AgeBracket),
         ("guest_members_added_by_check", AddedBy),
         ("guest_members_rsvp_status_check", RsvpStatus),
+        ("whatsapp_messages_template_name_check", WhatsAppTemplate),
+        ("whatsapp_messages_trigger_type_check", WhatsAppTriggerType),
+        ("whatsapp_messages_status_check", WhatsAppMessageStatus),
     ],
 )
 def test_the_schema_and_the_domain_know_the_same_values(schema: Schema, constraint: str, known: type[StrEnum]) -> None:
@@ -894,6 +939,12 @@ _MONTHS_OF_ORDERS: Final = """
         CASE WHEN n <= 20 THEN id ELSE '01980000-0000-7000-8000-000000000001'::uuid END,
         at, at
     FROM seeds;
+    INSERT INTO whatsapp_messages (id, family_id, member_id, round_id, created_at, updated_at, template_name, phone,
+        trigger_type, meta_message_id, status)
+    SELECT id, id, id,
+        CASE WHEN n <= 20 THEN id ELSE '01980000-0000-7000-8000-000000000001'::uuid END,
+        at, at, 'convite_inicial', '219' || lpad(n::text, 8, '0'), 'manual_campaign', 'wamid.seed.' || n, 'sent'
+    FROM seeds;
     UPDATE buyers SET linked_family_id = id WHERE id IN (SELECT id FROM seeds WHERE n <= 100);
 """
 # O auto_explain manda para o cliente o plano de tudo o que a conexão executa, até do que uma chave estrangeira apaga.
@@ -983,10 +1034,12 @@ def _busy_queries(database: Database) -> tuple[tuple[str, Callable[[], Awaitable
     admin = PostgresAdminRepository(database)
     buyers = PostgresBuyerRepository(database)
     guests = PostgresGuestRepository(database)
+    whatsapp = PostgresWhatsAppRepository(database)
     login_repo = PostgresAdminLoginRepository(database)
     due_soon = {"due_on_or_before": (now + timedelta(days=8)).date(), "now": now}
     old_cutoff = now - timedelta(days=165)
     buyer_cursor = BuyerCursor(last_order_at=now - timedelta(days=80), id=BuyerId(UUID(int=3000)))
+    wa_cursor = WhatsAppMessageCursor(created_at=now - timedelta(days=80), id=WhatsAppMessageId(UUID(int=3000)))
     return (
         ("orders_pkey", partial(orders.get, _order(3005))),
         ("orders_idempotency_key_key", partial(orders.get_by_key, _order(1_003_000))),
@@ -1068,6 +1121,26 @@ def _busy_queries(database: Database) -> tuple[tuple[str, Callable[[], Awaitable
         (
             "buyers_linked_family_id_idx",
             partial(guests.delete_family, GuestFamilyId(UUID(int=50))),
+        ),
+        (
+            "whatsapp_messages_created_at_idx",
+            partial(whatsapp.list_messages, before=None, limit=51),
+        ),
+        (
+            "whatsapp_messages_created_at_idx",
+            partial(whatsapp.list_messages, before=wa_cursor, limit=51),
+        ),
+        (
+            "whatsapp_messages_family_id_idx",
+            partial(whatsapp.list_messages, before=None, limit=51, family_id=GuestFamilyId(UUID(int=3000))),
+        ),
+        (
+            "whatsapp_messages_member_id_idx",
+            partial(guests.delete_member, GuestMemberId(UUID(int=49))),
+        ),
+        (
+            "whatsapp_messages_round_id_idx",
+            partial(_delete_round, database, UUID(int=6)),
         ),
     )
 

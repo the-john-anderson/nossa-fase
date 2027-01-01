@@ -1,0 +1,146 @@
+.wa-section {
+  display: grid;
+  gap: 1.5rem;
+}
+
+.wa-card {
+  min-width: 0;
+  padding: 1.25rem;
+  border: 2px solid var(--md-outline-variant);
+  border-radius: var(--shape-md);
+  background: var(--md-surface-container-low);
+}
+
+.wa-head,
+.wa-history-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  margin-bottom: 1rem;
+}
+
+.provider-badge {
+  display: inline-block;
+  padding: 0.25rem 0.75rem;
+  border-radius: var(--shape-chip);
+  background: var(--md-surface-container-high);
+  color: var(--md-on-surface-variant);
+  font-size: var(--text-caption);
+  font-weight: 700;
+}
+
+.provider-badge.is-meta {
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}
+
+.wa-form {
+  display: grid;
+  gap: 1rem;
+}
+
+.wa-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
+  gap: 1rem;
+}
+
+.wa-field {
+  display: grid;
+  gap: 0.375rem;
+  min-width: 0;
+  font-size: var(--text-caption);
+  font-weight: 700;
+}
+
+.wa-field select {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0.625rem 0.75rem;
+  border: 2px solid var(--md-outline);
+  border-radius: var(--shape-sm);
+  background: var(--md-surface);
+  color: var(--md-on-surface);
+  font: inherit;
+}
+
+.wa-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: var(--text-body-sm);
+  cursor: pointer;
+}
+
+.wa-checkbox input[type='checkbox'] {
+  width: 1.125rem;
+  height: 1.125rem;
+  accent-color: var(--md-primary);
+}
+
+.wa-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.wa-summary {
+  margin-top: 1rem;
+  padding: 0.75rem 1rem;
+  border-radius: var(--shape-sm);
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+  font-size: var(--text-body-sm);
+}
+
+.wa-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.wa-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-body-sm);
+}
+
+.wa-table th,
+.wa-table td {
+  padding: 0.625rem 0.75rem;
+  border-bottom: 1px solid var(--md-outline-variant);
+  text-align: left;
+  vertical-align: top;
+}
+
+.wa-table th {
+  font-size: var(--text-caption);
+  color: var(--md-on-surface-variant);
+  white-space: nowrap;
+}
+
+.status-pill {
+  display: inline-block;
+  padding: 0.125rem 0.5rem;
+  border-radius: var(--shape-chip);
+  font-size: var(--text-caption);
+  font-weight: 700;
+  background: var(--md-surface-container-high);
+}
+
+.status-pill[data-status='delivered'],
+.status-pill[data-status='read'] {
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}
+
+.status-pill[data-status='failed'] {
+  background: var(--md-error-container);
+  color: var(--md-on-error-container);
+}
+
+.text-error {
+  color: var(--md-error);
+}

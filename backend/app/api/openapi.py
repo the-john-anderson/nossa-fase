@@ -16,7 +16,9 @@ from app.domain.guests import (
     UpdateGuestMember,
 )
 from app.domain.models import AskRefund, PlaceOrder, RequestLoginCode, UpdateBuyer, VerifyLoginCode
+from app.domain.whatsapp import DispatchWhatsAppCampaign
 from app.infra.payments.asaas_schemas import AsaasWebhook
+from app.infra.whatsapp.webhook import MetaWhatsAppWebhookEnvelope
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -29,12 +31,14 @@ ADMIN: Final = "admin"
 GUEST_SESSION: Final = "guest_session"
 ORDER_TOKEN: Final = "order_token"  # noqa: S105 - nome do esquema de segurança, não uma credencial
 WEBHOOK_TOKEN: Final = "webhook_token"  # noqa: S105 - nome do esquema de segurança, não uma credencial
+WHATSAPP_SIGNATURE: Final = "whatsapp_signature"
 
 _SECURITY_SCHEMES: Final[JsonObject] = {
     ADMIN: {"type": "apiKey", "in": "cookie", "name": "nossafase_admin_session"},
     GUEST_SESSION: {"type": "apiKey", "in": "cookie", "name": "nossafase_guest_session"},
     ORDER_TOKEN: {"type": "apiKey", "in": "cookie", "name": "order_token"},
     WEBHOOK_TOKEN: {"type": "apiKey", "in": "header", "name": "asaas-access-token"},
+    WHATSAPP_SIGNATURE: {"type": "apiKey", "in": "header", "name": "x-hub-signature-256"},
 }
 _TEXT: Final[JsonObject] = {"type": "string"}
 _PROBLEM_FIELDS: Final[JsonObject] = {
@@ -84,7 +88,9 @@ _JSON_BODIES: Final = (
     ("/api/admin/guests/members/{member_id}", "patch", UpdateGuestMember),
     ("/api/admin/mural/{entry_id}", "patch", HideEntry),
     ("/api/admin/refunds/{order_id}", "patch", CloseRefund),
+    ("/api/admin/whatsapp/dispatch", "post", DispatchWhatsAppCampaign),
     ("/api/webhooks/asaas", "post", AsaasWebhook),
+    ("/api/webhooks/whatsapp", "post", MetaWhatsAppWebhookEnvelope),
 )
 _BINARY_BODIES: Final = (
     "/api/admin/guests/import/preview",

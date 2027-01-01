@@ -208,6 +208,23 @@ def test_the_connection_pool_cannot_start_above_its_limit() -> None:
             _ = Settings.model_validate(sizes)
 
 
+def test_whatsapp_meta_provider_requires_all_credentials() -> None:
+    valid = {
+        "whatsapp_provider": "meta",
+        "meta_wa_token": SecretStr(LONG_SECRET),
+        "meta_wa_phone_id": "123456789012345",
+        "meta_wa_app_secret": SecretStr(LONG_SECRET),
+        "meta_wa_verify_token": SecretStr(LONG_SECRET),
+    }
+    assert Settings.model_validate(valid).whatsapp_provider == "meta"
+    for field in ("meta_wa_token", "meta_wa_phone_id", "meta_wa_app_secret", "meta_wa_verify_token"):
+        incomplete = valid | {field: None}
+        with pytest.raises(ValidationError, match="WHATSAPP_PROVIDER=meta exige"):
+            _ = Settings.model_validate(incomplete)
+    with pytest.raises(ValidationError):
+        _ = Settings.model_validate(valid | {"meta_wa_phone_id": "nao-numerico"})
+
+
 @pytest.mark.parametrize(
     "sender", ["lojinha@loja.test", "Lojinha <lojinha@loja.test>", "Estação Nossa Fase <a@mail.loja.test>"]
 )
@@ -313,6 +330,8 @@ def test_catalog_requires_paid_tiers_in_order(tmp_path: Path) -> None:
         "order_token=segredo; Path=/",
         "nossafase_admin_session=segredo-sessao; Path=/",
         "nossafase_admin_login=segredo-desafio; Path=/api/admin/auth",
+        "x-hub-signature-256: sha256=abcdef1234567890",
+        "hub.verify_token=segredo-verificacao-meta",
     ],
 )
 def test_redacts_values(text: str) -> None:

@@ -19,10 +19,13 @@ from pydantic import SecretStr
 
 from app import composition
 from app.api.application import create_app
+from app.api.guest_schemas import AdminGuestFamilyView, InviteSessionView
 from app.domain.errors import StorageError
 from app.domain.models import PAYMENT_EMAILS, EmailKind, EmailMessage, OrderId
+from app.domain.whatsapp import WhatsAppSendRequest, WhatsAppSendResult
 from app.infra.config import Settings
 from app.infra.email.services import MockEmailService
+from app.infra.whatsapp.mock import MockWhatsAppGateway
 from tests.adversarial.production import production_settings
 from tests.conftest import post_order
 from tests.factories import pix_payload
@@ -119,6 +122,47 @@ async def test_a_pix_order_is_paid_by_the_real_webhook_format(
         assert (await client.get("/api/admin/summary")).json()["paid_total"] == "321.00"
         unreadable = await client.post("/api/webhooks/asaas", content=b"{}", headers=headers)
         assert unreadable.status_code == 422
+
+
+async def test_decline_alert_goes_out_after_the_guest_gets_the_answer(
+    database_url: SecretStr, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answered = asyncio.Event()
+    sent: list[str] = []
+
+    async def send(_self: MockWhatsAppGateway, request: WhatsAppSendRequest) -> WhatsAppSendResult:
+        _ = await answered.wait()
+        sent.append(request.phone)
+        return WhatsAppSendResult(meta_message_id="wamid.teste")
+
+    monkeypatch.setattr(MockWhatsAppGateway, "send_template", send)
+    async with _running(_settings(database_url=database_url)) as client:
+        head = {"full_name": "Chefe", "phone": "21955551111", "age_bracket": "adult", "is_head": True}
+        created = await client.post(
+            "/api/admin/guests/families", json={"label": "Família", "max_slots": 2, "members": [head]}
+        )
+        family = AdminGuestFamilyView.model_validate_json(created.content)
+        entered = await client.post("/api/invite/enter", json={"invite_code": family.invite_code})
+        cookie = {"Cookie": entered.headers["set-cookie"].partition(";")[0]}
+        companion = {"full_name": "Acompanhante", "age_bracket": "adult", "phone": "21955552222"}
+        added = await client.put(
+            "/api/invite/rsvp",
+            headers=cookie,
+            json={"actor_member_id": str(family.members[0].id), "responses": [], "new_companions": [companion]},
+        )
+        members = InviteSessionView.model_validate_json(added.content).family.members
+        guest = next(str(member.id) for member in members if not member.is_head)
+        async with asyncio.timeout(5):
+            declined = await client.put(
+                "/api/invite/rsvp",
+                headers=cookie,
+                json={"actor_member_id": guest, "responses": [{"member_id": guest, "rsvp_status": "declined"}]},
+            )
+        assert declined.status_code == 200
+        assert sent == []
+        answered.set()
+    # O desligamento espera o alerta que já estava agendado.
+    assert sent == ["21955551111"]
 
 
 async def test_orders_have_a_strict_limit_per_ip(database_url: SecretStr) -> None:

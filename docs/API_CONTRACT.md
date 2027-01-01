@@ -550,6 +550,26 @@ permissão na rota: `403 forbidden`.
   - Limites do arquivo: 2.000 linhas, 50 colunas e 10 MB descompactados
 - `GET /api/admin/guests/export?format=xlsx|csv&list_status=&group=` → download `.xlsx` ou `.csv` (com proteção contra
   injeção de fórmula em planilhas)
+- `POST /api/admin/whatsapp/dispatch` `{ "template_name": "convite_inicial" | "lembrete_rodada" | "vespera_qrcode", "recipient_filter": "all_invited" | "pending_in_round" | "confirmed", "include_qr_image_header": false }`
+  → `200` `DispatchWhatsAppResult` (`template_name`, `trigger_type`, `round_id`, `targeted`, `sent`, `failed`,
+  `skipped_declined`, `skipped_opt_out`, `skipped_no_phone`). Cada mensagem é gravada como `queued` antes do envio; se
+  a gravação falhar, aquele destinatário não recebe, conta em `failed`, e o disparo segue com os outros. Envia para todos os membros com telefone cadastrado das
+  famílias em `invited`, ignorando automaticamente `declined` e `whatsapp_opt_out = true`. O link enviado leva sempre
+  para `/convite?c={invite_code}&m={member_id}`. Quando `template_name = "vespera_qrcode"` e
+  `include_qr_image_header = true`, envia também o PNG do QR Code como cabeçalho de imagem do template Meta
+- `GET /api/admin/whatsapp/messages?before=&limit=&family_id=&status=` → `{ "provider": "mock" | "meta", "messages": [WhatsAppMessage], "next_before": string | null }`.
+  Histórico paginado com cursor `<microssegundos>_<uuid>`. `status` `queued` é a mensagem cujo resultado de envio ainda
+  não foi gravado
+
+## Webhook WhatsApp (Meta Cloud API)
+
+- `GET /api/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=...&hub.challenge=...` → `200 text/plain` devolvendo
+  `hub.challenge` quando `hub.verify_token` bate com `NOSSAFASE_META_WA_VERIFY_TOKEN` (`401 unauthorized` caso contrário)
+- `POST /api/webhooks/whatsapp` → `200` `{ "received": true }`. Exige assinatura HMAC-SHA256 válida no cabeçalho
+  `X-Hub-Signature-256` (`sha256=<hex>`) calculada com `NOSSAFASE_META_WA_APP_SECRET` (`401 unauthorized` antes de ler
+  o JSON). Atualiza o status em `whatsapp_messages` (`sent` → `delivered` → `read` ou `failed`) sem rebaixar entregas
+  já avançadas, achando a mensagem pelo id da Meta ou pelo nosso (`biz_opaque_callback_data`), e marca `guest_members.whatsapp_opt_out = true` quando recebe a palavra-chave `PARAR`.
+  Aceita lotes de até 3 MB, sem limite próprio de textos nem de listas
 
 ## Convite privado (`/api/invite/*`)
 
@@ -566,7 +586,11 @@ o fim de 30/05/2027 em Brasília).
 - `GET /api/invite/session` → `200` `InviteSession` (exige cookie válido; caso contrário `401 unauthorized`)
 - `PUT /api/invite/rsvp` `{ "actor_member_id": uuid | null, "responses": [{ "member_id", "rsvp_status": "confirmed" | "declined", "dietary_restrictions" }], "new_companions": [{ "full_name", "age_bracket", "phone", "dietary_restrictions" }] }`
   → `200` `InviteSession`. Bloqueia com `409 rsvp-locked` tentativa de mudar membro já `declined` para `confirmed`, e com
-  `409 slots-exceeded` acompanhantes acima de `max_slots`
+  `409 slots-exceeded` acompanhantes acima de `max_slots`. Quando um acompanhante adulto (`is_head = false`) cadastrado
+  pelo próprio Chefe da Família (`added_by = 'head_of_family'`) recusa a presença com `actor_member_id != head.id`, e o
+  chefe tem telefone sem opt-out e está `confirmed` ou `pending`, dispara automaticamente o alerta
+  `alerta_acompanhante_recusado` via WhatsApp Cloud API ao chefe da família.
+  O alerta sai em segundo plano: a resposta não espera por ele nem muda se ele falhar
 - `GET /api/invite/qr.png` e `GET /api/invite/qr.svg` → QR Code da família em PNG ou SVG (exigem cookie válido)
 
 ## Só com gateway mock (`404` caso contrário)

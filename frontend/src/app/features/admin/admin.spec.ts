@@ -341,6 +341,7 @@ describe('Admin', () => {
     expect(root.querySelector('[data-testid=admin-logout]')).not.toBeNull();
     expect(root.querySelector('nav')?.textContent).not.toContain('Resumo');
     expect(root.querySelector('nav')?.textContent).not.toContain('Compradores');
+    expect(root.querySelector('nav')?.textContent).toContain('WhatsApp');
   });
 
   it('sessão expirada no resumo oferece recarregar para entrar de novo', async () => {
@@ -1050,6 +1051,82 @@ describe('Admin', () => {
         .flush({ families: [], active_round: rsvpRoundJson, settings: eventSettingsJson });
       http.expectOne('/api/admin/rsvp-rounds').flush({ rounds: [rsvpRoundJson] });
       await settle();
+    });
+  });
+
+  describe('whatsapp', () => {
+    const waMessageJson = {
+      id: MURAL_ID,
+      family_id: ORDER_ID,
+      member_id: ORDER_ID,
+      round_id: ORDER_ID,
+      family_label: 'Família Silva',
+      member_name: 'Maria Silva',
+      template_name: 'convite_inicial',
+      phone: '21999998888',
+      trigger_type: 'manual_campaign',
+      meta_message_id: 'wamid.mock.1',
+      status: 'delivered',
+      error_detail: null,
+      created_at: '2026-01-01T12:00:00Z',
+      updated_at: '2026-01-01T12:05:00Z',
+    };
+
+    it('dispara campanha manual, exibe resumo e filtra histórico de mensagens', async () => {
+      await openView('WhatsApp', '/api/admin/whatsapp/messages?limit=25', {
+        provider: 'mock',
+        messages: [waMessageJson],
+        next_before: null,
+      });
+
+      expect(root.querySelector('[data-testid=whatsapp-provider-badge]')?.textContent).toContain(
+        'Modo simulado',
+      );
+      expect(root.textContent).toContain('Maria Silva');
+      expect(root.textContent).toContain('Entregue');
+
+      const templateSelect = root.querySelector<HTMLSelectElement>(
+        '[data-testid=wa-template-select]',
+      );
+      if (templateSelect) {
+        templateSelect.value = 'vespera_qrcode';
+        templateSelect.dispatchEvent(new Event('change'));
+      }
+      await settle();
+      expect(root.textContent).toContain('imagem PNG do QR Code');
+
+      root.querySelector<HTMLButtonElement>('[data-testid=wa-dispatch-button]')?.click();
+      await fixture.whenStable();
+      const post = http.expectOne({ method: 'POST', url: '/api/admin/whatsapp/dispatch' });
+      expect(post.request.body).toEqual({
+        template_name: 'vespera_qrcode',
+        recipient_filter: 'confirmed',
+        include_qr_image_header: false,
+      });
+      post.flush({
+        template_name: 'vespera_qrcode',
+        trigger_type: 'eve_qr_code',
+        round_id: ORDER_ID,
+        targeted: 2,
+        sent: 2,
+        failed: 0,
+        skipped_declined: 1,
+        skipped_opt_out: 0,
+        skipped_no_phone: 0,
+      });
+      await settle();
+      await flush('/api/admin/whatsapp/messages?limit=25', {
+        provider: 'meta',
+        messages: [waMessageJson],
+        next_before: null,
+      });
+
+      expect(root.querySelector('[data-testid=wa-dispatch-summary]')?.textContent).toContain(
+        '2 enviada(s) de 2 elegível(is)',
+      );
+      expect(root.querySelector('[data-testid=whatsapp-provider-badge]')?.textContent).toContain(
+        'Meta Cloud API ativa',
+      );
     });
   });
 });

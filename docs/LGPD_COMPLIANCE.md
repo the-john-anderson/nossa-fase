@@ -191,6 +191,7 @@ servidor de banco: depois de conferir o novo, apaguem o antigo, que também tem 
 | Serviço | Onde | O que se sabe |
 | --- | --- | --- |
 | **Resend** | Estados Unidos, seja qual for a região de envio escolhida | Guarda mensagens e registros por 30 dias. Declara que não assina as cláusulas-padrão do Brasil. **Desligar Open Tracking e Click Tracking** no domínio no painel do Resend antes da produção, para evitar pixel de abertura e reescrita de links (`/devolucao#<id>`, `/privacidade`) via `resend-clicks.com` |
+| **Meta (WhatsApp Cloud API)** | Estados Unidos / infraestrutura global | Recebe número de telefone, nome do convidado e link do convite quando os disparos estiverem ativos (`NOSSAFASE_WHATSAPP_PROVIDER=meta`). Convidados podem responder `PARAR` para encerrar os disparos automaticamente (`whatsapp_opt_out = true`) |
 | **Cloudflare** | Rede mundial, registros nos EUA e na União Europeia | O contrato de tratamento de dados não traz as cláusulas da ANPD |
 | **Azure** | São Paulo | Se o contrato traz as cláusulas da ANPD: **confirmar**. O backup com redundância geográfica precisa ficar **desligado**: ele guardaria uma cópia nos Estados Unidos, o que `/privacidade` não diz |
 | **Asaas** | Brasil | O site do Asaas recusou a consulta automática. Ler a política de privacidade e o contrato no painel e **confirmar** se há fornecedor no exterior |

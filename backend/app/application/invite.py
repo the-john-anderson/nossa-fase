@@ -19,7 +19,7 @@ from app.domain.guests import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Callable
 
     from pydantic import SecretStr
 
@@ -31,7 +31,8 @@ logger = logging.getLogger(__name__)
 GUEST_SESSION_EXPIRES: Final = datetime(2027, 5, 31, 2, 59, 59, tzinfo=UTC)
 _QR_PREFIX: Final = "NF1:"
 
-type DeclineNoticeHook = Callable[[tuple[RsvpDeclineNotice, ...]], Awaitable[None]]
+# Só agenda o aviso e nunca espera: a resposta do convidado não depende do WhatsApp.
+type DeclineNoticeHook = Callable[[tuple[RsvpDeclineNotice, ...]], None]
 
 
 class InviteService:
@@ -103,7 +104,7 @@ class InviteService:
             },
         )
         if outcome.decline_notices and self._on_decline_notices is not None:
-            await self._on_decline_notices(outcome.decline_notices)
+            self._on_decline_notices(outcome.decline_notices)
         return await self._build_session(outcome.family)
 
     async def qr_png(self, cookie_value: str | None) -> bytes:

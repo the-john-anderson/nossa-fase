@@ -27,6 +27,7 @@ from app.application.payment_events import PaymentEventService
 from app.application.pix_automatic_worker import PixAutomaticSignal, PixAutomaticWorker
 from app.application.refund_worker import RefundWorker
 from app.application.refunds import RefundService
+from app.application.whatsapp import WhatsAppService
 from app.domain.models import (
     AdminIdentity,
     AdminRole,
@@ -48,6 +49,7 @@ from app.infra.db.mural import PostgresMuralRepository
 from app.infra.db.orders import PostgresOrderRepository
 from app.infra.db.outbox import PostgresEmailOutbox
 from app.infra.db.refunds import PostgresRefundRepository
+from app.infra.db.whatsapp import PostgresWhatsAppRepository
 from app.infra.email.composer import ThemedEmailComposer
 from app.infra.event_info import load_event_info
 from app.infra.notifier import InProcessNotifier
@@ -55,6 +57,8 @@ from app.infra.payments.mock import MockPaymentGateway
 from app.infra.qrcode import SegnoQrCodeRenderer
 from app.infra.security.rate_limit import ClientLimiter, SlidingWindowCardBrake, StreamSlots
 from app.infra.spreadsheets import GuestSpreadsheetCodec
+from app.infra.whatsapp.mock import MockWhatsAppGateway
+from app.infra.whatsapp.webhook import parse_meta_webhook
 from tests.factories import pix_payload
 from tests.postgres import PostgresServer, running_server
 
@@ -71,6 +75,8 @@ PLANNER_EMAIL: Final = "cerimonialista@example.com"
 ADMIN_COOKIE: Final = {"Cookie": f"{ADMIN_SESSION_COOKIE}={ADMIN_SESSION}"}
 PLANNER_COOKIE: Final = {"Cookie": f"{ADMIN_SESSION_COOKIE}={PLANNER_SESSION}"}
 WEBHOOK_TOKEN: Final = "token-de-teste-com-mais-de-32-caracteres"
+WHATSAPP_APP_SECRET: Final = "segredo-meta-whatsapp-de-teste-32c"
+WHATSAPP_VERIFY_TOKEN: Final = "verify-meta-whatsapp-de-teste-32c"
 
 # "ci" é determinístico; "dev" procura casos novos a cada execução. HYPOTHESIS_PROFILE escolhe à mão.
 settings.register_profile(
@@ -146,6 +152,7 @@ class World:
     buyers: BuyerService
     guests: GuestService
     invite: InviteService
+    whatsapp: WhatsAppService
     refunds: PostgresRefundRepository
     refund_worker: RefundWorker
     pix_auto_worker: PixAutomaticWorker
@@ -272,11 +279,21 @@ def build_world(
     buyers = BuyerService(PostgresBuyerRepository(database))
     guest_repo = PostgresGuestRepository(database)
     guests = GuestService(guest_repo, GuestSpreadsheetCodec())
+    qr = SegnoQrCodeRenderer()
+    whatsapp = WhatsAppService(
+        guests=guest_repo,
+        messages=PostgresWhatsAppRepository(database),
+        gateway=MockWhatsAppGateway(),
+        qr=qr,
+        provider="mock",
+        site_url="https://nossafase.live",
+    )
     invite = InviteService(
         guests=guest_repo,
-        qr=SegnoQrCodeRenderer(),
+        qr=qr,
         event_info=load_event_info(config.event_info_path),
         secret=SecretStr("chave-de-teste-do-convite"),
+        on_decline_notices=whatsapp.request_decline_alert,
     )
     refunds = PostgresRefundRepository(database)
     refund_worker = RefundWorker(orders=orders, refunds=refunds, gateway=gateway, email_worker=signals)
@@ -292,6 +309,8 @@ def build_world(
             max_body_bytes=config.max_body_bytes,
             max_import_bytes=config.max_import_bytes,
             webhook_token=SecretStr(WEBHOOK_TOKEN),
+            whatsapp_app_secret=SecretStr(WHATSAPP_APP_SECRET),
+            whatsapp_verify_token=SecretStr(WHATSAPP_VERIFY_TOKEN),
         ),
         catalog=catalog,
         limits=limits,
@@ -308,7 +327,9 @@ def build_world(
         buyers=buyers,
         guests=guests,
         invite=invite,
+        whatsapp=whatsapp,
         parse_webhook=PaymentEvent.model_validate_json,
+        parse_whatsapp_webhook=parse_meta_webhook,
         resolve_client_ip=_peer_ip,
         rate_limits=rate_limits,
         is_ready=database.is_ready,
@@ -335,6 +356,7 @@ def build_world(
         buyers=buyers,
         guests=guests,
         invite=invite,
+        whatsapp=whatsapp,
         refunds=refunds,
         refund_worker=refund_worker,
         pix_auto_worker=pix_auto_worker,

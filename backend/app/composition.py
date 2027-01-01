@@ -29,6 +29,7 @@ from app.application.payment_events import PaymentEventService
 from app.application.pix_automatic_worker import PixAutomaticSignal, PixAutomaticWorker
 from app.application.refund_worker import RefundWorker
 from app.application.refunds import RefundService
+from app.application.whatsapp import WhatsAppService
 from app.domain.models import MAX_INSTALLMENTS_OTHER_BRANDS, AdminRole, OrderId, PaymentCapabilities, PaymentMethod
 from app.infra.catalog import load_catalog
 from app.infra.db.admin import PostgresAdminRepository
@@ -40,6 +41,7 @@ from app.infra.db.mural import PostgresMuralRepository
 from app.infra.db.orders import PostgresOrderRepository
 from app.infra.db.outbox import PostgresEmailOutbox
 from app.infra.db.refunds import PostgresRefundRepository
+from app.infra.db.whatsapp import PostgresWhatsAppRepository
 from app.infra.email.composer import ThemedEmailComposer
 from app.infra.email.services import MockEmailService, ResendEmailService
 from app.infra.event_info import load_event_info
@@ -51,6 +53,9 @@ from app.infra.qrcode import SegnoQrCodeRenderer
 from app.infra.security.client_ip import resolve_client_ip
 from app.infra.security.rate_limit import ClientLimiter, SlidingWindowCardBrake, StreamSlots
 from app.infra.spreadsheets import GuestSpreadsheetCodec
+from app.infra.whatsapp.meta import MetaWhatsAppGateway
+from app.infra.whatsapp.mock import MockWhatsAppGateway
+from app.infra.whatsapp.webhook import parse_meta_webhook
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Mapping
@@ -58,7 +63,7 @@ if TYPE_CHECKING:
 
     from starlette.datastructures import Headers
 
-    from app.domain.ports import EmailService, PaymentGateway
+    from app.domain.ports import EmailService, PaymentGateway, WhatsAppGateway
     from app.infra.config import Settings
 
 logger = logging.getLogger(__name__)
@@ -136,6 +141,15 @@ def build_services(settings: Settings) -> Services:
         notifier=notifier,
     )
     queries = OrderQueries(orders)
+    qr = SegnoQrCodeRenderer()
+    whatsapp = WhatsAppService(
+        guests=guest_repo,
+        messages=PostgresWhatsAppRepository(database),
+        gateway=_build_whatsapp_gateway(settings, client),
+        qr=qr,
+        provider=settings.whatsapp_provider,
+        site_url=settings.site_url,
+    )
 
     @asynccontextmanager
     async def lifespan() -> AsyncGenerator[None]:
@@ -150,11 +164,13 @@ def build_services(settings: Settings) -> Services:
                     "code_recovery": code_recovery.run,
                     "card_capture": card_capture.run,
                     "admin_login": admin_login.run,
+                    "whatsapp_decline_alerts": whatsapp.run_decline_alerts,
                 }
                 async with _background(workers):
                     with _on_stop_signal(notifier.close):
                         yield
                     notifier.close()
+                    await whatsapp.finish_decline_alerts()
             finally:
                 await database.close()
 
@@ -166,6 +182,8 @@ def build_services(settings: Settings) -> Services:
             max_body_bytes=settings.max_body_bytes,
             max_import_bytes=settings.max_import_bytes,
             webhook_token=settings.asaas_webhook_token,
+            whatsapp_app_secret=settings.meta_wa_app_secret,
+            whatsapp_verify_token=settings.meta_wa_verify_token,
         ),
         catalog=catalog,
         limits=limits,
@@ -196,11 +214,14 @@ def build_services(settings: Settings) -> Services:
         guests=GuestService(guest_repo, GuestSpreadsheetCodec()),
         invite=InviteService(
             guests=guest_repo,
-            qr=SegnoQrCodeRenderer(),
+            qr=qr,
             event_info=event_info,
             secret=settings.idempotency_secret,
+            on_decline_notices=whatsapp.request_decline_alert,
         ),
+        whatsapp=whatsapp,
         parse_webhook=parse_webhook,
+        parse_whatsapp_webhook=parse_meta_webhook,
         resolve_client_ip=_build_ip_resolver(settings),
         rate_limits=RateLimits(
             requests=ClientLimiter(
@@ -270,6 +291,16 @@ def _build_email_service(settings: Settings, client: httpx.AsyncClient) -> Email
         return MockEmailService()
     return ResendEmailService(
         client=client, api_key=settings.resend_api_key or SecretStr(""), sender=settings.email_from
+    )
+
+
+def _build_whatsapp_gateway(settings: Settings, client: httpx.AsyncClient) -> WhatsAppGateway:
+    if settings.whatsapp_provider == "mock":
+        return MockWhatsAppGateway()
+    return MetaWhatsAppGateway(
+        client=client,
+        token=settings.meta_wa_token or SecretStr(""),
+        phone_id=settings.meta_wa_phone_id or "",
     )
 
 

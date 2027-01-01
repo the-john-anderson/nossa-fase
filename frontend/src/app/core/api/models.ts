@@ -416,3 +416,4 @@ export interface RefundRequest {
 }
 
 export * from './guest-models';
+export * from './whatsapp-models';
