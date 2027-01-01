@@ -72,6 +72,8 @@ class MetaWhatsAppGateway:
             "recipient_type": "individual",
             "to": f"55{request.phone}",
             "type": "template",
+            # Volta em cada aviso de entrega desta mensagem.
+            "biz_opaque_callback_data": str(request.message_id),
             "template": {
                 "name": request.template_name.value,
                 "language": {"code": _LANGUAGE_CODE},

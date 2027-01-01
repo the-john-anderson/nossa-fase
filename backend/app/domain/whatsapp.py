@@ -117,6 +117,8 @@ class WhatsAppSendResult(DomainModel):
 
 class WhatsAppStatusUpdate(DomainModel):
     meta_message_id: Annotated[str, StringConstraints(min_length=1, max_length=160)]
+    # O nosso id, que a Meta devolve no aviso. Acha a mensagem mesmo antes de o id da Meta ser gravado.
+    message_id: WhatsAppMessageId | None = None
     status: WhatsAppMessageStatus
     error_detail: Annotated[str, StringConstraints(max_length=500)] | None = None
 

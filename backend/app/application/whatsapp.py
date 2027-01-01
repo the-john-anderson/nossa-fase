@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Final
 from uuid import uuid7
 
-from app.domain.errors import WhatsAppDeliveryError
+from app.domain.errors import StorageError, WhatsAppDeliveryError
 from app.domain.guests import (
     GuestFamily,
     GuestFamilyId,
@@ -169,7 +169,11 @@ class WhatsAppService:
         updated = 0
         for item in payload.status_updates:
             changed = await self._messages.update_status_by_meta_id(
-                item.meta_message_id, status=item.status, error_detail=item.error_detail, at=now
+                item.meta_message_id,
+                message_id=item.message_id,
+                status=item.status,
+                error_detail=item.error_detail,
+                at=now,
             )
             if changed:
                 updated += 1
@@ -206,8 +210,27 @@ class WhatsAppService:
         if spec.member.phone is None:
             return False
         message_id = WhatsAppMessageId(uuid7())
+        context = {"message_id": str(message_id)}
+        # Gravada antes do envio: assim nenhuma mensagem sai sem registro, e o aviso da Meta sempre acha a linha dela.
+        try:
+            await self._messages.record_message(
+                NewWhatsAppMessage(
+                    id=message_id,
+                    family_id=spec.family.id,
+                    member_id=spec.member.id,
+                    round_id=spec.active_round.id,
+                    template_name=spec.template,
+                    phone=spec.member.phone,
+                    trigger_type=spec.trigger,
+                    status=WhatsAppMessageStatus.QUEUED,
+                    created_at=datetime.now(UTC),
+                )
+            )
+        except StorageError:
+            # Quem foi excluído no meio do disparo cai aqui. Os outros destinatários seguem.
+            logger.exception("whatsapp_message_not_recorded", extra=context)
+            return False
         invite_url = self._invite_url(spec.family, spec.member)
-        now = datetime.now(UTC)
         try:
             result = await self._gateway.send_template(
                 WhatsAppSendRequest(
@@ -228,21 +251,13 @@ class WhatsAppService:
             meta_id = None
             error_detail = exc.reason[:500]
             delivered = False
-        await self._messages.record_message(
-            NewWhatsAppMessage(
-                id=message_id,
-                family_id=spec.family.id,
-                member_id=spec.member.id,
-                round_id=spec.active_round.id,
-                template_name=spec.template,
-                phone=spec.member.phone,
-                trigger_type=spec.trigger,
-                meta_message_id=meta_id,
-                status=status,
-                error_detail=error_detail,
-                created_at=now,
+        try:
+            await self._messages.record_send_result(
+                message_id, status=status, meta_message_id=meta_id, error_detail=error_detail, at=datetime.now(UTC)
             )
-        )
+        except StorageError:
+            # O envio já aconteceu: a linha fica em `queued` até o próximo aviso da Meta.
+            logger.exception("whatsapp_send_result_not_recorded", extra=context)
         return delivered
 
 

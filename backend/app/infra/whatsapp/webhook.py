@@ -5,11 +5,13 @@ import hmac
 import logging
 import re
 from typing import Annotated, Final
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from app.domain.errors import InvalidInputError
 from app.domain.whatsapp import (
+    WhatsAppMessageId,
     WhatsAppMessageStatus,
     WhatsAppStatusUpdate,
     WhatsAppWebhookPayload,
@@ -51,6 +53,7 @@ class _WebhookError(_MetaModel):
 class _WebhookStatus(_MetaModel):
     id: str
     status: str
+    biz_opaque_callback_data: str | None = None
     errors: tuple[_WebhookError, ...] = ()
 
 
@@ -152,7 +155,21 @@ def _collect_statuses(items: tuple[_WebhookStatus, ...], target: list[WhatsAppSt
         if mapped is None or not item.id:
             continue
         detail = _format_status_error(item.errors) if mapped is WhatsAppMessageStatus.FAILED else None
-        target.append(WhatsAppStatusUpdate(meta_message_id=item.id[:160], status=mapped, error_detail=detail))
+        target.append(
+            WhatsAppStatusUpdate(
+                meta_message_id=item.id[:160],
+                message_id=_our_message_id(item.biz_opaque_callback_data),
+                status=mapped,
+                error_detail=detail,
+            )
+        )
+
+
+def _our_message_id(callback_data: str | None) -> WhatsAppMessageId | None:
+    try:
+        return WhatsAppMessageId(UUID(callback_data)) if callback_data else None
+    except ValueError:
+        return None
 
 
 def _format_status_error(errors: tuple[_WebhookError, ...]) -> str | None:

@@ -37,9 +37,19 @@ _SELECT_JOINED: Final = SQL(
 _UPDATE_STATUS_SQL: Final = SQL(
     "UPDATE whatsapp_messages SET status = %(status)s, "
     "error_detail = COALESCE(%(error_detail)s, error_detail), updated_at = %(at)s "
-    "WHERE meta_message_id = %(meta_id)s AND ("
+    "WHERE (meta_message_id = %(meta_id)s OR id = %(message_id)s) AND ("
     "CASE status WHEN 'queued' THEN 0 WHEN 'sent' THEN 1 WHEN 'delivered' THEN 2 WHEN 'read' THEN 3 ELSE 4 END"
     ") <= %(rank)s"
+)
+
+
+# Só sai de `queued`: um aviso da Meta pode ter chegado antes da resposta do envio.
+_SEND_RESULT_SQL: Final = SQL(
+    "UPDATE whatsapp_messages SET meta_message_id = %(meta_id)s, "
+    "status = CASE WHEN status = 'queued' THEN %(status)s ELSE status END, "
+    "error_detail = CASE WHEN status = 'queued' THEN %(error_detail)s ELSE error_detail END, "
+    "updated_at = GREATEST(updated_at, %(at)s) "
+    "WHERE id = %(id)s"
 )
 
 
@@ -109,10 +119,32 @@ class PostgresWhatsAppRepository:
                 },
             )
 
+    async def record_send_result(
+        self,
+        message_id: WhatsAppMessageId,
+        *,
+        status: WhatsAppMessageStatus,
+        meta_message_id: str | None,
+        error_detail: str | None,
+        at: datetime,
+    ) -> None:
+        async with self._database.transaction() as connection:
+            _ = await connection.execute(
+                _SEND_RESULT_SQL,
+                {
+                    "id": message_id,
+                    "meta_id": meta_message_id,
+                    "status": status.value,
+                    "error_detail": error_detail,
+                    "at": at,
+                },
+            )
+
     async def update_status_by_meta_id(
         self,
         meta_message_id: str,
         *,
+        message_id: WhatsAppMessageId | None = None,
         status: WhatsAppMessageStatus,
         error_detail: str | None,
         at: datetime,
@@ -123,6 +155,7 @@ class PostgresWhatsAppRepository:
                 _UPDATE_STATUS_SQL,
                 {
                     "meta_id": meta_message_id,
+                    "message_id": message_id,
                     "status": status.value,
                     "error_detail": error_detail,
                     "at": at,

@@ -552,12 +552,14 @@ permissão na rota: `403 forbidden`.
   injeção de fórmula em planilhas)
 - `POST /api/admin/whatsapp/dispatch` `{ "template_name": "convite_inicial" | "lembrete_rodada" | "vespera_qrcode", "recipient_filter": "all_invited" | "pending_in_round" | "confirmed", "include_qr_image_header": false }`
   → `200` `DispatchWhatsAppResult` (`template_name`, `trigger_type`, `round_id`, `targeted`, `sent`, `failed`,
-  `skipped_declined`, `skipped_opt_out`, `skipped_no_phone`). Envia para todos os membros com telefone cadastrado das
+  `skipped_declined`, `skipped_opt_out`, `skipped_no_phone`). Cada mensagem é gravada como `queued` antes do envio; se
+  a gravação falhar, aquele destinatário não recebe, conta em `failed`, e o disparo segue com os outros. Envia para todos os membros com telefone cadastrado das
   famílias em `invited`, ignorando automaticamente `declined` e `whatsapp_opt_out = true`. O link enviado leva sempre
   para `/convite?c={invite_code}&m={member_id}`. Quando `template_name = "vespera_qrcode"` e
   `include_qr_image_header = true`, envia também o PNG do QR Code como cabeçalho de imagem do template Meta
 - `GET /api/admin/whatsapp/messages?before=&limit=&family_id=&status=` → `{ "provider": "mock" | "meta", "messages": [WhatsAppMessage], "next_before": string | null }`.
-  Histórico paginado com cursor `<microssegundos>_<uuid>`
+  Histórico paginado com cursor `<microssegundos>_<uuid>`. `status` `queued` é a mensagem cujo resultado de envio ainda
+  não foi gravado
 
 ## Webhook WhatsApp (Meta Cloud API)
 
@@ -566,7 +568,7 @@ permissão na rota: `403 forbidden`.
 - `POST /api/webhooks/whatsapp` → `200` `{ "received": true }`. Exige assinatura HMAC-SHA256 válida no cabeçalho
   `X-Hub-Signature-256` (`sha256=<hex>`) calculada com `NOSSAFASE_META_WA_APP_SECRET` (`401 unauthorized` antes de ler
   o JSON). Atualiza o status em `whatsapp_messages` (`sent` → `delivered` → `read` ou `failed`) sem rebaixar entregas
-  já avançadas e marca `guest_members.whatsapp_opt_out = true` quando recebe a palavra-chave `PARAR`.
+  já avançadas, achando a mensagem pelo id da Meta ou pelo nosso (`biz_opaque_callback_data`), e marca `guest_members.whatsapp_opt_out = true` quando recebe a palavra-chave `PARAR`.
   Aceita lotes de até 3 MB, sem limite próprio de textos nem de listas
 
 ## Convite privado (`/api/invite/*`)

@@ -70,6 +70,7 @@ if TYPE_CHECKING:
         NewWhatsAppMessage,
         WhatsAppMessage,
         WhatsAppMessageCursor,
+        WhatsAppMessageId,
         WhatsAppMessageStatus,
         WhatsAppSendRequest,
         WhatsAppSendResult,
@@ -521,10 +522,23 @@ class WhatsAppGateway(Protocol):
 class WhatsAppRepository(Protocol):
     async def record_message(self, message: NewWhatsAppMessage) -> None: ...
 
+    async def record_send_result(
+        self,
+        message_id: WhatsAppMessageId,
+        *,
+        status: WhatsAppMessageStatus,
+        meta_message_id: str | None,
+        error_detail: str | None,
+        at: datetime,
+    ) -> None:
+        """Tira a mensagem de `queued`. Se um aviso da Meta chegou antes, a situação dele fica."""
+        ...
+
     async def update_status_by_meta_id(
         self,
         meta_message_id: str,
         *,
+        message_id: WhatsAppMessageId | None = None,
         status: WhatsAppMessageStatus,
         error_detail: str | None,
         at: datetime,

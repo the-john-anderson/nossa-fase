@@ -3,7 +3,8 @@
 import hashlib
 import hmac
 import json
-from typing import TYPE_CHECKING, cast
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, cast, override
 from uuid import UUID, uuid7
 
 import httpx
@@ -15,12 +16,13 @@ from app.api.guest_schemas import AdminGuestFamilyView, AdminGuestsListView, Inv
 from app.api.whatsapp_schemas import AdminWhatsAppMessagesView, parse_whatsapp_cursor
 from app.application.invite import InviteService
 from app.application.whatsapp import WhatsAppService
-from app.domain.errors import InvalidInputError, WhatsAppDeliveryError
+from app.domain.errors import InvalidInputError, StorageError, WhatsAppDeliveryError
 from app.domain.guests import (
     AgeBracket,
     CompanionInput,
     CreateGuestFamily,
     CreateGuestMember,
+    GuestFamily,
     GuestFamilyId,
     GuestListStatus,
     MemberRsvpInput,
@@ -239,6 +241,134 @@ async def test_eve_qr_code_campaign_includes_qr_png_header_and_handles_failures(
     statuses = {msg.phone: (msg.status, msg.error_detail) for msg in page.messages}
     assert statuses["21966660001"] == (WhatsAppMessageStatus.SENT, None)
     assert statuses["21966660002"] == (WhatsAppMessageStatus.FAILED, "http_429_meta_131048")
+
+
+async def _campaign_family(guests: PostgresGuestRepository, *phones: str) -> GuestFamily:
+    return await guests.create_family(
+        GuestFamilyId(uuid7()),
+        CreateGuestFamily(
+            label="Família Campanha",
+            max_slots=len(phones),
+            members=tuple(
+                CreateGuestMember(
+                    full_name=f"Convidado {index}", phone=phone, age_bracket=AgeBracket.ADULT, is_head=index == 0
+                )
+                for index, phone in enumerate(phones)
+            ),
+        ),
+        invite_code="CAMP2345",
+        qr_token="qr_token_campanha_segura_1234567890abc",
+        at=datetime.now(UTC),
+    )
+
+
+async def test_guest_removed_mid_campaign_does_not_stop_the_others(database: Database) -> None:
+    guests = PostgresGuestRepository(database)
+    family = await _campaign_family(guests, "21966661001", "21966661002", "21966661003")
+    removed = family.members[1].id
+
+    class _RemovingGateway(_RecordingGateway):
+        @override
+        async def send_template(self, request: WhatsAppSendRequest) -> WhatsAppSendResult:
+            if not self.requests:
+                async with database.transaction() as connection:
+                    _ = await connection.execute("DELETE FROM guest_members WHERE id = %(id)s", {"id": removed})
+            return await super().send_template(request)
+
+    gateway = _RemovingGateway()
+    service = WhatsAppService(
+        guests=guests,
+        messages=PostgresWhatsAppRepository(database),
+        gateway=gateway,
+        qr=SegnoQrCodeRenderer(),
+        provider="meta",
+    )
+    result = await service.dispatch_campaign(
+        DispatchWhatsAppCampaign(template_name=WhatsAppCampaignTemplate.CONVITE_INICIAL)
+    )
+    assert (result.targeted, result.sent, result.failed) == (3, 2, 1)
+    assert [request.phone for request in gateway.requests] == ["21966661001", "21966661003"]
+    page = await service.list_messages(before=None, limit=10)
+    assert {(m.phone, m.status) for m in page.messages} == {
+        ("21966661001", WhatsAppMessageStatus.SENT),
+        ("21966661003", WhatsAppMessageStatus.SENT),
+    }
+
+
+@pytest.mark.parametrize("status", ["delivered", "failed"])
+async def test_status_that_arrives_before_the_send_result_is_kept(database: Database, status: str) -> None:
+    guests = PostgresGuestRepository(database)
+    _ = await _campaign_family(guests, "21966662001")
+
+    class _HastyGateway(_RecordingGateway):
+        """A Meta avisa a entrega antes de a resposta do envio chegar aqui."""
+
+        @override
+        async def send_template(self, request: WhatsAppSendRequest) -> WhatsAppSendResult:
+            result = await super().send_template(request)
+            notice = {
+                "id": result.meta_message_id,
+                "status": status,
+                "biz_opaque_callback_data": str(request.message_id),
+            }
+            body = json.dumps({"entry": [{"changes": [{"value": {"statuses": [notice]}}]}]}).encode()
+            await service.handle_webhook(parse_meta_webhook(body))
+            return result
+
+    service = WhatsAppService(
+        guests=guests,
+        messages=PostgresWhatsAppRepository(database),
+        gateway=_HastyGateway(),
+        qr=SegnoQrCodeRenderer(),
+        provider="meta",
+    )
+    result = await service.dispatch_campaign(
+        DispatchWhatsAppCampaign(template_name=WhatsAppCampaignTemplate.CONVITE_INICIAL)
+    )
+    assert result.sent == 1
+    (message,) = (await service.list_messages(before=None, limit=10)).messages
+    assert message.status == status
+    assert message.error_detail == ("delivery_failed" if status == "failed" else None)
+    assert message.meta_message_id is not None
+
+
+async def test_lost_send_result_keeps_the_campaign_going(database: Database) -> None:
+    guests = PostgresGuestRepository(database)
+    _ = await _campaign_family(guests, "21966663001", "21966663002")
+
+    class _ForgetfulRepository(PostgresWhatsAppRepository):
+        @override
+        async def record_send_result(
+            self,
+            message_id: WhatsAppMessageId,
+            *,
+            status: WhatsAppMessageStatus,
+            meta_message_id: str | None,
+            error_detail: str | None,
+            at: datetime,
+        ) -> None:
+            raise StorageError
+
+    service = WhatsAppService(
+        guests=guests,
+        messages=_ForgetfulRepository(database),
+        gateway=_RecordingGateway(),
+        qr=SegnoQrCodeRenderer(),
+        provider="meta",
+    )
+    result = await service.dispatch_campaign(
+        DispatchWhatsAppCampaign(template_name=WhatsAppCampaignTemplate.CONVITE_INICIAL)
+    )
+    assert (result.sent, result.failed) == (2, 0)
+    page = await service.list_messages(before=None, limit=10)
+    assert [message.status for message in page.messages] == [WhatsAppMessageStatus.QUEUED] * 2
+    first = page.messages[0]
+    notice = {"id": "wamid.tardio", "status": "read", "biz_opaque_callback_data": str(first.id)}
+    ignored = {"id": "wamid.alheio", "status": "read", "biz_opaque_callback_data": "de-outro-sistema"}
+    body = json.dumps({"entry": [{"changes": [{"value": {"statuses": [notice, ignored]}}]}]}).encode()
+    await service.handle_webhook(parse_meta_webhook(body))
+    after = await service.list_messages(before=None, limit=10)
+    assert {m.id: m.status for m in after.messages}[first.id] is WhatsAppMessageStatus.READ
 
 
 async def test_auto_companion_decline_alert_respects_all_four_conditions(
@@ -525,6 +655,7 @@ async def test_meta_whatsapp_gateway_sends_template_and_uploads_qr_header() -> N
     assert media_route.called
     sent_json = body_of(sent_requests[0])
     assert sent_json["to"] == "5521999990001"
+    assert sent_json["biz_opaque_callback_data"] == str(UUID(int=10))
     template = cast("dict[str, object]", sent_json["template"])
     assert template["name"] == "vespera_qrcode"
     components = cast("list[dict[str, object]]", template["components"])
