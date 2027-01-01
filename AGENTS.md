@@ -22,9 +22,9 @@ Backend (Python):
 
 - `Any` explícito, `# type: ignore` genérico, `except Exception` genérico;
 - `eval`, `exec`, `pickle`, `shell=True`;
-- `float` para dinheiro: use `Decimal` no domínio, centavos inteiros no SQLite e string decimal no JSON;
+- `float` para dinheiro: use `Decimal` no domínio, centavos inteiros (`BIGINT`) no PostgreSQL e string decimal no JSON;
 - datetimes naive: use `datetime.now(UTC)`;
-- `app.domain` importando `app.infra`, `app.api`, `app.application`, `fastapi`, `sqlalchemy` ou `httpx`.
+- `app.domain` importando `app.infra`, `app.api`, `app.application`, `fastapi`, `sqlalchemy`, `psycopg` ou `httpx`.
 
 Frontend (TypeScript):
 
@@ -46,14 +46,16 @@ Frontend (TypeScript):
   requer TypeScript < 6.1).
 - Python 3.15 (fallback único: 3.13). Build free-threaded (`3.15t`) é vedado.
 
-## 6. Contrato
+## 6. Contrato e banco de dados
 
-`docs/API_CONTRACT.md` é a fonte da verdade entre backend e frontend. Mudou a API, mude o contrato no mesmo PR.
+- `docs/API_CONTRACT.md` é a fonte da verdade entre backend e frontend. Mudou a API, mude o contrato no mesmo PR.
+- Em produção, nenhum agente roda DDL nem altera dados; mudança de esquema é um `.sql` em `backend/app/infra/db/migrations/`. Migração aplicada nunca é editada (`docs/DATABASE.md`).
 
 ## Comandos
 
 Backend (em `backend/`): `uv sync --locked`, `uv run ruff check .`, `uv run ruff format --check .`,
-`uv run basedpyright`, `uv run lint-imports`, `uv run pytest`.
+`uv run basedpyright`, `uv run lint-imports`, `uv run pytest`. Os testes usam o PostgreSQL do Compose:
+`docker compose up --detach --wait postgres` antes.
 
 Frontend (em `frontend/`): `npm ci`, `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test`,
 `npm run build`, `npm run e2e`.

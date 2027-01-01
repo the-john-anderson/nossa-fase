@@ -29,7 +29,7 @@ coverage/
 playwright-report/
 test-results/
 
-# Dados locais
+# Dados locais. Os *.db são sobras de quando o banco era SQLite e guardam dados pessoais.
 *.db
 *.db-shm
 *.db-wal

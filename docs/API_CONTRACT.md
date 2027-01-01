@@ -89,7 +89,7 @@ envio.
   "immortal_tier": "common",                    // none | common | gold | legendary
   "message": "Felicidades!",                    // 1–280, sem links; null quando o nível é none
   "nickname": "Tia do Pavê",                    // até 40; null ou em branco: o mural mostra "Anônimo"
-  "privacy_version": "2026-12-28",              // versão dos Termos e da Política que o convidado aceitou
+  "privacy_version": "2026-12-30",              // versão dos Termos e da Política que o convidado aceitou
   "expected_total": "321.00",                   // opcional: o total que a tela mostrou, com o recado
   "lines": [{ "item_id": "sofa-soneca", "amount": "320.00" }],  // 1–20, item_id único, amount >= 0.01
   "payer": { "full_name": "...", "cpf": "00000000000", "email": "..." },  // fiscal, nunca público
@@ -449,19 +449,20 @@ Exige `Cf-Access-Jwt-Assertion` válido (RS256, `iss`, `aud`, `exp`). Sem token 
 - `GET /api/admin/mural?before=&limit=` → `{ "entries": [MuralEntry + { "hidden": bool, "order_id" }], "next_before" }`
 - `PATCH /api/admin/mural/{id}` `{ "hidden": true }` → a entrada atualizada
 - `DELETE /api/admin/orders/{id}/personal-data` → o `AdminOrder` já anonimizado. Atende o pedido do titular (LGPD,
-  art. 18): apaga de vez nome, e-mail, apelido, recado, código Pix, boleto, código do cliente no Asaas, a assinatura do
-  corpo, a credencial de acompanhamento e os e-mails do pedido, e tira o recado do mural. Ficam os valores (inclusive o de
-  cada cartão e o cronograma do Pix Automático), os itens, as datas, o registro do aceite e os identificadores da cobrança
-  no gateway, para a conciliação, e a situação da devolução, sem o motivo nem o comentário. Id desconhecido responde
-  `404`; pedido `pending`, `409 order-pending`: espere ele ser pago ou vencer.
+  art. 18): apaga, sem volta, nome, e-mail, apelido, recado, código Pix, boleto, código do cliente no Asaas, a
+  assinatura do corpo, a credencial de acompanhamento e os e-mails do pedido, e tira o recado do mural. Ficam os valores
+  (inclusive o de cada cartão e o cronograma do Pix Automático), os itens, as datas, o registro do aceite e os
+  identificadores da cobrança no gateway, para a conciliação, e a situação da devolução, sem o motivo nem o comentário.
+  Id desconhecido responde `404`; pedido `pending`, `409 order-pending`: espere ele ser pago ou vencer.
 
-  Uma exceção: o código do cliente no Asaas (`pix_auto_customer_id`) fica enquanto o pedido estiver `paid`, a autorização
-  `active` e houver parcela `scheduled`, porque sem ele não dá para criá-la. Some sozinho quando a última é criada ou a
-  autorização acaba. Não identifica ninguém fora do Asaas e não aparece em nenhuma resposta da API.
+  Uma exceção: o código do cliente no Asaas (`pix_automatic_plans.customer_id`) fica enquanto o pedido estiver `paid`, a
+  autorização `active` e houver parcela `scheduled`, porque sem ele não dá para criá-la. Some sozinho quando a última é
+  criada ou a autorização acaba. Não identifica ninguém fora do Asaas e não aparece em nenhuma resposta da API.
 
-  É idempotente: repetir devolve o mesmo pedido, com o `anonymized_at` da primeira vez. Antes de responder, o servidor
-  reescreve o arquivo do banco, para os dados não sobrarem nos bytes. Se só essa limpeza falhar, a resposta é `500`, e
-  repetir a chamada a completa.
+  É idempotente: repetir devolve o mesmo pedido, com o `anonymized_at` da primeira vez. Os dados saem das tabelas do
+  banco em uma transação só, antes da resposta: se ela for `500`, repita a chamada. Eles ainda existem por um tempo nos
+  backups e em sobras internas do banco, como explica o
+  [`LGPD_COMPLIANCE.md`, seção 4](LGPD_COMPLIANCE.md#4-quando-um-convidado-pede-algo-arts-18-a-20).
 
   Dali em diante o cookie do convidado recebe `404`, e a chave de idempotência do pedido, `409`. Se o pagamento chegar
   depois, o pedido vira `paid` sem recado e sem recibo por e-mail; o casal é avisado, sem dados pessoais

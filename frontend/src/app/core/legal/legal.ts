@@ -5,13 +5,13 @@ import { InjectionToken } from '@angular/core';
  * O pedido guarda a que o convidado aceitou. Mude junto com `PRIVACY_VERSION` do backend
  * (app/domain/models.py): o servidor recusa qualquer outra com `privacy-outdated`.
  */
-export const PRIVACY_VERSION = '2026-12-28';
-export const PRIVACY_VERSION_DATE = '28 de dezembro de 2026';
+export const PRIVACY_VERSION = '2026-12-30';
+export const PRIVACY_VERSION_DATE = '30 de dezembro de 2026';
 export const WEDDING_DATE = '29 de maio de 2027';
 /** Prazo de guarda no site. Mude junto com `RETENTION_DEADLINE` de scripts/lgpd_purge.py. */
 export const RETENTION_DEADLINE = '25 de novembro de 2027';
 export const RETENTION_DAYS_AFTER_WEDDING = 180;
-/** O mesmo `BACKUP_RETENTION_DAYS` do docker-compose.yml. */
+/** A retenção de backup do servidor de banco na Azure (docs/DEPLOY.md). */
 export const BACKUP_RETENTION_DAYS = 30;
 
 /**

@@ -11,6 +11,8 @@ from ipaddress import IPv4Network, IPv6Network, ip_network
 from pathlib import Path
 from typing import Annotated, Final, Literal, Self
 
+import psycopg
+from psycopg.conninfo import conninfo_to_dict
 from pydantic import (
     AfterValidator,
     BaseModel,
@@ -32,6 +34,8 @@ _BACKEND_DIR: Final = Path(__file__).resolve().parents[2]
 _MIN_SECRET_LENGTH: Final = 32
 _MIN_API_KEY_LENGTH: Final = 16
 _FULL_PERCENT: Final = 100
+# Os outros modos do PostgreSQL aceitam seguir sem criptografia.
+_ENCRYPTED: Final = frozenset({"require", "verify-ca", "verify-full"})
 # A maior faixa privada é a fc00::/7; uma ainda mais larga só pode ser engano, como 0.0.0.0/1 com 128.0.0.0/1.
 _WIDEST_PROXY_PREFIX: Final = 7
 _NAMED_SENDER: Final = re.compile(r"[^<>]*[^<>\s] *<(?P<address>[^<>]+)>")
@@ -87,6 +91,19 @@ def _check_header_secret(value: SecretStr) -> SecretStr:
     return value
 
 
+def _check_database_url(value: SecretStr) -> SecretStr:
+    message = "não é uma URL do PostgreSQL. Na senha, troque os caracteres especiais: %40 no lugar de @"
+    try:
+        given = conninfo_to_dict(value.get_secret_value())
+    except psycopg.ProgrammingError:
+        # A mensagem original repete um pedaço da URL, que pode ser a senha.
+        raise ValueError(message) from None
+    # Com um "@" solto na senha, o resto dela vira endereço e apareceria no erro de conexão.
+    if any("@" in str(part) for name, part in given.items() if name not in {"user", "password"}):
+        raise ValueError(message)
+    return value
+
+
 def _sender_address(sender: str) -> str:
     match = _NAMED_SENDER.fullmatch(sender)
     return match["address"] if match else sender
@@ -125,6 +142,7 @@ def _format_mobile(value: str) -> str:
 
 
 HeaderSecret = Annotated[SecretStr, AfterValidator(_check_header_secret)]
+DatabaseUrl = Annotated[SecretStr, AfterValidator(_check_database_url)]
 Sender = Annotated[str, StringConstraints(max_length=320), AfterValidator(_check_sender)]
 Mobile = Annotated[str, AfterValidator(_format_mobile)]
 SiteUrl = Annotated[
@@ -145,7 +163,10 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     port: Annotated[int, Field(ge=1, le=65535)] = 8000
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
-    database_path: Path = _BACKEND_DIR / "var" / "nossafase.db"
+    # O padrão é o banco do docker-compose.yml. Aponte direto para o PostgreSQL, e não para um PgBouncer.
+    database_url: DatabaseUrl = SecretStr("postgresql://nossafase:nossafase@127.0.0.1:5432/nossafase")
+    db_pool_min_size: Annotated[int, Field(ge=1, le=100)] = 2
+    db_pool_max_size: Annotated[int, Field(ge=1, le=100)] = 10
     catalog_path: Path = _BACKEND_DIR / "data" / "catalog.json"
 
     payment_provider: Literal["mock", "asaas"] = "mock"
@@ -210,6 +231,8 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _check_combinations(self) -> Self:
         problems = [*self._payment_problems(), *self._email_problems(), *self._admin_problems()]
+        if self.db_pool_min_size > self.db_pool_max_size:
+            problems.append("DB_POOL_MIN_SIZE não pode passar de DB_POOL_MAX_SIZE")
         if _is_short(self.asaas_webhook_token, _MIN_SECRET_LENGTH):
             problems.append(f"ASAAS_WEBHOOK_TOKEN precisa de pelo menos {_MIN_SECRET_LENGTH} caracteres")
         if self.is_production:
@@ -238,7 +261,10 @@ class Settings(BaseSettings):
 
     def _production_problems(self) -> list[str]:
         given = self.model_fields_set
+        sslmode = conninfo_to_dict(self.database_url.get_secret_value()).get("sslmode")
         rules = (
+            ("database_url" not in given, "DATABASE_URL é obrigatório em produção: o padrão é o banco local"),
+            (sslmode not in _ENCRYPTED, "DATABASE_URL precisa de sslmode=require ou mais forte em produção"),
             (self.payment_provider == "mock", "PAYMENT_PROVIDER=mock é proibido em produção"),
             (self.email_provider == "mock", "EMAIL_PROVIDER=mock é proibido em produção"),
             (self.admin_auth_mode == "dev", "ADMIN_AUTH_MODE=dev é proibido em produção"),

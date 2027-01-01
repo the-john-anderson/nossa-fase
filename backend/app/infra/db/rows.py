@@ -1,12 +1,15 @@
-"""Leitura do SQLite para o domínio. O Pydantic confere tudo o que sai do banco."""
+"""Leitura do PostgreSQL para o domínio. O Pydantic confere tudo o que sai do banco."""
 
-import json
-from collections.abc import Iterable, Mapping
-from datetime import UTC, date, datetime
-from typing import TYPE_CHECKING, Annotated, Final
+from collections import defaultdict
+from collections.abc import Mapping, Sequence
+from datetime import date, datetime
+from typing import TYPE_CHECKING, Final, LiteralString
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Json, TypeAdapter
+from psycopg import AsyncConnection
+from psycopg.rows import DictRow
+from psycopg.sql import SQL, Identifier
+from pydantic import BaseModel, ConfigDict, TypeAdapter
 
 from app.domain.models import (
     ANONYMOUS_NICKNAME,
@@ -33,17 +36,12 @@ from app.domain.models import (
 from app.domain.money import from_cents
 
 if TYPE_CHECKING:
-    import sqlite3
+    from psycopg.sql import Composed
 
-    import aiosqlite
-
-type Params = Mapping[str, str | int | None]
-
-# Ainda há parcela a criar no gateway, e é com o código do cliente que ela é criada.
-CUSTOMER_IN_USE: Final = (
-    "orders.status = 'paid' AND orders.pix_auto_status = 'active' AND EXISTS (SELECT 1 FROM order_installments AS i "
-    "WHERE i.order_id = orders.id AND i.status = 'scheduled')"
-)
+type Connection = AsyncConnection[DictRow]
+type Row = dict[str, object]
+type Param = str | int | UUID | date | datetime | None
+type Params = Mapping[str, Param | Sequence[UUID]]
 
 
 class _Row(BaseModel):
@@ -77,21 +75,13 @@ class OrderRow(_Row):
     privacy_version: str | None
     privacy_accepted_at: datetime | None
     anonymized_at: datetime | None
-    pix_auto_auth_id: str | None
-    pix_auto_status: PixAutoAuthStatus | None
-    pix_auto_conciliation_id: str | None
-    pix_auto_customer_id: str | None
-    pix_auto_cancellation_reason: str | None
-    pix_auto_start_date: date | None
-    pix_auto_finish_date: date | None
-    pix_auto_first_cents: int | None
-    pix_auto_installment_cents: int | None
 
     def to_order(
         self,
-        lines: tuple[OrderLine, ...],
-        cards: tuple[OrderCard, ...],
-        installments: tuple[OrderInstallment, ...],
+        *,
+        lines: Sequence[OrderLine],
+        cards: Sequence[OrderCard],
+        pix_automatic: PixAutomaticPlan | None,
         refund: RefundRequest | None,
     ) -> Order:
         pix = None
@@ -109,7 +99,7 @@ class OrderRow(_Row):
             nickname=self.nickname,
             message=self.message,
             immortal_tier=self.immortal_tier,
-            lines=lines,
+            lines=tuple(lines),
             gifts_total=from_cents(self.gifts_cents),
             immortal_total=from_cents(self.immortal_cents),
             method=self.method,
@@ -120,8 +110,8 @@ class OrderRow(_Row):
             gateway_installment_id=self.gateway_installment_id,
             pix=pix,
             boleto=boleto,
-            cards=cards,
-            pix_automatic=self._to_pix_automatic(installments),
+            cards=tuple(cards),
+            pix_automatic=pix_automatic,
             undoing_at=self.undoing_at,
             created_at=self.created_at,
             paid_at=self.paid_at,
@@ -129,28 +119,6 @@ class OrderRow(_Row):
             privacy_accepted_at=self.privacy_accepted_at,
             anonymized_at=self.anonymized_at,
             refund=refund,
-        )
-
-    def _to_pix_automatic(self, installments: tuple[OrderInstallment, ...]) -> PixAutomaticPlan | None:
-        if (
-            self.pix_auto_status is None
-            or self.pix_auto_start_date is None
-            or self.pix_auto_finish_date is None
-            or self.pix_auto_first_cents is None
-            or self.pix_auto_installment_cents is None
-        ):
-            return None
-        return PixAutomaticPlan(
-            authorization_id=self.pix_auto_auth_id,
-            status=self.pix_auto_status,
-            conciliation_id=self.pix_auto_conciliation_id,
-            customer_id=self.pix_auto_customer_id,
-            cancellation_reason=self.pix_auto_cancellation_reason,
-            start_date=self.pix_auto_start_date,
-            finish_date=self.pix_auto_finish_date,
-            first_amount=from_cents(self.pix_auto_first_cents),
-            installment_amount=from_cents(self.pix_auto_installment_cents),
-            installments=installments,
         )
 
 
@@ -185,6 +153,33 @@ class CardRow(_Row):
             installments=self.installments,
             payment_id=self.payment_id,
             installment_id=self.installment_id,
+        )
+
+
+class PlanRow(_Row):
+    order_id: UUID
+    first_cents: int
+    installment_cents: int
+    start_date: date
+    finish_date: date
+    status: PixAutoAuthStatus
+    authorization_id: str | None
+    conciliation_id: str | None
+    customer_id: str | None
+    cancellation_reason: str | None
+
+    def to_plan(self, installments: Sequence[OrderInstallment]) -> PixAutomaticPlan:
+        return PixAutomaticPlan(
+            authorization_id=self.authorization_id,
+            status=self.status,
+            conciliation_id=self.conciliation_id,
+            customer_id=self.customer_id,
+            cancellation_reason=self.cancellation_reason,
+            start_date=self.start_date,
+            finish_date=self.finish_date,
+            first_amount=from_cents(self.first_cents),
+            installment_amount=from_cents(self.installment_cents),
+            installments=tuple(installments),
         )
 
 
@@ -239,7 +234,7 @@ class MuralRow(_Row):
     order_id: UUID
     nickname: str | None
     message: str
-    item_names: Annotated[tuple[str, ...], Json]
+    item_names: tuple[str, ...]
     tier: ImmortalTier
     published_at: datetime
     hidden: bool
@@ -258,100 +253,102 @@ class MuralRow(_Row):
 
 
 # As colunas saem do próprio modelo, então SELECT e validação não divergem.
-_ORDER_COLUMNS: Final = ", ".join(OrderRow.model_fields)
+_SELECT_ORDERS: Final = SQL("SELECT {} FROM orders ").format(
+    SQL(", ").join(Identifier("orders", name) for name in OrderRow.model_fields)
+)
 _order_rows: TypeAdapter[list[OrderRow]] = TypeAdapter(list[OrderRow])
 _line_rows: TypeAdapter[list[LineRow]] = TypeAdapter(list[LineRow])
 _card_rows: TypeAdapter[list[CardRow]] = TypeAdapter(list[CardRow])
+_plan_rows: TypeAdapter[list[PlanRow]] = TypeAdapter(list[PlanRow])
 _installment_rows: TypeAdapter[list[InstallmentRow]] = TypeAdapter(list[InstallmentRow])
 _refund_rows: TypeAdapter[list[RefundRow]] = TypeAdapter(list[RefundRow])
 
 
-def as_dicts(rows: Iterable[sqlite3.Row]) -> list[dict[str, object]]:
-    return [dict(row) for row in rows]
+async def fetch_all(connection: Connection, query: LiteralString | Composed, params: Params) -> list[Row]:
+    cursor = await connection.execute(query, params)
+    return await cursor.fetchall()
 
 
-def timestamp(value: datetime) -> str:
-    """ISO 8601 em UTC com largura fixa, para que a ordem do texto seja a ordem do tempo."""
-    return value.astimezone(UTC).isoformat(timespec="microseconds")
+async def fetch_orders(connection: Connection, condition: LiteralString, params: Params) -> tuple[Order, ...]:
+    """O tipo de `condition` só aceita trechos fixos do código; valores entram por `params`.
 
-
-async def fetch_all(connection: aiosqlite.Connection, sql: str, params: Params) -> list[dict[str, object]]:
-    """Executa e lê tudo de uma vez.
-
-    A conexão de leitura é compartilhada: um cursor aberto entre os dois passos prenderia todos à foto antiga do
-    banco, e um pedido recém-gravado pareceria não existir.
+    Com `FOR UPDATE OF orders` no fim, os pedidos ficam travados, e o resto é lido já com a trava: tudo sai atual.
     """
-    return as_dicts(await connection.execute_fetchall(sql, params))
-
-
-async def fetch_orders(connection: aiosqlite.Connection, condition: str, params: Params) -> tuple[Order, ...]:
-    """`condition` é sempre um trecho fixo do código; valores só entram por `params`."""
-    found = await fetch_all(connection, f"SELECT {_ORDER_COLUMNS} FROM orders {condition}", params)  # noqa: S608
-    rows = _order_rows.validate_python(found)
+    rows = _order_rows.validate_python(await fetch_all(connection, _SELECT_ORDERS + SQL(condition), params))
     if not rows:
         return ()
-    ids = {"ids": json.dumps([str(row.id) for row in rows])}
-    lines = await _fetch_lines(connection, ids, rows)
-    cards = await _fetch_cards(connection, ids, rows)
-    installments = await _fetch_installments(connection, ids, rows)
+    ids = {"ids": [row.id for row in rows]}
+    methods = {row.method for row in rows}
+    cards: Mapping[UUID, list[OrderCard]] = {}
+    plans: Mapping[UUID, PixAutomaticPlan] = {}
+    if PaymentMethod.TWO_CARDS in methods:
+        cards = await _fetch_cards(connection, ids)
+    if PaymentMethod.PIX_AUTOMATIC in methods:
+        plans = await _fetch_plans(connection, ids)
+    lines = await _fetch_lines(connection, ids)
     refunds = await _fetch_refunds(connection, ids)
     return tuple(
-        row.to_order(tuple(lines[row.id]), tuple(cards[row.id]), tuple(installments[row.id]), refunds.get(row.id))
+        row.to_order(
+            lines=lines[row.id],
+            cards=cards.get(row.id, ()),
+            pix_automatic=plans.get(row.id),
+            refund=refunds.get(row.id),
+        )
         for row in rows
     )
 
 
-async def _fetch_lines(
-    connection: aiosqlite.Connection, ids: Params, rows: list[OrderRow]
-) -> dict[UUID, list[OrderLine]]:
-    grouped: dict[UUID, list[OrderLine]] = {row.id: [] for row in rows}
+async def _fetch_lines(connection: Connection, ids: Params) -> Mapping[UUID, list[OrderLine]]:
     found = await fetch_all(
         connection,
         "SELECT order_id, item_id, item_name, amount_cents, price_cents FROM order_lines "
-        "WHERE order_id IN (SELECT value FROM json_each(:ids)) ORDER BY order_id, position",
+        "WHERE order_id = ANY(%(ids)s) ORDER BY order_id, position",
         ids,
     )
+    grouped: defaultdict[UUID, list[OrderLine]] = defaultdict(list)
     for line in _line_rows.validate_python(found):
         grouped[line.order_id].append(line.to_line())
     return grouped
 
 
-async def _fetch_cards(
-    connection: aiosqlite.Connection, ids: Params, rows: list[OrderRow]
-) -> dict[UUID, list[OrderCard]]:
-    grouped: dict[UUID, list[OrderCard]] = {row.id: [] for row in rows}
+async def _fetch_cards(connection: Connection, ids: Params) -> Mapping[UUID, list[OrderCard]]:
     found = await fetch_all(
         connection,
         "SELECT order_id, position, amount_cents, installments, payment_id, installment_id FROM order_cards "
-        "WHERE order_id IN (SELECT value FROM json_each(:ids)) ORDER BY order_id, position",
+        "WHERE order_id = ANY(%(ids)s) ORDER BY order_id, position",
         ids,
     )
+    grouped: defaultdict[UUID, list[OrderCard]] = defaultdict(list)
     for card in _card_rows.validate_python(found):
         grouped[card.order_id].append(card.to_card())
     return grouped
 
 
-async def _fetch_installments(
-    connection: aiosqlite.Connection, ids: Params, rows: list[OrderRow]
-) -> dict[UUID, list[OrderInstallment]]:
-    grouped: dict[UUID, list[OrderInstallment]] = {row.id: [] for row in rows}
-    found = await fetch_all(
+async def _fetch_plans(connection: Connection, ids: Params) -> Mapping[UUID, PixAutomaticPlan]:
+    plans = await fetch_all(
+        connection,
+        "SELECT order_id, first_cents, installment_cents, start_date, finish_date, status, authorization_id, "
+        "conciliation_id, customer_id, cancellation_reason FROM pix_automatic_plans WHERE order_id = ANY(%(ids)s)",
+        ids,
+    )
+    installments = await fetch_all(
         connection,
         "SELECT order_id, number, amount_cents, due_date, status, payment_id, instruction_id, paid_at, returned_at, "
-        "attempts, stuck_alert_at FROM order_installments WHERE order_id IN (SELECT value FROM json_each(:ids)) "
+        "attempts, stuck_alert_at FROM pix_automatic_installments WHERE order_id = ANY(%(ids)s) "
         "ORDER BY order_id, number",
         ids,
     )
-    for inst in _installment_rows.validate_python(found):
-        grouped[inst.order_id].append(inst.to_installment())
-    return grouped
+    grouped: defaultdict[UUID, list[OrderInstallment]] = defaultdict(list)
+    for installment in _installment_rows.validate_python(installments):
+        grouped[installment.order_id].append(installment.to_installment())
+    return {plan.order_id: plan.to_plan(grouped[plan.order_id]) for plan in _plan_rows.validate_python(plans)}
 
 
-async def _fetch_refunds(connection: aiosqlite.Connection, ids: Params) -> dict[UUID, RefundRequest]:
+async def _fetch_refunds(connection: Connection, ids: Params) -> Mapping[UUID, RefundRequest]:
     found = await fetch_all(
         connection,
         "SELECT order_id, state, reason, comment, requested_at, closed_at FROM refund_requests "
-        "WHERE order_id IN (SELECT value FROM json_each(:ids))",
+        "WHERE order_id = ANY(%(ids)s)",
         ids,
     )
     return {row.order_id: row.to_request() for row in _refund_rows.validate_python(found)}

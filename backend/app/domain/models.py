@@ -27,7 +27,7 @@ MuralEntryId = NewType("MuralEntryId", UUID)
 OutboxId = NewType("OutboxId", UUID)
 
 # Versão vigente dos Termos de Uso e da Política de Privacidade. Muda junto com a do frontend (core/legal/legal.ts).
-PRIVACY_VERSION: Final = "2026-12-28"
+PRIVACY_VERSION: Final = "2026-12-30"
 # Assina o recado de quem não informou apelido. O nome civil do pagador nunca entra no lugar.
 ANONYMOUS_NICKNAME: Final = "Anônimo"
 # O Asaas aceita até 21 parcelas em Visa e Mastercard e até 12 nas outras bandeiras.

@@ -21,17 +21,16 @@ from tests.fake_http import FakeHttp, Reply, bank_refusal, errors, reply
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
-    from pathlib import Path
 
-    from app.infra.db.outbox import SqliteEmailOutbox
+    from app.infra.db.outbox import PostgresEmailOutbox
     from tests.conftest import World
 
 pytestmark = pytest.mark.anyio
 
 
 @pytest.fixture
-async def shop(tmp_path: Path) -> AsyncGenerator[Production]:
-    async with running_production(tmp_path) as running:
+async def shop(database_url: SecretStr) -> AsyncGenerator[Production]:
+    async with running_production(database_url) as running:
         yield running
 
 
@@ -169,11 +168,11 @@ def _worker(world: World, api: FakeHttp) -> EmailOutboxWorker:
 
 async def _make_due(world: World) -> None:
     async with world.database.transaction() as connection:
-        past = (datetime.now(UTC) - timedelta(minutes=1)).isoformat(timespec="microseconds")
-        _ = await connection.execute("UPDATE email_outbox SET next_attempt_at = :past", {"past": past})
+        past = datetime.now(UTC) - timedelta(minutes=1)
+        _ = await connection.execute("UPDATE email_outbox SET next_attempt_at = %(past)s", {"past": past})
 
 
-async def _pending(outbox: SqliteEmailOutbox) -> int:
+async def _pending(outbox: PostgresEmailOutbox) -> int:
     return len(await outbox.due_emails(now=datetime.now(UTC) + timedelta(days=30), limit=10))
 
 

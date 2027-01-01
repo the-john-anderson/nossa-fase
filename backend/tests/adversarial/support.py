@@ -67,7 +67,7 @@ async def place(world: World, command: PlaceOrder | None = None, *, key: UUID | 
 
 async def next_email_at(world: World) -> datetime | None:
     """Quando vence o próximo e-mail da fila; `None` se não sobrou nenhum por enviar."""
-    async with world.database.read() as connection:
+    async with world.database.connection() as connection:
         rows = await fetch_all(
             connection, "SELECT min(next_attempt_at) AS due FROM email_outbox WHERE status = 'pending'", {}
         )

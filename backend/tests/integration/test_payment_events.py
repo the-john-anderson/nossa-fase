@@ -10,6 +10,7 @@ from app.api.schemas import AdminOrdersView
 from app.application.mural import MuralService
 from app.domain.models import (
     PAYMENT_EMAILS,
+    PRIVACY_VERSION,
     EmailKind,
     ImmortalTier,
     Order,
@@ -18,7 +19,7 @@ from app.domain.models import (
     PaymentEventKind,
     PlaceOrder,
 )
-from app.infra.db.mural import SqliteMuralRepository
+from app.infra.db.mural import PostgresMuralRepository
 from app.infra.db.rows import fetch_all
 from tests.conftest import ADMIN_ASSERTION, WEBHOOK_TOKEN, World
 from tests.factories import CardPaymentFactory, PaymentEventFactory, PlaceOrderFactory
@@ -86,7 +87,7 @@ async def test_refund_is_final_and_leaves_the_mural(client: httpx.AsyncClient, w
     assert await world.orders.get_status(order.id) is OrderStatus.REFUNDED
     assert "Tia do Pavê" not in (await client.get("/api/mural")).text
     # A consulta pública também filtra pelo status; aqui, a linha sai do banco de verdade.
-    async with world.database.read() as connection:
+    async with world.database.connection() as connection:
         assert await fetch_all(connection, "SELECT id FROM mural_entries", {}) == []
 
 
@@ -125,13 +126,8 @@ async def test_installments_are_matched_by_gateway_ids(world: World) -> None:
 async def test_unknown_orders_are_acknowledged(world: World) -> None:
     event = PaymentEventFactory.build(order_id=OrderId(uuid7()))
     assert await world.payment_events.handle(event) is None
-    async with (
-        world.database.read() as connection,
-        connection.execute("SELECT count(*) AS n FROM webhook_events") as cursor,
-    ):
-        row = await cursor.fetchone()
-        assert row is not None
-        assert tuple(row) == (1,)
+    async with world.database.connection() as connection:
+        assert await fetch_all(connection, "SELECT count(*) AS n FROM webhook_events", {}) == [{"n": 1}]
 
 
 async def test_webhook_needs_the_token(client: httpx.AsyncClient, world: World) -> None:
@@ -174,7 +170,7 @@ async def test_mural_pages_and_hall_of_fame(client: httpx.AsyncClient, world: Wo
 async def test_every_paid_immortal_message_stays_in_the_hall(world: World) -> None:
     for tier in (ImmortalTier.LEGENDARY, *[ImmortalTier.GOLD] * 51):
         _ = await _pay(world, await _place(world, PlaceOrderFactory.build(immortal_tier=tier)))
-    page = await MuralService(SqliteMuralRepository(world.database)).public_page(before=None, limit=20)
+    page = await MuralService(PostgresMuralRepository(world.database)).public_page(before=None, limit=20)
     assert [entry.tier for entry in page.hall_of_fame] == [ImmortalTier.LEGENDARY] + [ImmortalTier.GOLD] * 51
     assert len({entry.id for entry in page.hall_of_fame}) == 52
 
@@ -205,7 +201,7 @@ async def test_admin_totals_and_orders(client: httpx.AsyncClient, world: World) 
     orders = await client.get("/api/admin/orders", headers=ADMIN, params={"limit": 1})
     assert "Ainda não pagou" in orders.text
     assert '"percent":"10.00"' in orders.text
-    assert '"privacy_version":"2026-12-28"' in orders.text
+    assert f'"privacy_version":"{PRIVACY_VERSION}"' in orders.text
     assert '"privacy_accepted_at":null' not in orders.text
     assert '"anonymized_at":null' in orders.text
     assert '"next_before":null' not in orders.text

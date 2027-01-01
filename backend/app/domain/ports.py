@@ -300,10 +300,6 @@ class AdminRepository(Protocol):
         """
         ...
 
-    async def scrub(self) -> None:
-        """Tira do arquivo do banco as sobras do que já foi apagado."""
-        ...
-
 
 class EmailOutbox(Protocol):
     async def due_emails(self, *, now: datetime, limit: int) -> tuple[OutboxEmail, ...]: ...

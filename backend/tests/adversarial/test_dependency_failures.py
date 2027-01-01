@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Final
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -157,13 +157,9 @@ async def test_reconciliation_failure_never_becomes_a_new_charge(
 async def test_a_late_confirmation_beats_an_immediate_decline(buyer: httpx.AsyncClient, shop: World) -> None:
     key = str(uuid4())
     _ = assert_problem(await submit(buyer, key=key, payment=card_payment(DECLINED_CARD)), 402, "payment-declined")
-    async with shop.database.read() as connection, connection.execute("SELECT id FROM orders") as cursor:
-        row = await cursor.fetchone()
-    assert row is not None
-    event = PaymentEventFactory.build(order_id=None).model_dump_json()
-    assert '"order_id":null' in event
-    paid = PaymentEventFactory.build().model_validate_json(event.replace('"order_id":null', f'"order_id":"{row[0]}"'))
-    assert await shop.payment_events.handle(paid) is OrderStatus.PAID
+    declined = await shop.orders.get_by_key(UUID(key))
+    assert declined is not None
+    assert await _confirm(shop, declined) is OrderStatus.PAID
     replay = await submit(buyer, key=key, payment=card_payment(DECLINED_CARD))
     assert as_object(replay)["status"] == "paid"
 
@@ -259,7 +255,7 @@ async def test_database_failure_during_a_webhook_is_retryable(shop: World, monke
         raise StorageError
 
     with monkeypatch.context() as patch:
-        patch.setattr("app.infra.db.orders.SqlitePaymentEventTransaction.enqueue_email", broken)
+        patch.setattr("app.infra.db.orders.PostgresPaymentEventTransaction.enqueue_email", broken)
         with pytest.raises(StorageError):
             _ = await shop.payment_events.handle(event)
     assert await shop.orders.get_status(order.id) is OrderStatus.PENDING

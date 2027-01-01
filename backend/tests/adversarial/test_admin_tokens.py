@@ -22,7 +22,8 @@ from tests.fake_http import reply
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
-    from pathlib import Path
+
+    from pydantic import SecretStr
 
 pytestmark = pytest.mark.anyio
 
@@ -39,8 +40,8 @@ _VOLATILE: Final = ("request_id", "trace_id", "instance")
 
 
 @pytest.fixture
-async def shop(tmp_path: Path) -> AsyncGenerator[Production]:
-    async with running_production(tmp_path) as running:
+async def shop(database_url: SecretStr) -> AsyncGenerator[Production]:
+    async with running_production(database_url) as running:
         yield running
 
 
@@ -102,8 +103,8 @@ async def test_without_the_right_keys_the_door_stays_shut(
     assert (await shop.client.get("/api/catalog")).status_code == 200
 
 
-async def test_the_allow_list_is_checked_after_the_signature(tmp_path: Path) -> None:
-    async with running_production(tmp_path, admin_emails=EMAIL) as shop:
+async def test_the_allow_list_is_checked_after_the_signature(database_url: SecretStr) -> None:
+    async with running_production(database_url, admin_emails=EMAIL) as shop:
         guest = access_token(claims={"email": "penetra@example.com"})
         forged = access_token(OTHER_KEY)
         for method, path in ROUTES:

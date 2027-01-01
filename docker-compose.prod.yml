@@ -2,9 +2,17 @@
 #   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 # Os valores vêm do .env na raiz (modelo em .env.example). Faltou um obrigatório, o Compose nem sobe.
 services:
+  # O banco de produção é o Azure Database for PostgreSQL, que também faz os backups.
+  postgres: !reset null
+
   backend:
+    depends_on: !reset []
     environment:
       NOSSAFASE_ENVIRONMENT: production
+      NOSSAFASE_DATABASE_URL: ${NOSSAFASE_DATABASE_URL:?defina NOSSAFASE_DATABASE_URL no .env}
+      # Vazio = padrão do app: de 2 a 10 conexões.
+      NOSSAFASE_DB_POOL_MIN_SIZE: ${NOSSAFASE_DB_POOL_MIN_SIZE:-}
+      NOSSAFASE_DB_POOL_MAX_SIZE: ${NOSSAFASE_DB_POOL_MAX_SIZE:-}
       NOSSAFASE_COOKIE_SECURE: "true"
       NOSSAFASE_PAYMENT_PROVIDER: asaas
       NOSSAFASE_ASAAS_BASE_URL: ${NOSSAFASE_ASAAS_BASE_URL:?defina NOSSAFASE_ASAAS_BASE_URL no .env}
@@ -37,7 +45,7 @@ services:
       NOSSAFASE_RATE_LIMIT_ORDERS: ""
       NOSSAFASE_RATE_LIMIT_REFUNDS: ""
       NOSSAFASE_RATE_LIMIT_REQUESTS: ""
-    # "egress" dá saída para Asaas, Resend e as chaves públicas do Cloudflare Access.
+    # "egress" dá saída para o banco, o Asaas, o Resend e as chaves públicas do Cloudflare Access.
     networks: [internal, egress]
 
   frontend:
@@ -94,3 +102,6 @@ networks:
         - subnet: 10.89.250.0/28
           # Os outros containers recebem IP só daqui. Sem isto, o frontend sobe antes e toma o do cloudflared.
           ip_range: 10.89.250.8/29
+
+volumes:
+  postgres: !reset null

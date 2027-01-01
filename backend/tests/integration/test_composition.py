@@ -4,33 +4,42 @@ import asyncio
 import re
 import runpy
 import signal
-from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING
+import traceback
+from contextlib import asynccontextmanager, contextmanager
+from typing import TYPE_CHECKING, Final
 from uuid import uuid4
 
 import httpx
 import pytest
 import uvicorn
 from fastapi import FastAPI
+from psycopg.conninfo import conninfo_to_dict
+from psycopg.sql import SQL, Identifier
 from pydantic import SecretStr
 
 from app import composition
 from app.api.application import create_app
+from app.domain.errors import StorageError
 from app.domain.models import PAYMENT_EMAILS, EmailKind, EmailMessage, OrderId
 from app.infra.config import Settings
 from app.infra.email.services import MockEmailService
+from tests.adversarial.production import production_settings
 from tests.conftest import post_order
 from tests.factories import pix_payload
 from tests.log_state import restored_logging
+from tests.postgres import SERVER_URL, query
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Generator
-    from pathlib import Path
 
 pytestmark = pytest.mark.anyio
 
 WEBHOOK_TOKEN = "token-de-teste-com-mais-de-32-caracteres"
-SECRET = "x" * 40
+# Espera cada conexão terminar: uma que morresse no meio da requisição seguinte faria o teste falhar de vez em quando.
+DROP_CONNECTIONS: Final = (
+    "SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity "
+    "WHERE datname = %(database)s AND backend_type = 'client backend'"
+)
 
 
 @pytest.fixture(autouse=True)
@@ -40,9 +49,8 @@ def keep_logging() -> Generator[None]:
         yield
 
 
-def _settings(tmp_path: Path, **changes: object) -> Settings:
+def _settings(**changes: object) -> Settings:
     values: dict[str, object] = {
-        "database_path": tmp_path / "nossafase.db",
         "asaas_webhook_token": SecretStr(WEBHOOK_TOKEN),
         "couple_emails": "john@example.com",
     }
@@ -60,20 +68,41 @@ async def _running(settings: Settings) -> AsyncGenerator[httpx.AsyncClient]:
         yield client
 
 
+def _database_name(url: SecretStr) -> str:
+    return str(conninfo_to_dict(url.get_secret_value())["dbname"])
+
+
+def _drop_connections(url: SecretStr) -> None:
+    dropped = query(SecretStr(SERVER_URL), DROP_CONNECTIONS, {"database": _database_name(url)})
+    assert dropped
+
+
+@contextmanager
+def _out_of_service(url: SecretStr) -> Generator[None]:
+    """O banco derruba as conexões e recusa as novas, como durante uma manutenção."""
+    server, database = SecretStr(SERVER_URL), Identifier(_database_name(url))
+    _ = query(server, SQL("ALTER DATABASE {} WITH ALLOW_CONNECTIONS false").format(database))
+    _drop_connections(url)
+    yield
+    _ = query(server, SQL("ALTER DATABASE {} WITH ALLOW_CONNECTIONS true").format(database))
+
+
 def _order_id(response: httpx.Response) -> str:
     match = re.search(r'"id":"([0-9a-f-]{36})"', response.text)
     assert match, response.text
     return match[1]
 
 
-async def test_a_pix_order_is_paid_by_the_real_webhook_format(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_pix_order_is_paid_by_the_real_webhook_format(
+    database_url: SecretStr, monkeypatch: pytest.MonkeyPatch
+) -> None:
     outbox: asyncio.Queue[EmailKind] = asyncio.Queue()
 
     async def send(_self: MockEmailService, message: EmailMessage) -> None:
         await outbox.put(message.kind)
 
     monkeypatch.setattr(MockEmailService, "send", send)
-    async with _running(_settings(tmp_path)) as client:
+    async with _running(_settings(database_url=database_url)) as client:
         order_id = _order_id(await post_order(client, str(uuid4())))
         body = {
             "id": "evt_1",
@@ -92,8 +121,10 @@ async def test_a_pix_order_is_paid_by_the_real_webhook_format(tmp_path: Path, mo
         assert unreadable.status_code == 422
 
 
-async def test_orders_have_a_strict_limit_per_ip(tmp_path: Path) -> None:
-    settings = _settings(tmp_path, trusted_proxies="10.0.0.0/8", rate_limit_orders=2, rate_limit_requests=6)
+async def test_orders_have_a_strict_limit_per_ip(database_url: SecretStr) -> None:
+    settings = _settings(
+        database_url=database_url, trusted_proxies="10.0.0.0/8", rate_limit_orders=2, rate_limit_requests=6
+    )
     async with _running(settings) as client:
         guest, other = {"X-Forwarded-For": "198.51.100.1"}, {"CF-Connecting-IP": "198.51.100.2"}
         codes = [(await client.post("/api/orders", json=pix_payload(), headers=guest)).status_code for _ in range(3)]
@@ -116,34 +147,14 @@ async def test_orders_have_a_strict_limit_per_ip(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(("configured", "other_brands"), [(21, 12), (12, 12), (6, 6)])
-async def test_other_brands_never_get_more_installments(tmp_path: Path, configured: int, other_brands: int) -> None:
-    capabilities = composition.build_services(_settings(tmp_path, payment_max_installments=configured)).capabilities
+async def test_other_brands_never_get_more_installments(configured: int, other_brands: int) -> None:
+    capabilities = composition.build_services(_settings(payment_max_installments=configured)).capabilities
     assert capabilities.max_installments == configured
     assert capabilities.max_installments_other_brands == other_brands
 
 
-def _production(tmp_path: Path) -> Settings:
-    return _settings(
-        tmp_path,
-        environment="production",
-        payment_provider="asaas",
-        asaas_api_key=SecretStr(SECRET),
-        asaas_base_url="https://api.asaas.com",
-        email_provider="resend",
-        resend_api_key=SecretStr(SECRET),
-        email_from="Lojinha <lojinha@loja.test>",
-        admin_auth_mode="cloudflare",
-        cf_access_team_domain="https://noivos.cloudflareaccess.com",
-        cf_access_aud=SECRET,
-        admin_emails="john@example.com",
-        idempotency_secret=SecretStr(SECRET),
-        cookie_secure=True,
-        trusted_proxies="10.0.0.0/8",
-    )
-
-
-async def test_production_has_no_development_shortcuts(tmp_path: Path) -> None:
-    async with _running(_production(tmp_path)) as client:
+async def test_production_has_no_development_shortcuts(database_url: SecretStr) -> None:
+    async with _running(production_settings(database_url)) as client:
         assert '"sandbox":false' in (await client.get("/api/catalog")).text
         for path in ("/api/docs", "/api/openapi.json"):
             assert (await client.get(path)).status_code == 404
@@ -151,8 +162,40 @@ async def test_production_has_no_development_shortcuts(tmp_path: Path) -> None:
         assert (await client.get("/api/admin/summary")).status_code == 401
 
 
+async def test_a_database_out_of_reach_stops_the_startup_and_says_where_it_tried() -> None:
+    """Quem opera o site só tem o log: ele precisa dizer que endereço não respondeu, e a senha não pode ir junto."""
+    unreachable = SecretStr("postgresql://nossafase:senha-do-banco@127.0.0.1:1/nossafase")
+    with pytest.raises(StorageError, match=r'connection to server at "127\.0\.0\.1", port 1 failed') as caught:
+        async with _running(_settings(database_url=unreachable)):
+            pass
+    assert "senha-do-banco" not in "".join(traceback.format_exception(caught.value))
+
+
+async def test_a_database_restart_costs_no_request(database_url: SecretStr) -> None:
+    """O Azure derruba as conexões na manutenção. Mesmo com o pool cheio delas, o próximo pedido precisa passar."""
+    async with _running(_settings(database_url=database_url, db_pool_min_size=10)) as client:
+        assert (await client.get("/api/ready")).status_code == 200
+        _drop_connections(database_url)
+        assert (await post_order(client, str(uuid4()))).status_code == 201
+
+
+async def test_ready_follows_the_database_down_and_back_up(
+    database_url: SecretStr, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Em produção são 5 segundos, que aqui só esperariam por uma conexão que não vem.
+    monkeypatch.setattr("app.infra.db.database._CHECKOUT_SECONDS", 0.2)
+    async with _running(_settings(database_url=database_url)) as client:
+        assert (await client.get("/api/ready")).status_code == 200
+        with _out_of_service(database_url):
+            assert (await client.get("/api/ready")).status_code == 503
+        async with asyncio.timeout(10):
+            while (answer := await client.get("/api/ready")).status_code != 200:
+                assert answer.status_code == 503
+                await asyncio.sleep(0.05)
+
+
 async def test_background_work_restarts_after_a_crash(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    monkeypatch: pytest.MonkeyPatch, database_url: SecretStr, caplog: pytest.LogCaptureFixture
 ) -> None:
     calls = 0
     recovered = asyncio.Event()
@@ -168,17 +211,17 @@ async def test_background_work_restarts_after_a_crash(
 
     monkeypatch.setattr("app.application.order_sweeper.OrderSweeper.run", flaky)
     monkeypatch.setattr(composition, "_RESTART_PAUSE_SECONDS", 0)
-    async with _running(_settings(tmp_path)):
+    async with _running(_settings(database_url=database_url)):
         async with asyncio.timeout(5):
             _ = await recovered.wait()
     assert "background_task_crashed" in caplog.text
 
 
-async def test_stop_signal_reaches_the_app_and_the_server(tmp_path: Path) -> None:
+async def test_stop_signal_reaches_the_app_and_the_server(database_url: SecretStr) -> None:
     received: list[int] = []
     previous = signal.signal(signal.SIGTERM, lambda number, _frame: received.append(number))
     try:
-        services = composition.build_services(_settings(tmp_path))
+        services = composition.build_services(_settings(database_url=database_url))
         async with services.lifespan():
             with services.order_streams.notifier.subscribe(OrderId(uuid4())) as stopped:
                 signal.raise_signal(signal.SIGTERM)

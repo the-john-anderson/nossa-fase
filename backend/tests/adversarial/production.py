@@ -19,7 +19,6 @@ from tests.fake_http import Reply, reply
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
-    from pathlib import Path
 
 ASAAS_KEY: Final = "chave-de-producao-do-asaas"
 RESEND_KEY: Final = "chave-de-producao-do-resend"
@@ -40,10 +39,10 @@ _ROUTES: Final = {
 }
 
 
-def production_settings(tmp_path: Path, **changes: object) -> Settings:
+def production_settings(database_url: SecretStr, **changes: object) -> Settings:
     values: dict[str, object] = {
         "environment": "production",
-        "database_path": tmp_path / "nossafase.db",
+        "database_url": SecretStr("postgresql://nossafase:segredo@banco.example/nossafase?sslmode=require"),
         "payment_provider": "asaas",
         "asaas_api_key": SecretStr(ASAAS_KEY),
         "asaas_base_url": "https://api.asaas.com",
@@ -64,7 +63,8 @@ def production_settings(tmp_path: Path, **changes: object) -> Settings:
         "rate_limit_refunds": 1000,
         "rate_limit_requests": 10_000,
     }
-    return Settings.model_validate(values | changes)
+    # Validada com o endereço de produção, a configuração troca só o banco: o dos testes não fala TLS.
+    return Settings.model_validate(values | changes).model_copy(update={"database_url": database_url})
 
 
 def _default_answers() -> dict[str, Reply]:
@@ -136,12 +136,14 @@ class Production:
 
 
 @asynccontextmanager
-async def running_production(tmp_path: Path, *, peer: str = PROXY, **changes: object) -> AsyncGenerator[Production]:
+async def running_production(
+    database_url: SecretStr, *, peer: str = PROXY, **changes: object
+) -> AsyncGenerator[Production]:
     """Uma chamada a qualquer endereço fora de `_ROUTES` faz o teste falhar."""
     network = Network()
     with respx.MockRouter(assert_all_called=False) as router:
         _ = router.route().mock(side_effect=network.answer)
-        app = create_app(build_services(production_settings(tmp_path, **changes)))
+        app = create_app(build_services(production_settings(database_url, **changes)))
         transport = httpx.ASGITransport(app=app, raise_app_exceptions=False, client=(peer, 1234))
         async with (
             app.router.lifespan_context(app),

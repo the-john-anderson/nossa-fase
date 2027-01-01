@@ -57,6 +57,20 @@ jobs:
     name: Backend / testes
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    services:
+      postgres:
+        image: public.ecr.aws/docker/library/postgres:19.0-alpine3.25@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
+        env:
+          POSTGRES_USER: nossafase
+          POSTGRES_PASSWORD: nossafase
+          # Cada teste tem um banco só dele, criado e apagado em milissegundos: não vale a pena esperar o disco.
+          POSTGRES_INITDB_ARGS: >-
+            --encoding=UTF8 --locale-provider=builtin --builtin-locale=C.UTF-8 --set=max_connections=300
+            --set=fsync=off --set=synchronous_commit=off --set=full_page_writes=off
+        ports: ["127.0.0.1:5432:5432"]
+        options: >-
+          --health-cmd "pg_isready --host=127.0.0.1 --username=nossafase --quiet"
+          --health-interval 2s --health-timeout 5s --health-retries 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -84,15 +98,26 @@ jobs:
     name: Scripts
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: public.ecr.aws/docker/library/postgres:19.0-alpine3.25@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
+        env:
+          POSTGRES_USER: nossafase
+          POSTGRES_PASSWORD: nossafase
+          # Cada teste tem um banco só dele, criado e apagado em milissegundos: não vale a pena esperar o disco.
+          POSTGRES_INITDB_ARGS: >-
+            --encoding=UTF8 --locale-provider=builtin --builtin-locale=C.UTF-8 --set=max_connections=300
+            --set=fsync=off --set=synchronous_commit=off --set=full_page_writes=off
+        ports: ["127.0.0.1:5432:5432"]
+        options: >-
+          --health-cmd "pg_isready --host=127.0.0.1 --username=nossafase --quiet"
+          --health-interval 2s --health-timeout 5s --health-retries 30
     defaults:
       run:
         working-directory: scripts
     env:
       # renovate: datasource=docker depName=koalaman/shellcheck
       SHELLCHECK_IMAGE: koalaman/shellcheck:v0.12.0@sha256:58f379f5dc85dd049c9795f66706745f7cf9c8638f5149f4a5b87c0d42de4149
-      # A mesma imagem do container de backup (backend/Dockerfile).
-      # renovate: datasource=docker depName=public.ecr.aws/docker/library/alpine
-      ALPINE_IMAGE: public.ecr.aws/docker/library/alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -113,9 +138,4 @@ jobs:
       - name: ShellCheck
         run: |
           docker run --rm --network none -v "${GITHUB_WORKSPACE}:/mnt:ro" "${SHELLCHECK_IMAGE}" -x \
-            scripts/sqlite_backup.sh scripts/ci_local.sh scripts/tests/sqlite_backup_test.sh \
-            scripts/tests/nginx_hardening_test.sh
-      - name: Teste do backup
-        run: |
-          docker run --rm -v "${GITHUB_WORKSPACE}/scripts:/scripts:ro" "${ALPINE_IMAGE}" \
-            sh -c 'apk add --no-cache sqlite && /scripts/tests/sqlite_backup_test.sh'
+            scripts/ci_local.sh scripts/tests/nginx_hardening_test.sh

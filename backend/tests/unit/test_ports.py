@@ -10,11 +10,11 @@ from app.application.email_worker import EmailOutboxWorker
 from app.application.pix_automatic_worker import PixAutomaticSignal
 from app.application.refund_worker import RefundWorker
 from app.domain import ports
-from app.infra.db.admin import SqliteAdminRepository
-from app.infra.db.mural import SqliteMuralRepository
-from app.infra.db.orders import SqliteOrderRepository, SqlitePaymentEventTransaction
-from app.infra.db.outbox import SqliteEmailOutbox
-from app.infra.db.refunds import SqliteRefundRepository
+from app.infra.db.admin import PostgresAdminRepository
+from app.infra.db.mural import PostgresMuralRepository
+from app.infra.db.orders import PostgresOrderRepository, PostgresPaymentEventTransaction
+from app.infra.db.outbox import PostgresEmailOutbox
+from app.infra.db.refunds import PostgresRefundRepository
 from app.infra.email.composer import ThemedEmailComposer
 from app.infra.email.services import MockEmailService, ResendEmailService
 from app.infra.notifier import InProcessNotifier
@@ -30,12 +30,12 @@ ADAPTERS: Final[list[tuple[type, type]]] = [
     (ports.PaymentGateway, MockPaymentGateway),
     (ports.EmailService, ResendEmailService),
     (ports.EmailService, MockEmailService),
-    (ports.PaymentEventTransaction, SqlitePaymentEventTransaction),
-    (ports.OrderRepository, SqliteOrderRepository),
-    (ports.RefundRepository, SqliteRefundRepository),
-    (ports.MuralRepository, SqliteMuralRepository),
-    (ports.AdminRepository, SqliteAdminRepository),
-    (ports.EmailOutbox, SqliteEmailOutbox),
+    (ports.PaymentEventTransaction, PostgresPaymentEventTransaction),
+    (ports.OrderRepository, PostgresOrderRepository),
+    (ports.RefundRepository, PostgresRefundRepository),
+    (ports.MuralRepository, PostgresMuralRepository),
+    (ports.AdminRepository, PostgresAdminRepository),
+    (ports.EmailOutbox, PostgresEmailOutbox),
     (ports.OrderNotifier, InProcessNotifier),
     (ports.Wakeable, EmailOutboxWorker),
     (ports.Wakeable, PixAutomaticSignal),

@@ -4,8 +4,8 @@ Sobe uma cópia do site no seu computador cobrando no sandbox do Asaas, com dinh
 Pix Automático ("Parcelar o presente"), boleto e cartão de crédito, com um ou dois cartões, antes de existir servidor ou
 domínio.
 
-É um projeto à parte, em <http://127.0.0.1:8081>, com banco próprio: o site do `docker compose up` comum continua como
-está. Os e-mails são simulados, a menos que você ligue o Resend (opcional, passo 2).
+É um projeto à parte, em <http://127.0.0.1:8081>, com um PostgreSQL só dele: o site do `docker compose up` comum
+continua como está. Os e-mails são simulados, a menos que você ligue o Resend (opcional, passo 2).
 
 > **Sempre em [sandbox.asaas.com](https://sandbox.asaas.com), nunca em www.asaas.com.** O modo de teste só fala com o
 > sandbox, então uma chave de produção colada por engano é recusada. Mesmo assim, ela não deve sair do gerenciador de
@@ -147,6 +147,12 @@ Use só dados fictícios, com um CPF válido de gerador e um e-mail seu.
       Automático, só quando todas as parcelas pagas voltam, e então o site cancela a autorização sozinho.
 - [ ] O `/admin` local mostra os pedidos com os valores do painel do Asaas.
 
+Para consultar o banco deste teste (`\q` sai):
+
+```bash
+docker compose --env-file .env.sandbox exec postgres psql --username nossafase
+```
+
 Limites conhecidos:
 
 - Uma reserva que o site não conseguiu soltar expira sozinha em cerca de 3 dias, sem cobrança.
@@ -181,5 +187,6 @@ ficar um tempo sem testar: com o site desligado, a fila acumula falhas e para.
 | E-mail não chega e o log mostra `email_retry_scheduled` com `http_403` | Com `onboarding@resend.dev`, o Resend recusa qualquer destinatário diferente do e-mail do dono da conta (no pedido ou em `NOSSAFASE_COUPLE_EMAILS`); com outro remetente em `NOSSAFASE_EMAIL_FROM`, o domínio ainda não está verificado no Resend. Use o e-mail da conta do Resend ou verifique o domínio |
 | Links nos e-mails passam por `resend-clicks.com` ou o Outlook acusa imagem bloqueada | **Open Tracking** ou **Click Tracking** estão ligados no domínio do Resend. Desligue ambos em **Domains > seu domínio > Configuration** |
 | Pix Automático não aparece ou não chega a `ACTIVE` no sandbox | Confira `NOSSAFASE_PIX_AUTOMATIC_ENABLED=true` e total de pelo menos R$ 10,00. No sandbox do Asaas, pagar o QR Code da autorização para atingir `ACTIVE` tem limitação do próprio sandbox: teste o fluxo completo no modo `mock` (`docker compose up`) |
+| "Found orphan containers" ao subir | Sobrou o container de backup de quando o banco era SQLite. Repita o comando do passo 3 com `--remove-orphans` e apague o que ficou no disco: `docker volume rm nossafase-sandbox_data nossafase-sandbox_backups`. Os pedidos de teste antigos não passam para o banco novo |
 | Todo pedido dá erro ao pagar | Chave de API errada, de produção ou sem aspas simples. Veja `docker compose --env-file .env.sandbox logs backend` |
 | Mudou o `.env.sandbox` e nada aconteceu | Rode de novo o comando do passo 3. Isso não muda o endereço do túnel |

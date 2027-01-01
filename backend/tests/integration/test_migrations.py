@@ -1,425 +1,97 @@
-"""Migrações do SQLite: a 0003 partindo de um banco antigo com dados, e o que acontece quando uma migração falha."""
+"""O esquema do PostgreSQL: como as migrações entram, o que as restrições recusam e se as consultas usam os índices."""
 
 import logging
-import sqlite3
-from contextlib import asynccontextmanager, closing
+import traceback
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, Final
-from uuid import UUID
+from functools import partial
+from typing import TYPE_CHECKING, Annotated, Final
+from uuid import UUID, uuid7
 
-import aiosqlite
 import httpx
+import psycopg
 import pytest
+from psycopg.conninfo import make_conninfo
+from psycopg.rows import DictRow, dict_row
+from psycopg.sql import SQL, Identifier, Placeholder
+from pydantic import BaseModel, Field, SecretStr
 
-from app.api.schemas import MuralView
-from app.application.order_tokens import hash_token
 from app.domain.errors import StorageError
-from app.domain.models import EmailKind, ImmortalTier, OrderId, OrderStatus
+from app.domain.models import (
+    PAYMENT_EMAILS,
+    Boleto,
+    Charge,
+    ChargeState,
+    EmailKind,
+    ImmortalTier,
+    InstallmentStatus,
+    OrderId,
+    OrderStatus,
+    PaymentMethod,
+    PixAutoAuthStatus,
+    RefundReason,
+    RefundState,
+)
+from app.infra.db.admin import PostgresAdminRepository
 from app.infra.db.database import Database
-from app.infra.db.migrator import MIGRATIONS_DIR, migrate, set_pragma
-from app.infra.db.rows import as_dicts, fetch_all
+from app.infra.db.migrator import MIGRATIONS_DIR, migrate
+from app.infra.db.mural import PostgresMuralRepository
+from app.infra.db.orders import PostgresOrderRepository
+from app.infra.db.outbox import PostgresEmailOutbox
+from app.infra.db.refunds import PostgresRefundRepository
+from app.infra.db.rows import fetch_all
 from app.infra.payments.mock import MockPaymentGateway
-from tests.adversarial.support import MailRecorder, as_object, mail_worker
-from tests.conftest import ADMIN_ASSERTION, build_world
+from tests.adversarial.support import MailRecorder, as_object, mail_worker, order_id_of, order_token_of, submit
+from tests.conftest import build_world
 from tests.factories import PaymentEventFactory
+from tests.postgres import PostgresServer, dump, query
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Sequence
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
+    from enum import StrEnum
     from pathlib import Path
 
-    from app.domain.models import Catalog, PaymentCapabilities
+    from psycopg.errors import Diagnostic
+
+    from app.domain.models import Catalog, Order, PaymentCapabilities
+    from app.infra.db.rows import Connection, Param
+    from tests.conftest import World
 
 pytestmark = pytest.mark.anyio
 
-type Row = dict[str, str | int | None]
-
-FREE_MESSAGE, SILENT, HIDDEN_GOLD, PENDING_PIX, REFUNDED_CARD = (
-    f"0198c0de-0000-7000-8000-00000000000{digit}" for digit in range(1, 6)
-)
-HIDDEN_GOLD_ENTRY: Final = "0198c0de-0000-7000-9000-000000000003"
-RENAMED: Final = ("teclado-barulhento", "lava-loucas")
-PAID_AT: Final = "2026-12-22T12:01:00+00:00"
-CREATED_AT: Final = "2026-12-22T12:00:00+00:00"
-
-_ORDER: Final[Row] = {
-    "status": "paid",
-    "charge_state": "created",
-    "nickname": "Tia",
-    "message": None,
-    "immortal_tier": "none",
-    "gifts_cents": 32000,
-    "immortal_cents": 0,
-    "method": "pix",
-    "installments": 1,
-    "payer_name": "Maria da Silva",
-    "payer_email": "maria@example.com",
-    "gateway_payment_id": None,
-    "gateway_installment_id": None,
-    "pix_qr_code": None,
-    "pix_copy_paste": None,
-    "pix_expires_at": None,
-    "fingerprint": "assinatura",
-    "created_at": CREATED_AT,
-    "paid_at": PAID_AT,
-}
-_ORDERS: Final[tuple[Row, ...]] = (
-    _ORDER | {"id": FREE_MESSAGE, "message": "Recado antigo de graça", "gateway_payment_id": "pay_1"},
-    _ORDER | {"id": SILENT, "nickname": "Silencioso", "gateway_payment_id": "pay_2"},
-    _ORDER
-    | {"id": HIDDEN_GOLD, "nickname": "Tio", "message": "Imortal", "immortal_tier": "gold", "immortal_cents": 5000},
-    _ORDER
-    | {"id": PENDING_PIX, "status": "pending", "paid_at": None, "gateway_payment_id": "pay_4"}
-    | {"pix_qr_code": "iVBORw0KGgo=", "pix_copy_paste": "00020126", "pix_expires_at": "2026-12-24T02:59:59+00:00"},
-    _ORDER
-    | {"id": REFUNDED_CARD, "status": "refunded", "method": "credit_card", "installments": 3}
-    | {"gateway_payment_id": "pay_5", "gateway_installment_id": "ins_5", "message": "Estornado"},
-)
-_INSERT_ORDER: Final = (
-    "INSERT INTO orders (id, status, charge_state, nickname, message, immortal_tier, gifts_cents, immortal_cents, "
-    "method, installments, payer_name, payer_email, gateway_payment_id, gateway_installment_id, pix_qr_code, "
-    "pix_copy_paste, pix_expires_at, idempotency_key, fingerprint, created_at, paid_at) VALUES (:id, :status, "
-    ":charge_state, :nickname, :message, :immortal_tier, :gifts_cents, :immortal_cents, :method, :installments, "
-    ":payer_name, :payer_email, :gateway_payment_id, :gateway_installment_id, :pix_qr_code, :pix_copy_paste, "
-    ":pix_expires_at, 'chave-' || :id, :fingerprint, :created_at, :paid_at)"
-)
-_INSERT_LINE: Final = (
-    "INSERT INTO order_lines (order_id, position, item_id, item_name, amount_cents, price_cents) "
-    "VALUES (?, ?, ?, ?, ?, ?)"
-)
-_INSERT_EMAIL: Final = (
-    "INSERT INTO email_outbox (id, order_id, kind, status, attempts, next_attempt_at, created_at, sent_at) "
-    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-)
-_CHILDREN: Final = (
-    (
-        _INSERT_LINE,
-        [
-            *((order, 0, "sofa-soneca", "Sofá da Soneca Lendária", 20000, 320000) for order in (FREE_MESSAGE, SILENT)),
-            *(
-                (order, 1, "air-fryer", "Nome que já mudou no catálogo", 12000, 65000)
-                for order in (FREE_MESSAGE, SILENT)
-            ),
-            *(
-                (order, 0, "sofa-soneca", "Sofá da Soneca Lendária", 32000, 320000)
-                for order in (PENDING_PIX, REFUNDED_CARD)
-            ),
-            (HIDDEN_GOLD, 0, "sofa-soneca", "Sofá da Soneca Lendária", 20000, 320000),
-            *((HIDDEN_GOLD, 1 + index, item, "Nome antigo", 6000, 60000) for index, item in enumerate(RENAMED)),
-        ],
-    ),
-    (
-        "INSERT INTO mural_entries (id, order_id, hidden, published_at) VALUES (?, ?, ?, ?)",
-        [
-            ("0198c0de-0000-7000-9000-000000000001", FREE_MESSAGE, 0, PAID_AT),
-            (HIDDEN_GOLD_ENTRY, HIDDEN_GOLD, 1, PAID_AT),
-        ],
-    ),
-    (
-        _INSERT_EMAIL,
-        [
-            (
-                "0198c0de-0000-7000-a000-000000000001",
-                FREE_MESSAGE,
-                "guest_receipt",
-                "pending",
-                2,
-                PAID_AT,
-                PAID_AT,
-                None,
-            ),
-            (
-                "0198c0de-0000-7000-a000-000000000002",
-                FREE_MESSAGE,
-                "couple_alert",
-                "sent",
-                1,
-                PAID_AT,
-                PAID_AT,
-                PAID_AT,
-            ),
-            ("0198c0de-0000-7000-a000-000000000003", SILENT, "guest_receipt", "failed", 9, PAID_AT, PAID_AT, None),
-        ],
-    ),
-    (
-        "INSERT INTO webhook_events (event_id, type, payment_id, received_at) VALUES (?, ?, ?, ?)",
-        [("evt_1", "PAYMENT_CONFIRMED", "pay_1", PAID_AT), ("evt_2", "PAYMENT_CREATED", None, PAID_AT)],
-    ),
-)
-# Os índices de tabelas e colunas que nascem depois da versão 2 ficam de fora.
-_OLD_INDEXES: Final = """
-    SELECT name, sql FROM sqlite_schema
-    WHERE type = 'index' AND sql IS NOT NULL AND name NOT IN (
-        'refund_requests_due',
-        'orders_pix_auto_auth',
-        'orders_pix_auto_conciliation',
-        'orders_pix_auto_customer',
-        'order_installments_payment',
-        'order_installments_due'
-    ) ORDER BY name
-"""
-_UNCHANGED: Final = (
-    "SELECT * FROM order_lines ORDER BY order_id, position",
-    "SELECT * FROM order_tokens ORDER BY order_id",
-    "SELECT * FROM mural_entries ORDER BY id",
-    "SELECT * FROM email_outbox ORDER BY id",
-    "SELECT * FROM webhook_events ORDER BY event_id",
-    _OLD_INDEXES,
-)
+type Schema = psycopg.Connection[DictRow]
+type Values = dict[str, Param]
 
 
-def _token(order_id: object) -> str:
-    return f"credencial-{order_id}"
+# --- Migrações ----------------------------------------------------------------------------------------------------
 
 
-def _create_old_database(path: Path, *, version: int) -> None:
-    """Um banco como o de antes dos recados pagos, com um pedido em cada situação que importa."""
-    with closing(sqlite3.connect(path)) as connection:
-        _ = connection.execute(
-            "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL) STRICT"
-        )
-        for number in range(1, version + 1):
-            (migration,) = MIGRATIONS_DIR.glob(f"{number:04}_*.sql")
-            _ = connection.executescript(migration.read_text(encoding="utf-8"))
-            _ = connection.execute("INSERT INTO schema_migrations VALUES (?, ?)", (number, CREATED_AT))
-        _ = connection.execute("PRAGMA foreign_keys = ON")
-        _ = connection.executemany(_INSERT_ORDER, _ORDERS)
-        if version >= 2:
-            _ = connection.execute("UPDATE orders SET charge_attempted_at = ? WHERE id = ?", (PAID_AT, PENDING_PIX))
-        _ = connection.executemany(
-            "INSERT INTO order_tokens (token_hash, order_id, created_at) VALUES (?, ?, ?)",
-            [(hash_token(_token(order["id"])), order["id"], CREATED_AT) for order in _ORDERS],
-        )
-        for statement, rows in _CHILDREN:
-            _ = connection.executemany(statement, rows)
-        connection.commit()
+@pytest.fixture
+def blank_url(postgres: PostgresServer) -> Generator[SecretStr]:
+    with postgres.new_database(migrated=False) as url:
+        yield url
 
 
-def _read(path: Path, query: str) -> list[dict[str, object]]:
-    with closing(sqlite3.connect(path)) as connection:
-        connection.row_factory = sqlite3.Row
-        return as_dicts(connection.execute(query))
+@pytest.fixture
+async def blank(blank_url: SecretStr) -> AsyncGenerator[Connection]:
+    async with await _connect(blank_url) as connection:
+        yield connection
+
+
+async def _connect(url: SecretStr) -> Connection:
+    """Como a conexão que o `Database` abre só para migrar."""
+    return await psycopg.AsyncConnection[DictRow].connect(url.get_secret_value(), autocommit=True, row_factory=dict_row)
 
 
 @asynccontextmanager
-async def _opened(path: Path) -> AsyncGenerator[Database]:
-    database = Database(path)
+async def _opened(url: SecretStr, *, max_size: int = 4) -> AsyncGenerator[Database]:
+    database = Database(url, max_size=max_size)
     await database.open()
     try:
         yield database
     finally:
         await database.close()
-
-
-@pytest.mark.parametrize("version", [1, 2])
-async def test_every_old_row_survives_the_new_schema(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, catalog: Catalog, version: int
-) -> None:
-    path = tmp_path / "nossafase.db"
-    _create_old_database(path, version=version)
-    children = [_read(path, query) for query in _UNCHANGED]
-    new_names = {item.id: item.name for item in catalog.items if item.id in RENAMED}
-    for line in children[0]:
-        line["item_name"] = new_names.get(str(line["item_id"]), line["item_name"])
-    orders = _read(path, "SELECT * FROM orders ORDER BY id")
-    # A segunda abertura não acha nada a fazer.
-    with caplog.at_level(logging.INFO):
-        for _ in range(2):
-            async with _opened(path) as database:
-                assert await database.is_ready()
-    applied = [vars(record)["version"] for record in caplog.records if record.message == "migration_applied"]
-    assert applied == list(range(version + 1, 8))
-
-    assert [_read(path, query) for query in _UNCHANGED] == children
-    assert all(children)
-    assert _read(path, "PRAGMA foreign_key_check") == []
-    boleto = ("boleto_line", "boleto_barcode", "boleto_due_date")
-    pix_auto = (
-        "pix_auto_auth_id",
-        "pix_auto_status",
-        "pix_auto_conciliation_id",
-        "pix_auto_customer_id",
-        "pix_auto_cancellation_reason",
-        "pix_auto_start_date",
-        "pix_auto_finish_date",
-        "pix_auto_first_cents",
-        "pix_auto_installment_cents",
-    )
-    added = dict.fromkeys(
-        (
-            "charge_attempted_at",
-            "privacy_version",
-            "privacy_accepted_at",
-            "anonymized_at",
-            *boleto,
-            "undoing_at",
-            *pix_auto,
-        )
-    )
-    # Recado de graça vira o nível comum sem custo; apelido de quem não deixou recado não tem mais uso.
-    changed = {
-        FREE_MESSAGE: {"immortal_tier": "common"},
-        SILENT: {"nickname": None},
-        PENDING_PIX: {"nickname": None},
-        REFUNDED_CARD: {"immortal_tier": "common"},
-    }
-    expected = [added | order | changed.get(str(order["id"]), {}) for order in orders]
-    assert _read(path, "SELECT * FROM orders ORDER BY id") == expected
-
-
-async def test_the_site_goes_on_from_an_old_database(
-    tmp_path: Path, catalog: Catalog, capabilities: PaymentCapabilities
-) -> None:
-    path = tmp_path / "nossafase.db"
-    _create_old_database(path, version=2)
-    async with _opened(path) as database:
-        world = build_world(database, catalog, MockPaymentGateway(capabilities))
-        transport = httpx.ASGITransport(app=world.app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-            # A credencial de antes ainda acompanha o pedido.
-            for order in _ORDERS:
-                cookie = {"Cookie": f"order_token={_token(order['id'])}"}
-                assert (await client.get(f"/api/orders/{order['id']}", headers=cookie)).status_code == 200
-            mural = as_object(await client.get("/api/mural"))
-            assert mural["hall_of_fame"] == []
-            assert '"nickname":"Tia","message":"Recado antigo de graça"' in (await client.get("/api/mural")).text
-            admin = {"Cf-Access-Jwt-Assertion": ADMIN_ASSERTION}
-            moderation = (await client.get("/api/admin/mural", headers=admin)).text
-            assert '"tier":"gold"' in moderation
-            assert '"hidden":true' in moderation
-            # O dourado de antes volta para o Hall da Fama quando deixa de estar oculto.
-            shown = await client.patch(f"/api/admin/mural/{HIDDEN_GOLD_ENTRY}", json={"hidden": False}, headers=admin)
-            assert shown.status_code == 200, shown.text
-            hall = MuralView.model_validate_json((await client.get("/api/mural")).content).hall_of_fame
-            assert [(entry.nickname, entry.message, entry.tier) for entry in hall] == [
-                ("Tio", "Imortal", ImmortalTier.GOLD)
-            ]
-
-        free = await world.orders.get(OrderId(UUID(FREE_MESSAGE)))
-        assert free is not None
-        assert (free.immortal_tier, free.immortal_total) == (ImmortalTier.COMMON, Decimal("0.00"))
-        # O Pix que estava em aberto é pago, e o recibo que estava na fila sai.
-        paid = PaymentEventFactory.build(order_id=OrderId(UUID(PENDING_PIX)), value=Decimal("320.00"))
-        assert await world.payment_events.handle(paid) is OrderStatus.PAID
-        mail = MailRecorder()
-        assert await mail_worker(world, mail).process_due() == 3
-        kinds = [message.kind for message in mail.sent]
-        assert sorted(kinds) == [EmailKind.COUPLE_ALERT, EmailKind.GUEST_RECEIPT, EmailKind.GUEST_RECEIPT]
-        # Um pedido sem registro de aceite também pode ser anonimizado.
-        erased = await world.admin.anonymize(OrderId(UUID(FREE_MESSAGE)))
-        assert (erased.privacy_version, erased.payer_name, erased.message) == (None, None, None)
-        assert b"Recado antigo" not in path.read_bytes()
-
-
-async def test_boleto_and_two_cards_fit_in_a_database_already_in_use(tmp_path: Path) -> None:
-    """A 0005 refaz as tabelas de pedidos e de e-mails: nada do que a 0003 e a 0004 criaram pode se perder."""
-    path = tmp_path / "nossafase.db"
-    _create_old_database(path, version=2)
-    earlier = _migrations(
-        tmp_path / "ate-a-4",
-        {file.name: file.read_text(encoding="utf-8") for file in MIGRATIONS_DIR.glob("*.sql") if file.name < "0005"},
-    )
-    async with aiosqlite.connect(path, isolation_level=None) as connection:
-        connection.row_factory = sqlite3.Row
-        await migrate(connection, folder=earlier)
-        for statement in (
-            "UPDATE orders SET privacy_version = '2026-12-28', privacy_accepted_at = created_at",
-            (
-                "UPDATE orders SET payer_name = NULL, payer_email = NULL, nickname = NULL, message = NULL, "
-                "fingerprint = '', anonymized_at = paid_at WHERE status = 'refunded'"
-            ),
-            (
-                "INSERT INTO refund_requests (order_id, state, reason, requested_at) "
-                "SELECT id, 'awaiting_couple', 'other', paid_at FROM orders WHERE status = 'paid'"
-            ),
-        ):
-            _ = await connection.execute(statement)
-    kept = (*_UNCHANGED, "SELECT * FROM refund_requests ORDER BY order_id")
-    children, orders = [_read(path, query) for query in kept], _read(path, "SELECT * FROM orders ORDER BY id")
-    async with _opened(path):
-        pass
-    assert [_read(path, query) for query in kept] == children
-    assert all(children)
-    added = dict.fromkeys(
-        (
-            "boleto_line",
-            "boleto_barcode",
-            "boleto_due_date",
-            "undoing_at",
-            "pix_auto_auth_id",
-            "pix_auto_status",
-            "pix_auto_conciliation_id",
-            "pix_auto_customer_id",
-            "pix_auto_cancellation_reason",
-            "pix_auto_start_date",
-            "pix_auto_finish_date",
-            "pix_auto_first_cents",
-            "pix_auto_installment_cents",
-        )
-    )
-    assert _read(path, "SELECT * FROM orders ORDER BY id") == [order | added for order in orders]
-    assert _read(path, "SELECT * FROM order_cards") == []
-    assert _read(path, "SELECT * FROM order_installments") == []
-
-
-async def test_the_database_refuses_half_a_boleto_and_a_third_card(tmp_path: Path) -> None:
-    path = tmp_path / "nossafase.db"
-    _create_old_database(path, version=2)
-    async with _opened(path):
-        pass
-    card = "INSERT INTO order_cards (order_id, position, amount_cents, installments) VALUES (?, ?, ?, ?)"
-    with closing(sqlite3.connect(path)) as connection:
-        _ = connection.execute("PRAGMA foreign_keys = ON")
-        for change in (
-            "boleto_line = '1'",
-            "boleto_line = '1', boleto_barcode = '1'",
-            "method = 'debit_card'",
-            "method = 'boleto', installments = 2",
-            "method = 'two_cards', installments = 2",
-        ):
-            with pytest.raises(sqlite3.IntegrityError):
-                _ = connection.execute(f"UPDATE orders SET {change}")  # noqa: S608 - trechos fixos acima
-        for wrong in ((SILENT, 0, 100, 1), (SILENT, 3, 100, 1), (SILENT, 1, 0, 1), (SILENT, 1, 100, 22)):
-            with pytest.raises(sqlite3.IntegrityError):
-                _ = connection.execute(card, wrong)
-        for position in (1, 2):
-            _ = connection.execute(card, (SILENT, position, 16000, 1))
-        # As partes saem junto com o pedido.
-        _ = connection.execute("DELETE FROM orders WHERE id = ?", (SILENT,))
-        connection.commit()
-    assert _read(path, "SELECT * FROM order_cards") == []
-
-
-async def test_a_broken_database_stops_the_startup_and_stays_as_it_was(tmp_path: Path) -> None:
-    """Um item sem pedido é banco estragado: melhor não subir do que confirmar a migração e perder a pista."""
-    path = tmp_path / "nossafase.db"
-    _create_old_database(path, version=2)
-    with closing(sqlite3.connect(path)) as connection:
-        _ = connection.execute(_INSERT_LINE, ("pedido-que-sumiu", 0, "air-fryer", "Órfão", 100, 100))
-        connection.commit()
-    tables = ("SELECT * FROM schema_migrations", "SELECT * FROM orders", *_UNCHANGED)
-    before = [_read(path, query) for query in tables]
-    database = Database(path)
-    with pytest.raises(StorageError, match="migração 3"):
-        await database.open()
-    assert not await database.is_ready()
-    with pytest.raises(StorageError, match="fechado"):
-        await database.scrub()
-    assert [_read(path, query) for query in tables] == before
-
-
-async def test_the_writer_is_ready_to_erase_for_good(database: Database) -> None:
-    async with database.transaction() as writer:
-        for setting, value in (("foreign_keys", 1), ("secure_delete", 1), ("temp_store", 2), ("synchronous", 2)):
-            assert await fetch_all(writer, f"PRAGMA {setting}", {}) == [{setting: value}]
-
-
-@pytest.fixture
-async def blank(tmp_path: Path) -> AsyncGenerator[aiosqlite.Connection]:
-    connection = await aiosqlite.connect(tmp_path / "vazio.db", isolation_level=None)
-    connection.row_factory = sqlite3.Row
-    await set_pragma(connection, "foreign_keys = ON")
-    yield connection
-    await connection.close()
 
 
 def _migrations(folder: Path, files: dict[str, str]) -> Path:
@@ -429,52 +101,688 @@ def _migrations(folder: Path, files: dict[str, str]) -> Path:
     return folder
 
 
-async def _versions(connection: aiosqlite.Connection) -> Sequence[object]:
-    rows = await fetch_all(connection, "SELECT version FROM schema_migrations ORDER BY version", {})
-    return [row["version"] for row in rows]
+def _versions(url: SecretStr) -> list[object]:
+    return [row["version"] for row in query(url, "SELECT version FROM schema_migrations ORDER BY version")]
 
 
-@pytest.mark.parametrize("names", [("bad.sql",), ("0001_UM.sql",), ("0001_primeira.sql", "0001_segunda.sql")])
-async def test_a_wrong_file_name_stops_the_startup(
-    blank: aiosqlite.Connection, tmp_path: Path, names: tuple[str, ...]
+def _tables(url: SecretStr) -> set[object]:
+    return {row["tablename"] for row in query(url, "SELECT tablename FROM pg_tables WHERE schemaname = 'public'")}
+
+
+def _logged_versions(caplog: pytest.LogCaptureFixture) -> list[object]:
+    return [vars(record)["version"] for record in caplog.records if record.message == "migration_applied"]
+
+
+async def test_an_empty_database_gets_the_whole_schema_only_once(
+    blank_url: SecretStr, caplog: pytest.LogCaptureFixture
 ) -> None:
-    folder = _migrations(tmp_path / "migrations", dict.fromkeys(names, "CREATE TABLE feita (id TEXT) STRICT;"))
+    history = "SELECT version, applied_at, applied_at > now() - interval '1 minute' AS recent FROM schema_migrations"
+    with caplog.at_level(logging.INFO):
+        async with _opened(blank_url) as database:
+            assert await database.is_ready()
+        first = query(blank_url, history)
+        async with _opened(blank_url) as database:
+            assert await database.is_ready()
+    # A segunda abertura não refaz nada: nem a hora em que cada versão entrou muda.
+    assert query(blank_url, history) == first
+    assert all(row["recent"] for row in first)
+    expected = [int(path.name[:4]) for path in sorted(MIGRATIONS_DIR.glob("*.sql"))]
+    assert _versions(blank_url) == _logged_versions(caplog) == expected
+    assert _tables(blank_url) == {*_family(uuid7()), "schema_migrations"}
+
+
+@asynccontextmanager
+async def _site(
+    url: SecretStr, catalog: Catalog, capabilities: PaymentCapabilities
+) -> AsyncGenerator[tuple[World, httpx.AsyncClient]]:
+    async with _opened(url) as database:
+        world = build_world(database, catalog, MockPaymentGateway(capabilities))
+        transport = httpx.ASGITransport(app=world.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            yield world, client
+
+
+async def test_the_site_goes_on_from_a_database_already_in_use(
+    database_url: SecretStr, catalog: Catalog, capabilities: PaymentCapabilities
+) -> None:
+    """A credencial, o mural, a fila de e-mails e o Pix em aberto estão no banco, e não na memória do processo."""
+    async with _site(database_url, catalog, capabilities) as (world, client):
+        waiting = await submit(client)
+        golden = await submit(client, immortal_tier="gold", nickname="Tio", message="Imortal")
+        total = Decimal(str(as_object(golden)["total"]))
+        event = PaymentEventFactory.build(order_id=order_id_of(golden), value=total)
+        assert await world.payment_events.handle(event) is OrderStatus.PAID
+    before = dump(database_url)
+
+    async with _site(database_url, catalog, capabilities) as (world, client):
+        assert dump(database_url) == before
+        order_id = order_id_of(waiting)
+        cookie = {"Cookie": f"order_token={order_token_of(waiting)}"}
+        assert (await client.get(f"/api/orders/{order_id}", headers=cookie)).status_code == 200
+        assert '"nickname":"Tio","message":"Imortal"' in (await client.get("/api/mural")).text
+        assert await world.payment_events.handle(PaymentEventFactory.build(order_id=order_id)) is OrderStatus.PAID
+        mail = MailRecorder()
+        assert await mail_worker(world, mail).process_due() == 2 * len(PAYMENT_EMAILS)
+        assert sorted(message.kind for message in mail.sent) == sorted(2 * PAYMENT_EMAILS)
+
+
+async def test_a_database_that_refuses_the_migration_stops_the_startup(blank_url: SecretStr) -> None:
+    """O conflito só aparece no fim da 0001: tudo o que ela já tinha criado precisa sumir junto."""
+    _ = query(blank_url, "CREATE TABLE stray (id INTEGER); CREATE INDEX refund_requests_due_idx ON stray (id)")
+    database = Database(blank_url)
+    with pytest.raises(StorageError, match=r"^migração 1: DuplicateTable 42P07$"):
+        await database.open()
+    assert not await database.is_ready()
+    assert _versions(blank_url) == []
+    assert _tables(blank_url) == {"stray", "schema_migrations"}
+
+    _ = query(blank_url, "DROP TABLE stray")
+    async with _opened(blank_url) as reopened:
+        assert await reopened.is_ready()
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        ("bad.sql",),
+        ("0001_UM.sql",),
+        ("0001_primeira.sql", "0001_segunda.sql"),
+        ("0001_primeira.sql", "0002-segunda.sql"),
+    ],
+)
+async def test_a_wrong_file_name_stops_the_startup(
+    blank: Connection, blank_url: SecretStr, tmp_path: Path, names: tuple[str, ...]
+) -> None:
+    folder = _migrations(tmp_path / "migrations", dict.fromkeys(names, "CREATE TABLE feita (id TEXT);"))
     with pytest.raises(StorageError, match="inválido ou repetido"):
         await migrate(blank, folder=folder)
-    assert await _versions(blank) == []
+    # Nem as de nome certo entram.
+    assert _versions(blank_url) == []
+    assert _tables(blank_url) == {"schema_migrations"}
 
 
 @pytest.mark.parametrize(
     ("broken", "error"),
     [
-        # Deixa um filho sem pai: com as chaves desligadas, só a conferência antes do COMMIT percebe.
-        ("INSERT INTO parents VALUES ('p2'); DELETE FROM parents WHERE id = 'p1';", StorageError),
-        ("INSERT INTO parents VALUES ('p2'); SELECT * FROM nao_existe;", sqlite3.OperationalError),
-        ("INSERT INTO parents VALUES ('p2'); INSERT INTO parents VALUES ('p1');", sqlite3.IntegrityError),
+        ("SELECT * FROM nowhere;", "UndefinedTable 42P01"),
+        ("INSERT INTO guests VALUES ('Maria da Silva', 1);", "UniqueViolation 23505 guests guests_pkey"),
+        ("INSERT INTO guests VALUES ('Zenobia Quintaneiro', 0);", "CheckViolation 23514 guests guests_gifts_check"),
+        # Estas duas só falham depois de tudo feito: uma no registro da versão, a outra no COMMIT, com a chave adiada.
+        (
+            "INSERT INTO schema_migrations (version) VALUES (2);",
+            "UniqueViolation 23505 schema_migrations schema_migrations_pkey",
+        ),
+        ("DELETE FROM guests WHERE name = 'Maria da Silva';", "ForeignKeyViolation 23503 messages messages_guest_fkey"),
     ],
 )
 async def test_a_failed_migration_changes_nothing_and_can_be_fixed(
-    blank: aiosqlite.Connection, tmp_path: Path, broken: str, error: type[Exception]
+    blank: Connection, blank_url: SecretStr, tmp_path: Path, caplog: pytest.LogCaptureFixture, broken: str, error: str
 ) -> None:
     folder = _migrations(
         tmp_path / "migrations",
         {
-            "0001_base.sql": "CREATE TABLE parents (id TEXT PRIMARY KEY) STRICT;\n"
-            "CREATE TABLE children (parent_id TEXT NOT NULL REFERENCES parents (id) ON DELETE CASCADE) STRICT;\n"
-            "INSERT INTO parents VALUES ('p1');\nINSERT INTO children VALUES ('p1');\n",
-            "0002_broken.sql": broken,
+            "0001_base.sql": "CREATE TABLE guests (name TEXT PRIMARY KEY, gifts INTEGER CHECK (gifts > 0));\n"
+            "CREATE TABLE messages (guest TEXT REFERENCES guests (name) DEFERRABLE INITIALLY DEFERRED);\n"
+            "INSERT INTO guests VALUES ('Maria da Silva', 1);\nINSERT INTO messages VALUES ('Maria da Silva');\n",
+            "0002_broken.sql": f"CREATE TABLE extra (id INTEGER);\nINSERT INTO guests VALUES ('Nestor', 2);\n{broken}",
         },
     )
-    with pytest.raises(error):
+    with caplog.at_level(logging.INFO), pytest.raises(StorageError) as refused:
         await migrate(blank, folder=folder)
-    # A primeira ficou; a segunda foi desfeita por inteiro, e as chaves voltaram a valer.
-    assert await _versions(blank) == [1]
-    assert await fetch_all(blank, "SELECT id FROM parents", {}) == [{"id": "p1"}]
-    assert await fetch_all(blank, "PRAGMA foreign_keys", {}) == [{"foreign_keys": 1}]
-    assert not blank.in_transaction
+    assert str(refused.value) == f"migração 2: {error}"
+    # Nada do que iria para o log diz de quem era a linha, que a mensagem do PostgreSQL repete inteira.
+    report = "".join(traceback.format_exception(refused.value))
+    assert not [name for name in ("Maria", "Nestor", "Zenobia") if name in report]
+    # A primeira ficou; a segunda foi desfeita por inteiro.
+    assert _versions(blank_url) == _logged_versions(caplog) == [1]
+    assert _tables(blank_url) == {"guests", "messages", "schema_migrations"}
+    assert query(blank_url, "SELECT name FROM guests") == [{"name": "Maria da Silva"}]
 
-    _ = _migrations(folder, {"0002_broken.sql": "INSERT INTO parents VALUES ('p2');"})
+    _ = _migrations(folder, {"0002_broken.sql": "INSERT INTO guests VALUES ('Nestor', 2);"})
     await migrate(blank, folder=folder)
-    assert await _versions(blank) == [1, 2]
-    assert await fetch_all(blank, "SELECT count(*) AS n FROM children", {}) == [{"n": 1}]
-    assert await fetch_all(blank, "PRAGMA foreign_keys", {}) == [{"foreign_keys": 1}]
+    assert _versions(blank_url) == [1, 2]
+    assert query(blank_url, "SELECT count(*) AS n FROM guests") == [{"n": 2}]
+
+
+async def test_a_table_in_use_makes_the_migration_give_up(
+    blank: Connection, blank_url: SecretStr, tmp_path: Path
+) -> None:
+    """Esperar travaria o site: atrás do ALTER, toda consulta nova à tabela também entraria na fila."""
+    base = "CREATE TABLE gifts AS SELECT current_setting('lock_timeout') AS lock_timeout;"
+    folder = _migrations(tmp_path / "migrations", {"0001_base.sql": base})
+    await migrate(blank, folder=folder)
+    assert query(blank_url, "SELECT * FROM gifts") == [{"lock_timeout": "5s"}]
+
+    # O mesmo limite do migrador, só que menor, para o teste não esperar os 5 s.
+    change = "SET LOCAL lock_timeout = '50ms';\nALTER TABLE gifts ADD COLUMN name TEXT;"
+    _ = _migrations(folder, {"0002_change.sql": change})
+    async with await _connect(blank_url) as reader, reader.transaction():
+        _ = await fetch_all(reader, "SELECT * FROM gifts", {})
+        with pytest.raises(StorageError, match=r"^migração 2: LockNotAvailable 55P03$"):
+            await migrate(blank, folder=folder)
+        # A leitura demorada segue aberta, e quem chega depois já não espera por ninguém.
+        assert query(blank_url, "SELECT * FROM gifts") == [{"lock_timeout": "5s"}]
+    assert _versions(blank_url) == [1]
+    await migrate(blank, folder=folder)
+    assert _versions(blank_url) == [1, 2]
+
+
+# --- Restrições ---------------------------------------------------------------------------------------------------
+
+_AT: Final = datetime(2027, 5, 1, 12, 0, tzinfo=UTC)
+_DAY: Final = _AT.date()
+_OTHER: Final = UUID(int=1)
+_SILENT: Final[Values] = {"immortal_tier": "none", "nickname": None, "message": None}
+_PIX: Final[Values] = {"pix_qr_code": "iVBORw0KGgo=", "pix_copy_paste": "00020126", "pix_expires_at": _AT}
+_BOLETO: Final[Values] = {"boleto_line": "0" * 47, "boleto_barcode": "0" * 44, "boleto_due_date": _DAY}
+_ERASED: Final[Values] = {
+    "anonymized_at": _AT,
+    "payer_name": None,
+    "payer_email": None,
+    "nickname": None,
+    "message": None,
+    "fingerprint": "",
+}
+
+
+def _family(order_id: UUID) -> dict[str, Values]:
+    """Uma linha válida em cada tabela, todas do mesmo pedido, na ordem em que as chaves deixam gravar."""
+    return {
+        "orders": {
+            "id": order_id,
+            "idempotency_key": uuid7(),
+            "status": "paid",
+            "charge_state": "created",
+            "method": "pix",
+            "installments": 1,
+            "immortal_tier": "common",
+            "nickname": "Tia do Pavê",
+            "message": "Felicidades!",
+            "gifts_cents": 32000,
+            "immortal_cents": 100,
+            "payer_name": "Maria da Silva",
+            "payer_email": "maria@example.com",
+            "fingerprint": "assinatura",
+            "created_at": _AT,
+            "paid_at": _AT,
+            "privacy_version": "2026-12-28",
+            "privacy_accepted_at": _AT,
+        },
+        "order_lines": {
+            "order_id": order_id,
+            "position": 0,
+            "item_id": "sofa-soneca",
+            "item_name": "Sofá da Soneca Lendária",
+            "amount_cents": 32000,
+            "price_cents": 320000,
+        },
+        "order_tokens": {"token_hash": uuid7().hex, "order_id": order_id, "created_at": _AT},
+        "order_cards": {"order_id": order_id, "position": 1, "amount_cents": 16000, "installments": 1},
+        "pix_automatic_plans": {
+            "order_id": order_id,
+            "first_cents": 16000,
+            "installment_cents": 16000,
+            "start_date": _DAY,
+            "finish_date": _DAY,
+            "status": "active",
+        },
+        "pix_automatic_installments": {
+            "order_id": order_id,
+            "number": 1,
+            "amount_cents": 16000,
+            "due_date": _DAY,
+            "status": "paid",
+        },
+        "webhook_events": {"event_id": f"evt_{order_id}", "type": "PAYMENT_CONFIRMED", "received_at": _AT},
+        "mural_entries": {"id": uuid7(), "order_id": order_id, "published_at": _AT},
+        "email_outbox": {
+            "id": uuid7(),
+            "order_id": order_id,
+            "kind": "guest_receipt",
+            "next_attempt_at": _AT,
+            "created_at": _AT,
+        },
+        "refund_requests": {"order_id": order_id, "state": "awaiting_couple", "requested_at": _AT},
+    }
+
+
+_CHILDREN: Final = tuple(table for table, row in _family(_OTHER).items() if "order_id" in row)
+
+# O que muda na linha válida de cada tabela, e a restrição que tem de barrar a mudança.
+_REFUSED: Final[dict[str, tuple[tuple[str, Values], ...]]] = {
+    "orders": (
+        ("orders_gifts_cents_check", {"gifts_cents": 0}),
+        ("orders_immortal_cents_check", {"immortal_cents": -1}),
+        ("orders_status_check", {"status": "approved"}),
+        ("orders_charge_state_check", {"charge_state": "captured"}),
+        ("orders_method_check", {"method": "debit_card"}),
+        ("orders_immortal_tier_check", {"immortal_tier": "silver"}),
+        # Cada forma de pagamento tem a sua faixa de parcelas.
+        ("orders_installments_check", {"method": "credit_card", "installments": 0}),
+        ("orders_installments_check", {"method": "credit_card", "installments": 22}),
+        ("orders_single_payment_check", {"method": "pix", "installments": 2}),
+        ("orders_single_payment_check", {"method": "boleto", "installments": 2}),
+        ("orders_single_payment_check", {"method": "two_cards", "installments": 2}),
+        ("orders_pix_automatic_check", {"method": "pix_automatic", "installments": 1}),
+        ("orders_pix_automatic_check", {"method": "pix_automatic", "installments": 13}),
+        # Recado e nível andam juntos.
+        ("orders_silent_check", _SILENT | {"message": "Felicidades!"}),
+        ("orders_silent_check", _SILENT | {"nickname": "Tia do Pavê"}),
+        ("orders_message_check", {"message": None}),
+        # Um código pela metade não paga nada.
+        ("orders_pix_check", _PIX | {"pix_qr_code": None}),
+        ("orders_pix_check", _PIX | {"pix_copy_paste": None}),
+        ("orders_pix_check", _PIX | {"pix_expires_at": None}),
+        ("orders_pix_check", {"pix_copy_paste": "00020126"}),
+        ("orders_boleto_check", _BOLETO | {"boleto_line": None}),
+        ("orders_boleto_check", _BOLETO | {"boleto_barcode": None}),
+        ("orders_boleto_check", _BOLETO | {"boleto_due_date": None}),
+        ("orders_boleto_check", {"boleto_line": "0" * 47}),
+        ("orders_privacy_check", {"privacy_version": None}),
+        ("orders_privacy_check", {"privacy_accepted_at": None}),
+        # O pagador só some na anonimização, e com ele some tudo o que é pessoal.
+        ("orders_payer_check", {"payer_name": None}),
+        ("orders_payer_check", {"payer_email": None}),
+        ("orders_payer_check", _ERASED | {"payer_name": "Maria da Silva"}),
+        ("orders_payer_check", _ERASED | {"payer_email": "maria@example.com"}),
+        ("orders_anonymized_check", _ERASED | {"nickname": "Tia do Pavê"}),
+        ("orders_anonymized_check", _ERASED | {"message": "Felicidades!"}),
+        ("orders_anonymized_check", _ERASED | {"fingerprint": "assinatura"}),
+        ("orders_anonymized_check", _ERASED | _PIX),
+        ("orders_anonymized_check", _ERASED | _BOLETO),
+    ),
+    "order_lines": (
+        ("order_lines_amount_cents_check", {"amount_cents": 0}),
+        ("order_lines_price_cents_check", {"price_cents": 0}),
+        ("order_lines_position_check", {"position": -1}),
+    ),
+    "order_cards": (
+        ("order_cards_amount_cents_check", {"amount_cents": 0}),
+        ("order_cards_position_check", {"position": 0}),
+        ("order_cards_position_check", {"position": 3}),
+        ("order_cards_installments_check", {"installments": 0}),
+        ("order_cards_installments_check", {"installments": 22}),
+    ),
+    "pix_automatic_plans": (
+        ("pix_automatic_plans_first_cents_check", {"first_cents": 0}),
+        ("pix_automatic_plans_installment_cents_check", {"installment_cents": 0}),
+        ("pix_automatic_plans_status_check", {"status": "paused"}),
+        ("pix_automatic_plans_dates_check", {"start_date": _DAY + timedelta(days=1)}),
+    ),
+    "pix_automatic_installments": (
+        ("pix_automatic_installments_amount_cents_check", {"amount_cents": 0}),
+        ("pix_automatic_installments_attempts_check", {"attempts": -1}),
+        ("pix_automatic_installments_number_check", {"number": 0}),
+        ("pix_automatic_installments_number_check", {"number": 13}),
+        ("pix_automatic_installments_status_check", {"status": "late"}),
+    ),
+    "email_outbox": (
+        ("email_outbox_attempts_check", {"attempts": -1}),
+        ("email_outbox_kind_check", {"kind": "newsletter"}),
+        ("email_outbox_status_check", {"status": "lost"}),
+    ),
+    "refund_requests": (
+        ("refund_requests_attempts_check", {"attempts": -1}),
+        ("refund_requests_state_check", {"state": "done"}),
+        ("refund_requests_reason_check", {"reason": "regret"}),
+        ("refund_requests_closed_check", {"state": "closed"}),
+        ("refund_requests_closed_check", {"closed_at": _AT}),
+        # Só o que está com o site ou com o gateway tem hora para a próxima tentativa.
+        ("refund_requests_queue_check", {"state": "queued"}),
+        ("refund_requests_queue_check", {"state": "requested"}),
+        ("refund_requests_queue_check", {"next_attempt_at": _AT}),
+    ),
+}
+
+# O que muda na segunda gravação da mesma linha. O que continua igual é o que não pode se repetir.
+_REPEATED: Final[tuple[tuple[str, str, Values], ...]] = (
+    ("orders", "orders_pkey", {"idempotency_key": _OTHER}),
+    ("orders", "orders_idempotency_key_key", {"id": _OTHER}),
+    ("order_lines", "order_lines_pkey", {"item_id": "air-fryer"}),
+    ("order_lines", "order_lines_order_id_item_id_key", {"position": 1}),
+    ("order_tokens", "order_tokens_pkey", {}),
+    ("order_cards", "order_cards_pkey", {}),
+    ("pix_automatic_plans", "pix_automatic_plans_pkey", {}),
+    ("pix_automatic_installments", "pix_automatic_installments_pkey", {}),
+    ("webhook_events", "webhook_events_pkey", {}),
+    ("mural_entries", "mural_entries_pkey", {"order_id": _OTHER}),
+    ("mural_entries", "mural_entries_order_id_key", {"id": _OTHER}),
+    ("email_outbox", "email_outbox_pkey", {"kind": "couple_alert"}),
+    ("email_outbox", "email_outbox_order_id_kind_key", {"id": _OTHER}),
+    ("refund_requests", "refund_requests_pkey", {}),
+)
+
+
+@pytest.fixture(scope="module")
+def schema_connection(postgres: PostgresServer) -> Generator[Schema]:
+    with postgres.new_database() as url:
+        connect = psycopg.Connection[DictRow].connect
+        with connect(url.get_secret_value(), autocommit=True, row_factory=dict_row) as connection:
+            yield connection
+
+
+@pytest.fixture
+def schema(schema_connection: Schema) -> Generator[Schema]:
+    """O esquema sem nenhuma linha. O que cada teste muda é desfeito no fim dele."""
+    with schema_connection.transaction(force_rollback=True):
+        yield schema_connection
+
+
+def _insert(schema: Schema, table: str, row: Values) -> None:
+    columns, values = SQL(", ").join(map(Identifier, row)), SQL(", ").join(map(Placeholder, row))
+    _ = schema.execute(SQL("INSERT INTO {} ({}) VALUES ({})").format(Identifier(table), columns, values), row)
+
+
+def _insert_all(schema: Schema, rows: dict[str, Values]) -> None:
+    for table, row in rows.items():
+        _insert(schema, table, row)
+
+
+@pytest.mark.parametrize(
+    ("table", "constraint", "changes"),
+    [(table, constraint, changes) for table, cases in _REFUSED.items() for constraint, changes in cases],
+)
+def test_the_schema_refuses_each_contradiction(schema: Schema, table: str, constraint: str, changes: Values) -> None:
+    with pytest.raises(psycopg.errors.CheckViolation) as refused:
+        _insert(schema, table, _family(uuid7())[table] | changes)
+    assert refused.value.diag.constraint_name == constraint
+
+
+@pytest.mark.parametrize(("table", "constraint", "changes"), _REPEATED)
+def test_the_schema_refuses_what_must_be_unique(schema: Schema, table: str, constraint: str, changes: Values) -> None:
+    family = _family(uuid7())
+    _insert_all(schema, family)
+    with pytest.raises(psycopg.errors.UniqueViolation) as refused:
+        _insert(schema, table, family[table] | changes)
+    assert refused.value.diag.constraint_name == constraint
+
+
+@pytest.mark.parametrize("table", _CHILDREN)
+def test_the_schema_refuses_a_row_without_its_order(schema: Schema, table: str) -> None:
+    with pytest.raises(psycopg.errors.ForeignKeyViolation) as refused:
+        _insert(schema, table, _family(uuid7())[table])
+    assert refused.value.diag.constraint_name == f"{table}_order_id_fkey"
+
+
+def test_every_constraint_has_a_case_above(schema: Schema) -> None:
+    # O PostgreSQL também guarda ali cada NOT NULL, que é o tipo "n".
+    found = schema.execute(
+        "SELECT conname FROM pg_constraint WHERE connamespace = 'public'::regnamespace AND contype <> 'n'"
+    )
+    tested = {
+        *(constraint for cases in _REFUSED.values() for constraint, _ in cases),
+        *(constraint for _, constraint, _ in _REPEATED),
+        *(f"{table}_order_id_fkey" for table in _CHILDREN),
+    }
+    assert {row["conname"] for row in found} == tested | {"schema_migrations_pkey"}
+
+
+@pytest.mark.parametrize(
+    ("table", "changes"),
+    [
+        ("orders", {"nickname": None}),
+        ("orders", _SILENT),
+        ("orders", _PIX),
+        ("orders", _BOLETO | {"method": "boleto"}),
+        ("orders", _ERASED),
+        ("orders", _ERASED | {"immortal_tier": "none"}),
+        ("orders", {"privacy_version": None, "privacy_accepted_at": None}),
+        ("orders", {"method": "credit_card", "installments": 21}),
+        ("orders", {"method": "pix_automatic", "installments": 2}),
+        ("orders", {"method": "pix_automatic", "installments": 12}),
+        ("order_cards", {"position": 2, "installments": 21}),
+        ("pix_automatic_installments", {"number": 12}),
+        ("refund_requests", {"state": "queued", "next_attempt_at": _AT}),
+        ("refund_requests", {"state": "requested", "next_attempt_at": _AT}),
+        ("refund_requests", {"state": "closed", "closed_at": _AT}),
+    ],
+)
+def test_the_schema_accepts_what_the_site_writes(schema: Schema, table: str, changes: Values) -> None:
+    family = _family(uuid7())
+    _insert_all(schema, family | {table: family[table] | changes})
+
+
+@pytest.mark.parametrize(
+    ("constraint", "known"),
+    [
+        ("orders_status_check", OrderStatus),
+        ("orders_charge_state_check", ChargeState),
+        ("orders_method_check", PaymentMethod),
+        ("orders_immortal_tier_check", ImmortalTier),
+        ("pix_automatic_plans_status_check", PixAutoAuthStatus),
+        ("pix_automatic_installments_status_check", InstallmentStatus),
+        ("email_outbox_kind_check", EmailKind),
+        ("refund_requests_state_check", RefundState),
+        ("refund_requests_reason_check", RefundReason),
+    ],
+)
+def test_the_schema_and_the_domain_know_the_same_values(schema: Schema, constraint: str, known: type[StrEnum]) -> None:
+    """Um valor novo só no código faria o banco recusar o pedido inteiro na primeira vez em que aparecesse."""
+    found = schema.execute(
+        r"SELECT quoted[1] AS value FROM pg_constraint, regexp_matches(pg_get_constraintdef(oid), $$'(\w+)'$$, 'g') "
+        "AS quoted WHERE conname = %s",
+        [constraint],
+    )
+    assert {row["value"] for row in found} == {*known}
+
+
+def test_an_order_leaves_with_everything_that_is_its_own(schema: Schema) -> None:
+    gone, kept = uuid7(), uuid7()
+    for order_id in (gone, kept):
+        _insert_all(schema, _family(order_id))
+    _ = schema.execute("DELETE FROM orders WHERE id = %s", [gone])
+    owners = {
+        table: [row["order_id"] for row in schema.execute(SQL("SELECT order_id FROM {}").format(Identifier(table)))]
+        for table in _CHILDREN
+    }
+    assert owners == {table: [kept] for table in _CHILDREN}
+
+
+# --- Índices ------------------------------------------------------------------------------------------------------
+
+# As chaves estrangeiras sem um índice, válido e da tabela inteira, que comece pelas colunas delas.
+_UNINDEXED: Final = """
+    SELECT con.conname FROM pg_constraint AS con
+    WHERE con.contype = 'f' AND NOT EXISTS (
+        SELECT 1 FROM pg_index AS ind
+        JOIN pg_class AS index_class ON index_class.oid = ind.indexrelid
+        JOIN pg_am AS method ON method.oid = index_class.relam
+        WHERE ind.indrelid = con.conrelid AND ind.indisvalid AND ind.indpred IS NULL AND method.amname = 'btree'
+            AND ind.indnkeyatts >= cardinality(con.conkey)
+            AND (ind.indkey::smallint[])[0:cardinality(con.conkey) - 1] @> con.conkey
+    )
+"""
+
+
+def test_every_foreign_key_has_an_index(schema: Schema) -> None:
+    """Sem ele, apagar um pedido leria a tabela filha inteira."""
+    assert schema.execute(_UNINDEXED).fetchall() == []
+    # A consulta acusa mesmo quando falta um.
+    _ = schema.execute("DROP INDEX order_tokens_order_id_created_at_idx")
+    assert schema.execute(_UNINDEXED).fetchall() == [{"conname": "order_tokens_order_id_fkey"}]
+
+
+# Cinco meses e meio de site, com um pedido a cada 40 minutos. O pedido n tem o id n e os códigos pay_n, ins_n, aut_n,
+# con_n e cus_n. Quase todos estão pagos: só alguns do último dia ainda esperam, e dos que venceram há mais de 30 dias
+# sobram os da próxima faxina.
+_MONTHS_OF_ORDERS: Final = """
+    CREATE TEMP TABLE seeds AS
+    SELECT n, lpad(to_hex(n), 32, '0')::uuid AS id, now() - (6000 - n) * interval '40 minutes' AS at,
+        (ARRAY['pix', 'pix', 'pix', 'pix', 'credit_card', 'credit_card', 'boleto', 'two_cards', 'pix_automatic']
+        )[n % 9 + 1] AS method,
+        (ARRAY['none', 'none', 'none', 'common', 'common', 'common', 'common', 'common', 'gold', 'legendary']
+        )[n % 10 + 1] AS tier,
+        CASE WHEN n > 5960 AND n % 2 = 0 THEN 'pending' WHEN n > 4850 AND n % 7 = 0 THEN 'expired'
+            WHEN n % 50 = 1 THEN 'refunded' ELSE 'paid' END AS status
+    FROM generate_series(1, 6000) AS n;
+
+    INSERT INTO orders (id, idempotency_key, gifts_cents, immortal_cents, created_at, paid_at, installments, status,
+        charge_state, method, immortal_tier, nickname, message, payer_name, payer_email, gateway_payment_id,
+        gateway_installment_id, fingerprint)
+    SELECT id, lpad(to_hex(n + 1000000), 32, '0')::uuid, 32000, CASE tier WHEN 'none' THEN 0 ELSE 100 END, at,
+        CASE WHEN status IN ('paid', 'refunded') THEN at END, CASE method WHEN 'pix_automatic' THEN 6 ELSE 1 END,
+        status, CASE WHEN status = 'pending' AND n % 5 = 0 THEN 'ambiguous' ELSE 'created' END, method, tier,
+        CASE WHEN tier <> 'none' THEN 'Convidado ' || n END,
+        CASE WHEN tier <> 'none' THEN repeat('Felicidades! ', 1 + n % 20) END, 'Convidado da Silva ' || n,
+        'convidado' || n || '@example.com', 'pay_' || n, CASE method WHEN 'credit_card' THEN 'ins_' || n END,
+        encode(sha256(n::text::bytea), 'hex')
+    FROM seeds;
+    INSERT INTO order_lines (order_id, amount_cents, price_cents, position, item_id, item_name)
+    SELECT id, 16000, 320000, position, 'item-' || position, 'Sofá da Soneca Lendária'
+    FROM seeds CROSS JOIN LATERAL generate_series(0, n % 3) AS position;
+    INSERT INTO order_tokens (order_id, created_at, token_hash)
+    SELECT id, at, encode(sha256(id::text::bytea), 'hex') FROM seeds;
+    INSERT INTO order_cards (order_id, amount_cents, position, installments)
+    SELECT id, 16000, position, 1 FROM seeds CROSS JOIN generate_series(1, 2) AS position WHERE method = 'two_cards';
+    INSERT INTO pix_automatic_plans (order_id, first_cents, installment_cents, start_date, finish_date, status,
+        authorization_id, conciliation_id, customer_id)
+    SELECT id, 16000, 16000, at, at + interval '150 days', CASE status WHEN 'paid' THEN 'active' ELSE 'cancelled' END,
+        'aut_' || n, 'con_' || n, 'cus_' || n FROM seeds WHERE method = 'pix_automatic';
+    INSERT INTO pix_automatic_installments (order_id, amount_cents, due_date, number, status, payment_id)
+    SELECT id, 16000, due, number,
+        CASE WHEN status <> 'paid' THEN 'cancelled' WHEN due < now() THEN 'paid' ELSE 'scheduled' END,
+        CASE WHEN status = 'paid' AND due < now() THEN 'pay_' || n || '_' || number END
+    FROM seeds CROSS JOIN generate_series(1, 6) AS number
+        CROSS JOIN LATERAL (SELECT at + (number - 1) * interval '30 days' AS due) AS calendar
+    WHERE method = 'pix_automatic';
+    INSERT INTO mural_entries (id, order_id, published_at, hidden)
+    SELECT id, id, at, n % 100 = 5 FROM seeds WHERE status = 'paid' AND tier <> 'none';
+    INSERT INTO email_outbox (id, order_id, next_attempt_at, created_at, kind, status)
+    SELECT uuidv7(), id, at, at, kind, CASE WHEN n > 5990 THEN 'pending' ELSE 'sent' END
+    FROM seeds CROSS JOIN (VALUES ('couple_alert'), ('guest_receipt'), ('boleto_issued')) AS kinds (kind)
+    WHERE CASE kind WHEN 'boleto_issued' THEN method = 'boleto' ELSE status = 'paid' END;
+    INSERT INTO refund_requests (order_id, requested_at, next_attempt_at, state)
+    SELECT id, at, at, CASE status WHEN 'paid' THEN 'queued' ELSE 'requested' END FROM seeds
+    WHERE status = 'refunded' OR (status = 'paid' AND n % 500 = 0);
+"""
+# O auto_explain manda para o cliente o plano de tudo o que a conexão executa, até do que uma chave estrangeira apaga.
+# Assim o plano é o da consulta que o repositório fez, e não o de uma cópia dela. Só um superusuário pode ligá-lo.
+_EXPLAIN: Final = (
+    "-c session_preload_libraries=auto_explain -c auto_explain.log_min_duration=0 -c auto_explain.log_format=json "
+    "-c auto_explain.log_level=notice -c auto_explain.log_nested_statements=on -c auto_explain.log_analyze=on"
+)
+
+
+class _Step(BaseModel):
+    kind: Annotated[str, Field(alias="Node Type")]
+    table: Annotated[str, Field(alias="Relation Name")] = ""
+    index: Annotated[str, Field(alias="Index Name")] = ""
+    kept: Annotated[float, Field(alias="Actual Rows")]
+    dropped: Annotated[float, Field(alias="Rows Removed by Filter")] = 0
+    loops: Annotated[float, Field(alias="Actual Loops")]
+    steps: Annotated[tuple[_Step, ...], Field(alias="Plans")] = ()
+
+    @property
+    def rows_read(self) -> float:
+        return (self.kept + self.dropped) * self.loops
+
+    def walk(self) -> Generator[_Step]:
+        yield self
+        for step in self.steps:
+            yield from step.walk()
+
+
+class _Plan(BaseModel):
+    root: Annotated[_Step, Field(alias="Plan")]
+
+
+@asynccontextmanager
+async def _explained(url: SecretStr) -> AsyncGenerator[tuple[Database, Callable[[], list[_Step]]]]:
+    """O banco e uma função que devolve os passos de tudo o que rodou desde a última chamada dela."""
+    notices: list[str] = []
+
+    def keep(notice: Diagnostic) -> None:
+        notices.append(notice.message_primary or "")
+
+    def take_steps() -> list[_Step]:
+        plans = [_Plan.model_validate_json(notice.partition("plan:\n")[2]) for notice in notices]
+        notices.clear()
+        return [step for plan in plans for step in plan.root.walk()]
+
+    # Com uma conexão só, todas as consultas passam pela que tem o ouvinte.
+    async with _opened(SecretStr(make_conninfo(url.get_secret_value(), options=_EXPLAIN)), max_size=1) as database:
+        async with database.connection() as connection:
+            connection.add_notice_handler(keep)
+        yield database, take_steps
+
+
+def _order(number: int) -> OrderId:
+    return OrderId(UUID(int=number))
+
+
+async def _find(orders: PostgresOrderRepository, **codes: str) -> Order | None:
+    async with orders.payment_event_transaction() as transaction:
+        return await transaction.find_order(PaymentEventFactory.build(order_id=None).model_copy(update=codes))
+
+
+async def _issue_boleto(orders: PostgresOrderRepository, order_id: OrderId) -> bool:
+    boleto = Boleto(digitable_line="0" * 47, barcode="0" * 44, due_date=datetime.now(UTC).date())
+    await orders.save_charge(order_id, Charge(payment_id="pay_novo", boleto=boleto))
+    return True
+
+
+def _busy_queries(database: Database) -> tuple[tuple[str, Callable[[], Awaitable[object]]], ...]:
+    """O que roda a cada visita, a cada aviso de pagamento e a cada ronda, e o índice que atende cada consulta."""
+    now = datetime.now(UTC)
+    orders = PostgresOrderRepository(database, boleto_emails_per_day=30)
+    mural = PostgresMuralRepository(database)
+    admin = PostgresAdminRepository(database)
+    due_soon = {"due_on_or_before": (now + timedelta(days=8)).date(), "now": now}
+    return (
+        ("orders_pkey", partial(orders.get, _order(3005))),
+        ("orders_idempotency_key_key", partial(orders.get_by_key, _order(1_003_000))),
+        ("order_tokens_order_id_created_at_idx", partial(orders.token_hashes, _order(3000))),
+        ("orders_gateway_payment_id_idx", partial(_find, orders, payment_id="pay_3000")),
+        ("orders_gateway_installment_id_idx", partial(_find, orders, installment_id="ins_3002")),
+        ("pix_automatic_installments_payment_id_idx", partial(_find, orders, payment_id="pay_3005_1")),
+        ("pix_automatic_plans_authorization_id_idx", partial(_find, orders, authorization_id="aut_3005")),
+        ("pix_automatic_plans_conciliation_id_idx", partial(_find, orders, conciliation_id="con_3005")),
+        ("pix_automatic_plans_customer_id_idx", partial(_find, orders, customer_id="cus_3005")),
+        ("email_outbox_boleto_created_at_idx", partial(_issue_boleto, orders, _order(5982))),
+        ("orders_pending_created_at_idx", partial(orders.reserved_orders, limit=20)),
+        (
+            "orders_pending_created_at_idx",
+            partial(orders.unconfirmed_orders, attempted_before=now - timedelta(hours=1), limit=50),
+        ),
+        (
+            "orders_unpaid_created_at_idx",
+            partial(orders.delete_unpaid, created_before=now - timedelta(days=30), limit=500),
+        ),
+        (
+            "pix_automatic_installments_open_due_date_idx",
+            partial(orders.due_pix_automatic_installments, **due_soon, limit=20),
+        ),
+        ("email_outbox_due_idx", partial(PostgresEmailOutbox(database).due_emails, now=now, limit=20)),
+        ("refund_requests_due_idx", partial(PostgresRefundRepository(database).due, now=now, limit=20)),
+        ("mural_entries_pkey", partial(mural.common_entries, before=None, limit=21)),
+        ("mural_entries_pkey", partial(mural.common_entries, before=_order(3000), limit=21)),
+        ("mural_entries_pkey", partial(mural.admin_entries, before=_order(3000), limit=51)),
+        ("orders_pkey", partial(admin.list_orders, before=None, limit=51)),
+        ("orders_pkey", partial(admin.list_orders, before=_order(3000), limit=51)),
+    )
+
+
+async def test_the_busy_queries_go_through_their_indexes(database_url: SecretStr) -> None:
+    _ = query(database_url, _MONTHS_OF_ORDERS)
+    _ = query(database_url, "VACUUM ANALYZE")
+    # Uma tabela de poucas páginas se lê inteira mais depressa do que pelo índice.
+    sizes = query(database_url, "SELECT relname FROM pg_class WHERE relkind = 'r' AND relpages > 50")
+    large = {row["relname"] for row in sizes}
+    served: set[object] = set()
+    async with _explained(database_url) as (database, take_steps):
+        # Nenhum índice serve a esta: é a prova de que uma leitura inteira aparece no plano.
+        async with database.connection() as connection:
+            _ = await fetch_all(connection, "SELECT max(message) FROM orders", {})
+        scans = [(step.kind, step.table, step.rows_read) for step in take_steps() if step.table in large]
+        assert scans == [("Seq Scan", "orders", 6000)]
+        for index, run in _busy_queries(database):
+            assert await run(), run
+            steps = take_steps()
+            assert index in {step.index for step in steps}, run
+            assert [step for step in steps if step.kind == "Seq Scan" and step.table in large] == [], run
+            # Um índice lido quase inteiro custa tanto quanto a tabela: é o de uma página que perdeu o cursor.
+            assert [step for step in steps if step.index and step.rows_read > 600] == [], run
+            served.add(index)
+    # Um índice que não atende a nenhuma delas só encareceria as gravações. Os das restrições não terminam em "_idx".
+    extra = query(database_url, r"SELECT indexname FROM pg_indexes WHERE indexname LIKE '%\_idx'")
+    assert {row["indexname"] for row in extra} <= served

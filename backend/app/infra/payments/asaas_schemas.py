@@ -26,7 +26,9 @@ def _optional_to_utc(value: datetime | None) -> datetime | None:
     return None if value is None else _to_utc(value)
 
 
-ExternalId = Annotated[str, Field(min_length=1, max_length=200)]
+# O PostgreSQL não guarda o caractere nulo em texto.
+_NO_NUL = r"^[^\x00]*$"
+ExternalId = Annotated[str, Field(min_length=1, max_length=200, pattern=_NO_NUL)]
 
 
 def _blank_to_none(value: str | None) -> str | None:
@@ -35,7 +37,7 @@ def _blank_to_none(value: str | None) -> str | None:
 
 # Vazio, ele casaria com qualquer pedido que também o tivesse vazio.
 ConciliationId = Annotated[
-    str | None, Field(alias="conciliationIdentifier", max_length=200), AfterValidator(_blank_to_none)
+    str | None, Field(alias="conciliationIdentifier", max_length=200, pattern=_NO_NUL), AfterValidator(_blank_to_none)
 ]
 
 
@@ -63,14 +65,14 @@ class AsaasPaymentList(_AsaasModel):
 
 class AsaasPixQrCode(_AsaasModel):
     # Vai para o banco: o tamanho é o de um QR Code com muita folga, e não o que o gateway quiser mandar.
-    encoded_image: Annotated[str, Field(alias="encodedImage", min_length=1, max_length=256 * 1024)]
-    payload: Annotated[str, Field(min_length=1, max_length=4096)]
+    encoded_image: Annotated[str, Field(alias="encodedImage", min_length=1, max_length=256 * 1024, pattern=_NO_NUL)]
+    payload: Annotated[str, Field(min_length=1, max_length=4096, pattern=_NO_NUL)]
     expiration_date: Annotated[datetime, Field(alias="expirationDate"), AfterValidator(_to_utc)]
 
 
 class AsaasBoleto(_AsaasModel):
-    identification_field: Annotated[str, Field(alias="identificationField", max_length=200)]
-    bar_code: Annotated[str, Field(alias="barCode", max_length=200)]
+    identification_field: Annotated[str, Field(alias="identificationField", max_length=200, pattern=_NO_NUL)]
+    bar_code: Annotated[str, Field(alias="barCode", max_length=200, pattern=_NO_NUL)]
 
 
 class AsaasPixAutoImmediateQrCode(_AsaasModel):
@@ -86,10 +88,10 @@ class AsaasPixAutoAuthorization(_AsaasModel):
     customer_id: Annotated[ExternalId | None, Field(alias="customerId")] = None
     start_date: Annotated[str | None, Field(alias="startDate")] = None
     finish_date: Annotated[str | None, Field(alias="finishDate")] = None
-    payload: Annotated[str | None, Field(max_length=4096)] = None
-    encoded_image: Annotated[str | None, Field(alias="encodedImage", max_length=256 * 1024)] = None
+    payload: Annotated[str | None, Field(max_length=4096, pattern=_NO_NUL)] = None
+    encoded_image: Annotated[str | None, Field(alias="encodedImage", max_length=256 * 1024, pattern=_NO_NUL)] = None
     immediate_qr_code: Annotated[AsaasPixAutoImmediateQrCode | None, Field(alias="immediateQrCode")] = None
-    cancellation_reason: Annotated[str | None, Field(alias="cancellationReason")] = None
+    cancellation_reason: Annotated[str | None, Field(alias="cancellationReason", pattern=_NO_NUL)] = None
 
 
 class AsaasPixAutoAuthorizationList(_AsaasModel):
@@ -126,7 +128,7 @@ class AsaasWebhookAuthorization(_AsaasModel):
     status: str | None = None
     contract_id: Annotated[str | None, Field(alias="contractId")] = None
     customer_id: Annotated[ExternalId | None, Field(alias="customerId")] = None
-    cancellation_reason: Annotated[str | None, Field(alias="cancellationReason")] = None
+    cancellation_reason: Annotated[str | None, Field(alias="cancellationReason", pattern=_NO_NUL)] = None
     immediate_qr_code: Annotated[AsaasWebhookImmediateQrCode | None, Field(alias="immediateQrCode")] = None
 
 
@@ -140,7 +142,7 @@ class AsaasWebhookPaymentInstruction(_AsaasModel):
 
 class AsaasWebhook(_AsaasModel):
     id: ExternalId
-    event: Annotated[str, Field(min_length=1, max_length=100)]
+    event: Annotated[str, Field(min_length=1, max_length=100, pattern=_NO_NUL)]
     payment: AsaasWebhookPayment | None = None
     authorization: AsaasWebhookAuthorization | None = None
     payment_instruction: Annotated[AsaasWebhookPaymentInstruction | None, Field(alias="paymentInstruction")] = None

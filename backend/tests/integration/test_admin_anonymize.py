@@ -1,18 +1,19 @@
 """Anonimização de um pedido pelo admin (LGPD, art. 18): contrato, repetição e o que acontece com ele depois."""
 
 import logging
-import sqlite3
-from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Final
 from uuid import uuid4
 
-import aiosqlite
 import pytest
+from psycopg.sql import SQL, Identifier
 
 from app.domain.errors import StorageError
 from app.domain.models import PRIVACY_VERSION, Charge, EmailKind, Order, OrderStatus, PaymentEventKind, PixCode
 from app.infra.db.database import Database
+from app.infra.db.order_rules import lock_order
+from app.infra.db.rows import fetch_all
+from app.infra.payments.mock import MockPaymentGateway
 from tests.adversarial.support import (
     MailRecorder,
     as_object,
@@ -22,21 +23,21 @@ from tests.adversarial.support import (
     order_token_of,
     place,
 )
-from tests.conftest import ADMIN_ASSERTION, World, post_order
+from tests.conftest import ADMIN_ASSERTION, World, build_world, post_order
 from tests.factories import PaymentEventFactory, PlaceOrderFactory
+from tests.postgres import dump, query
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
-    from pathlib import Path
-
     import httpx
+    from pydantic import SecretStr
 
-    from app.domain.models import OrderId
+    from app.domain.models import Catalog, OrderId, PaymentCapabilities
 
 pytestmark = pytest.mark.anyio
 
 ADMIN: Final = {"Cf-Access-Jwt-Assertion": ADMIN_ASSERTION}
-PERSONAL: Final = ("Maria", "maria@example.com", "Tia do Pavê", "Felicidades!")
+COMMENT: Final = "Digitei um zero a mais"
+PERSONAL: Final = ("Maria", "maria@example.com", "Tia do Pavê", "Felicidades!", COMMENT)
 
 
 async def _erase(client: httpx.AsyncClient, order_id: object) -> httpx.Response:
@@ -204,92 +205,65 @@ async def test_the_gateway_answer_never_restores_the_data(client: httpx.AsyncCli
     assert await world.orders.token_hashes(order_id) == ()
 
 
-async def test_a_failed_cleanup_is_completed_by_repeating(
-    client: httpx.AsyncClient, world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+def _crash_on(url: SecretStr, table: str) -> None:
+    """O servidor derruba a conexão assim que a transação chega a esta tabela, como em um reinício do banco."""
+    _ = query(
+        url,
+        "CREATE FUNCTION crash() RETURNS trigger LANGUAGE plpgsql AS "
+        "$$ BEGIN PERFORM pg_terminate_backend(pg_backend_pid(), 5000); RETURN NULL; END $$",
+    )
+    trigger = SQL("CREATE TRIGGER crash BEFORE UPDATE OR DELETE ON {} EXECUTE FUNCTION crash()")
+    _ = query(url, trigger.format(Identifier(table)))
+
+
+# Onde a anonimização ainda grava depois de limpar a linha do pedido, na ordem em que ela passa.
+@pytest.mark.parametrize(
+    "table", ["pix_automatic_plans", "mural_entries", "order_tokens", "email_outbox", "refund_requests"]
+)
+async def test_a_crash_in_the_middle_erases_nothing_and_repeating_completes(
+    client: httpx.AsyncClient, world: World, database_url: SecretStr, caplog: pytest.LogCaptureFixture, table: str
 ) -> None:
-    """Os dados já saíram das tabelas, e a auditoria já foi registrada; falta só reescrever o arquivo."""
+    """Repetir só completa porque é tudo ou nada: um pedido que já consta como anonimizado não é limpo de novo."""
     order_id = order_id_of(await post_order(client, str(uuid4())))
-    _ = await _deliver(world, order_id, PaymentEventKind.PAID)
-    cleaned: list[Database] = []
+    assert await _deliver(world, order_id, PaymentEventKind.PAID) is OrderStatus.PAID
+    ask = {"order_id": str(order_id), "email": "maria@example.com", "reason": "other", "comment": COMMENT}
+    assert (await client.post("/api/refund-requests", json=ask)).status_code == 200
+    before = dump(database_url)
+    assert not [text for text in PERSONAL if text not in str(before)]
 
-    async def busy(_self: Database) -> None:
-        raise StorageError
-
-    async def count(self: Database) -> None:
-        cleaned.append(self)
-
+    _crash_on(database_url, table)
     with caplog.at_level(logging.INFO):
-        with monkeypatch.context() as patch:
-            patch.setattr(Database, "scrub", busy)
-            _ = assert_problem(await _erase(client, order_id), 500, "internal")
-        assert (await _stored(world, order_id)).payer_name is None
-        monkeypatch.setattr(Database, "scrub", count)
+        _ = assert_problem(await _erase(client, order_id), 500, "internal")
+        assert dump(database_url) == before
+        assert "order_anonymized" not in caplog.text
+        _ = query(database_url, "DROP FUNCTION crash CASCADE")
         assert (await _erase(client, order_id)).status_code == 200
-    assert cleaned == [world.database]
+    after = dump(database_url)
+    assert not [text for text in PERSONAL if text in str(after)]
+    assert [after[emptied] for emptied in ("mural_entries", "order_tokens", "email_outbox")] == ["[]"] * 3
     assert [record.message for record in caplog.records].count("order_anonymized") == 1
 
 
-async def test_the_cleanup_reports_a_file_in_use(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("app.infra.db.database._BUSY_TIMEOUT_MS", 50)
-    path = tmp_path / "busy.db"
-    database = Database(path)
-    await database.open()
-    try:
-        async with database.transaction() as writer:
-            _ = await writer.execute("INSERT INTO webhook_events (event_id, type, received_at) VALUES ('e1', 't', 'd')")
-        with closing(sqlite3.connect(path, isolation_level=None)) as blocker:
-            # Outro processo gravando impede a reescrita.
-            _ = blocker.execute("BEGIN IMMEDIATE")
-            with pytest.raises(StorageError, match="SQLITE_BUSY"):
-                await database.scrub()
-            _ = blocker.execute("ROLLBACK")
-            # Com uma leitura aberta, a reescrita anda, mas o corte do WAL não.
-            _ = blocker.execute("BEGIN")
-            _ = blocker.execute("SELECT count(*) FROM webhook_events").fetchall()
-            with pytest.raises(StorageError, match="WAL"):
-                await database.scrub()
-            _ = blocker.execute("ROLLBACK")
-        await database.scrub()
-        assert (tmp_path / "busy.db-wal").read_bytes() == b""
-    finally:
-        await database.close()
-
-
-async def test_the_wal_is_truncated_before_vacuum_even_if_vacuum_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+async def test_an_order_in_use_is_reported_and_erased_later(
+    database_url: SecretStr, catalog: Catalog, capabilities: PaymentCapabilities, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Se o VACUUM falhar por falta de memória, os dados já apagados não podem continuar no -wal."""
-    path = tmp_path / "oom.db"
-    wal = tmp_path / "oom.db-wal"
-    canary = "CANARIO_WAL_ANTES_DO_VACUUM"
-    database = Database(path)
+    monkeypatch.setattr("app.infra.db.database._LIMITS", "-c lock_timeout=50ms")
+    database = Database(database_url)
     await database.open()
     try:
-        async with database.transaction() as writer:
-            _ = await writer.execute(
-                "INSERT INTO webhook_events (event_id, type, received_at) VALUES (:id, 't', 'd')",
-                {"id": canary},
-            )
-        async with database.transaction() as writer:
-            _ = await writer.execute("DELETE FROM webhook_events WHERE event_id = :id", {"id": canary})
-        assert canary.encode() in wal.read_bytes()
-
-        real_execute = aiosqlite.Connection.execute
-
-        async def _oom() -> None:
-            message = "out of memory"
-            raise sqlite3.OperationalError(message)
-
-        def fail_vacuum(
-            connection: aiosqlite.Connection, sql: str, parameters: Iterable[object] | None = None
-        ) -> object:
-            if sql == "VACUUM":
-                return _oom()
-            return real_execute(connection, sql, parameters)
-
-        monkeypatch.setattr(aiosqlite.Connection, "execute", fail_vacuum)
-        with pytest.raises(StorageError):
-            await database.scrub()
-        assert wal.read_bytes() == b""
+        world = build_world(database, catalog, MockPaymentGateway(capabilities))
+        order = await place(world)
+        assert await _deliver(world, order.id, PaymentEventKind.PAID) is OrderStatus.PAID
+        async with database.connection() as reader:
+            assert await fetch_all(reader, "SELECT payer_name FROM orders", {}) == [{"payer_name": "Maria da Silva"}]
+            async with database.transaction() as writer:
+                # Outra gravação que não termina: vem um erro, e não a confirmação de que os dados sumiram.
+                assert await lock_order(writer, order.id)
+                with pytest.raises(StorageError, match="LockNotAvailable"):
+                    _ = await world.admin.anonymize(order.id)
+            assert (await _stored(world, order.id)).payer_name == "Maria da Silva"
+            # Já uma leitura aberta, por mais que demore, não segura a anonimização.
+            assert (await world.admin.anonymize(order.id)).payer_name is None
+        assert await _queued(world) == []
     finally:
         await database.close()

@@ -1,15 +1,14 @@
 """Pedido de devolução: quem pode pedir, o estorno automático do cartão e a fila do casal."""
 
 import asyncio
-import sqlite3
-from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Final, override
+from typing import TYPE_CHECKING, Final, LiteralString, override
 from uuid import uuid4, uuid7
 
 import pytest
 import time_machine
+from psycopg.errors import CheckViolation
 
 from app.api.schemas import AdminRefundsView, RefundView
 from app.application.refund_worker import CONFIRMATION_TTL, MAX_AGE, RefundWorker
@@ -41,11 +40,11 @@ from tests.adversarial.support import (
 from tests.conftest import ADMIN_ASSERTION, World, build_world, post_order
 from tests.factories import CardPaymentFactory, PaymentEventFactory, PlaceOrderFactory, card_payment
 from tests.fake_http import body_of, errors, reply
+from tests.postgres import dump, query
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     import httpx
+    from pydantic import SecretStr
 
     from app.domain.models import Catalog, PaymentCapabilities
     from app.infra.db.database import Database
@@ -488,14 +487,15 @@ async def test_what_is_with_the_gateway_cannot_be_closed(client: httpx.AsyncClie
 
 
 async def test_the_erasure_takes_the_reason_and_the_comment_but_not_the_refund(
-    client: httpx.AsyncClient, world: World, gateway: ScriptedRefunds, tmp_path: Path
+    client: httpx.AsyncClient, world: World, gateway: ScriptedRefunds, database_url: SecretStr
 ) -> None:
     order = await _paid(world, card=True)
     _ = await _ask(client, order.id)
+    assert COMMENT in dump(database_url)["refund_requests"]
     erased = await world.admin.anonymize(order.id)
     assert erased.refund is not None
     assert (erased.refund.reason, erased.refund.comment) == (None, None)
-    assert COMMENT.encode() not in (tmp_path / "nossafase.db").read_bytes()
+    assert COMMENT not in str(dump(database_url))
     _ = assert_problem(await _ask(client, order.id), 404, "not-found")
     # O dinheiro volta do mesmo jeito, sem e-mail para quem não quer mais ser encontrado.
     assert await world.refund_worker.process_due() == 1
@@ -520,20 +520,29 @@ async def test_a_failure_after_the_erasure_warns_the_couple_without_a_name(
         assert absent not in warning.text
 
 
-async def test_the_database_refuses_contradictions(client: httpx.AsyncClient, world: World, tmp_path: Path) -> None:
+async def test_the_database_refuses_contradictions(
+    client: httpx.AsyncClient, world: World, database_url: SecretStr
+) -> None:
     order = await _paid(world)
     _ = await _ask(client, order.id)
-    with closing(sqlite3.connect(tmp_path / "nossafase.db")) as connection:
-        for change in ("state = 'closed'", "state = 'queued'", "state = 'done'", "reason = 'x'", "attempts = -1"):
-            with pytest.raises(sqlite3.IntegrityError):
-                _ = connection.execute(f"UPDATE refund_requests SET {change}")  # noqa: S608 - trechos fixos acima
+    contradictions: dict[LiteralString, str] = {
+        "UPDATE refund_requests SET state = 'closed'": "refund_requests_closed_check",
+        "UPDATE refund_requests SET state = 'queued'": "refund_requests_queue_check",
+        "UPDATE refund_requests SET state = 'done'": "refund_requests_state_check",
+        "UPDATE refund_requests SET reason = 'x'": "refund_requests_reason_check",
+        "UPDATE refund_requests SET attempts = -1": "refund_requests_attempts_check",
+    }
+    for change, constraint in contradictions.items():
+        with pytest.raises(CheckViolation) as refused:
+            _ = query(database_url, change)
+        assert refused.value.diag.constraint_name == constraint
 
 
 # --- Montado como em produção -------------------------------------------------------------------------------------
 
 
-async def test_a_card_refund_in_production(tmp_path: Path) -> None:
-    async with running_production(tmp_path) as shop:
+async def test_a_card_refund_in_production(database_url: SecretStr) -> None:
+    async with running_production(database_url) as shop:
         placed = await shop.order(payment=card_payment(), immortal_tier=ImmortalTier.COMMON.value)
         order_id = order_id_of(placed)
         _ = await shop.webhook("PAYMENT_CONFIRMED", order_id)
@@ -554,8 +563,8 @@ async def test_a_card_refund_in_production(tmp_path: Path) -> None:
         assert len(shop.network.sent("refund")) == 1
 
 
-async def test_a_refused_card_refund_in_production(tmp_path: Path) -> None:
-    async with running_production(tmp_path) as shop:
+async def test_a_refused_card_refund_in_production(database_url: SecretStr) -> None:
+    async with running_production(database_url) as shop:
         order_id = order_id_of(await shop.order(payment=card_payment()))
         _ = await shop.webhook("PAYMENT_CONFIRMED", order_id)
         shop.network.answers["search"] = reply(200, {"data": [{"id": "pay_1", "status": "CONFIRMED"}]})
@@ -565,8 +574,8 @@ async def test_a_refused_card_refund_in_production(tmp_path: Path) -> None:
         assert "O estorno precisa de vocês: R$ 321,00" in subjects
 
 
-async def test_requests_have_a_strict_limit_per_ip(tmp_path: Path) -> None:
-    async with running_production(tmp_path, rate_limit_refunds=2) as shop:
+async def test_requests_have_a_strict_limit_per_ip(database_url: SecretStr) -> None:
+    async with running_production(database_url, rate_limit_refunds=2) as shop:
         codes = [(await shop.client.post(URL, json=_body(uuid7()))).status_code for _ in range(3)]
         assert codes == [404, 404, 429]
         # O limite de um não gasta o do outro.

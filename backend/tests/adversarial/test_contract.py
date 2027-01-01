@@ -20,7 +20,10 @@ from tests.live_server import live_server
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterable, Mapping
 
+    from fastapi import FastAPI
     from hypothesis.strategies import SearchStrategy
+
+    from tests.postgres import PostgresServer
 
 WEBHOOK_TOKEN: Final = "token-do-contrato-com-mais-de-32-caracteres"
 PLACE_ORDER: Final = "POST /api/orders"
@@ -89,17 +92,24 @@ class Contract(Protocol):
     def get_all_operations(self) -> Iterable[Loaded]: ...
 
 
-@pytest.fixture(scope="module")
-def operations(tmp_path_factory: pytest.TempPathFactory) -> Generator[dict[str, Operation]]:
+def _app(database_url: SecretStr) -> FastAPI:
     settings = Settings(
-        database_path=tmp_path_factory.mktemp("contrato") / "nossafase.db",
+        database_url=database_url,
+        # Pool fixo: abrir conexão nova na thread do servidor chama random() e dispara o aviso do Hypothesis.
+        db_pool_min_size=4,
+        db_pool_max_size=4,
         asaas_webhook_token=SecretStr(WEBHOOK_TOKEN),
         rate_limit_orders=10**6,
         rate_limit_refunds=10**6,
         rate_limit_requests=10**6,
         sse_max_seconds=0.05,
     )
-    with live_server(create_app(build_services(settings))) as (host, port):
+    return create_app(build_services(settings))
+
+
+@pytest.fixture(scope="module")
+def operations(postgres: PostgresServer) -> Generator[dict[str, Operation]]:
+    with postgres.new_database() as database_url, live_server(_app(database_url)) as (host, port):
         schema = schemathesis.openapi.from_url(f"http://{host}:{port}/api/openapi.json")
         # As credenciais vão por fora: aqui se ataca o que vem depois delas, e o login de desenvolvimento aceita todos.
         # Os tokens falsos ficam em test_admin_tokens. O que cada rota aceita é conferido em test_valid_requests.

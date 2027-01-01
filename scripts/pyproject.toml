@@ -3,7 +3,7 @@
 [project]
 name = "nossafase-scripts"
 version = "1.0.0"
-description = "Prévia do WhatsApp, backup e expurgo de dados do Nossa Fase"
+description = "Prévia do WhatsApp e expurgo de dados pessoais do Nossa Fase"
 requires-python = ">=3.13"
 dependencies = ["pillow==13.0.0"]
 
@@ -11,6 +11,7 @@ dependencies = ["pillow==13.0.0"]
 dev = [
     "basedpyright==1.40.2",
     "numpy==2.5.5", # só para os tipos do Pillow, que referenciam numpy
+    "psycopg[binary]==3.3.11", # a mesma versão de backend/uv.lock, com que o lgpd_purge.py roda no servidor
     "pytest==9.2.0",
     "ruff==0.17.8",
 ]

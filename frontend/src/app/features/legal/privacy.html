@@ -175,9 +175,9 @@
     <h3>Fora do banco de dados do site</h3>
     <ul>
       <li>
-        <strong>Cópias de segurança:</strong> são diárias e duram {{ backupDays }} dias. Um dado
-        apagado do site pode continuar nelas até lá. Se precisarmos restaurar uma cópia, refazemos
-        as exclusões.
+        <strong>Cópias de segurança:</strong> são automáticas e duram {{ backupDays }} dias, mais
+        até 3 para a Microsoft Azure apagar os arquivos. Um dado apagado do site pode continuar
+        nelas até lá. Se precisarmos restaurar uma cópia, refazemos as exclusões.
       </li>
       <li>
         <strong>E-mails:</strong> o recibo fica com você. Os avisos que os noivos recebem são
@@ -274,8 +274,8 @@
     <h2>7. Como protegemos</h2>
     <ul>
       <li>
-        A conexão é criptografada entre o seu navegador, a Cloudflare, o nosso servidor, o Asaas e o
-        Resend.
+        A conexão é criptografada entre o seu navegador, a Cloudflare, o nosso servidor, o banco de
+        dados, o Asaas e o Resend.
       </li>
       <li>
         CPF e dados do cartão não são gravados, e um filtro remove dados pessoais dos registros do
@@ -283,8 +283,8 @@
       </li>
       <li>Só os noivos entram no painel que mostra nomes e valores, com login próprio.</li>
       <li>
-        As cópias de segurança automáticas ficam no servidor. Os noivos mantêm outra, criptografada,
-        fora dele, pelos mesmos {{ backupDays }} dias.
+        As cópias de segurança são automáticas e criptografadas e ficam na Microsoft Azure, em São
+        Paulo. Só os noivos conseguem restaurá-las.
       </li>
     </ul>
     <p>

@@ -21,11 +21,13 @@ from tests.factories import (
     pix_payload,
     two_cards_payment,
 )
+from tests.postgres import dump
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
     import httpx
+    from pydantic import SecretStr
 
 pytestmark = pytest.mark.anyio
 
@@ -358,13 +360,12 @@ async def test_streamed_body_is_counted(client: httpx.AsyncClient) -> None:
     assert '"type":"urn:nossafase:error:payload-too-large"' in response.text
 
 
-async def test_nothing_sensitive_reaches_the_database(client: httpx.AsyncClient, world: World) -> None:
+async def test_nothing_sensitive_reaches_the_database(client: httpx.AsyncClient, database_url: SecretStr) -> None:
     assert (await post_order(client, str(uuid4()), payment=card_payment())).status_code == 201
-    async with world.database.read() as connection:
-        dump = "\n".join([line async for line in connection.iterdump()])
-    assert "maria@example.com" in dump
+    tables = dump(database_url)
+    assert "maria@example.com" in tables["orders"]
     for secret in (VALID_CPF, VALID_CARD, "MARIA DA SILVA"):
-        assert secret not in dump
+        assert secret not in str(tables)
 
 
 async def test_dev_confirmation_pays_the_order(client: httpx.AsyncClient) -> None:

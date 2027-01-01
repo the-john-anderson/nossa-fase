@@ -36,9 +36,11 @@ from tests.adversarial.support import (
 )
 from tests.conftest import ADMIN_ASSERTION, World, build_world
 from tests.factories import Json, PaymentEventFactory, order_with
+from tests.postgres import dump
 
 if TYPE_CHECKING:
     import httpx
+    from pydantic import SecretStr
 
     from app.domain.models import Catalog, Charge, Order, OrderId, PaymentCapabilities, PlaceOrder
     from app.infra.db.database import Database
@@ -56,7 +58,7 @@ PURGE: Final = Path(__file__).parents[3] / "scripts" / "lgpd_purge.py"
 
 @dataclass
 class BoletoGateway(ScriptedGateway):
-    """Gateway mock com uma linha reconhecível: a do mock só tem zeros e não daria para procurar nos arquivos."""
+    """Gateway mock com uma linha reconhecível: a do mock só tem zeros e não daria para procurar no banco."""
 
     @override
     async def create_charge(self, order: Order, command: PlaceOrder, *, client_ip: str) -> Charge:
@@ -101,8 +103,8 @@ async def _view(client: httpx.AsyncClient, order_id: OrderId) -> OrderView:
     return OrderView.model_validate_json(answer.content)
 
 
-def _files_with(folder: Path, needle: str) -> list[str]:
-    return [path.name for path in sorted(folder.glob("nossafase.db*")) if needle.encode() in path.read_bytes()]
+def _tables_with(url: SecretStr, needle: str) -> list[str]:
+    return [table for table, content in dump(url).items() if needle in content]
 
 
 async def test_the_line_is_shown_only_while_the_order_waits(client: httpx.AsyncClient, world: World) -> None:
@@ -227,33 +229,33 @@ async def test_the_couple_decides_the_refund(client: httpx.AsyncClient, world: W
 
 
 async def test_the_erasure_leaves_no_trace_of_the_boleto(
-    client: httpx.AsyncClient, world: World, tmp_path: Path
+    client: httpx.AsyncClient, world: World, database_url: SecretStr
 ) -> None:
     order = await place(world, order_with(BOLETO))
-    assert _files_with(tmp_path, LINE)
+    assert _tables_with(database_url, LINE) == ["orders"]
     path = f"/api/admin/orders/{order.id}/personal-data"
     _ = assert_problem(await client.delete(path, headers=ADMIN), 409, "order-pending")
     _ = await _deliver(world, order, PaymentEventKind.EXPIRED)
     assert (await client.delete(path, headers=ADMIN)).status_code == 200
     for needle in (LINE, BARCODE, "Maria da Silva"):
-        assert _files_with(tmp_path, needle) == []
+        assert _tables_with(database_url, needle) == []
     # Uma resposta atrasada do gateway não traz o boleto nem o e-mail de volta.
     await world.orders.save_charge(order.id, world.gateway.charges[order.id])
     assert (await _stored(world, order.id)).boleto is None
     assert await _emails(world) == []
 
 
-async def test_the_purge_script_erases_an_open_boleto(world: World, tmp_path: Path) -> None:
+async def test_the_purge_script_erases_an_open_boleto(world: World, database_url: SecretStr) -> None:
     """O expurgo que encerra o site alcança também o boleto que ninguém pagou."""
     order = await place(world, order_with(BOLETO))
-    assert _files_with(tmp_path, LINE)
+    assert _tables_with(database_url, LINE) == ["orders"]
     process = await asyncio.create_subprocess_exec(
         sys.executable,
         str(PURGE),
-        "--db",
-        str(tmp_path / "nossafase.db"),
         "--force-before-deadline",
         "--include-pending",
+        # Só pelo ambiente: na linha de comando, a senha do banco apareceria no `ps`.
+        env={"NOSSAFASE_DATABASE_URL": database_url.get_secret_value()},
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
@@ -261,7 +263,7 @@ async def test_the_purge_script_erases_an_open_boleto(world: World, tmp_path: Pa
     assert process.returncode == 0, errors.decode()
     assert LINE not in output.decode()
     for needle in (LINE, BARCODE, "Maria da Silva"):
-        assert _files_with(tmp_path, needle) == []
+        assert _tables_with(database_url, needle) == []
     erased = await _stored(world, order.id)
     assert (erased.status, erased.boleto, erased.payer_name) == (OrderStatus.PENDING, None, None)
     assert erased.total == order.total

@@ -26,20 +26,20 @@ from app.domain.errors import UnauthorizedError
 from app.domain.models import Catalog, OrderId, PaymentCapabilities, PaymentEvent, PaymentMethod
 from app.infra.catalog import load_catalog
 from app.infra.config import Settings
-from app.infra.db.admin import SqliteAdminRepository
+from app.infra.db.admin import PostgresAdminRepository
 from app.infra.db.database import Database
-from app.infra.db.mural import SqliteMuralRepository
-from app.infra.db.orders import SqliteOrderRepository
-from app.infra.db.outbox import SqliteEmailOutbox
-from app.infra.db.refunds import SqliteRefundRepository
+from app.infra.db.mural import PostgresMuralRepository
+from app.infra.db.orders import PostgresOrderRepository
+from app.infra.db.outbox import PostgresEmailOutbox
+from app.infra.db.refunds import PostgresRefundRepository
 from app.infra.notifier import InProcessNotifier
 from app.infra.payments.mock import MockPaymentGateway
 from app.infra.security.rate_limit import ClientLimiter, SlidingWindowCardBrake, StreamSlots
 from tests.factories import pix_payload
+from tests.postgres import PostgresServer, running_server
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator
-    from pathlib import Path
+    from collections.abc import AsyncGenerator, Generator
 
     from fastapi import FastAPI
     from starlette.datastructures import Headers
@@ -82,12 +82,12 @@ class SignalRecorder(InProcessNotifier):
 
 @dataclass(frozen=True)
 class World:
-    """O backend montado com SQLite de verdade, gateway mock e autenticação de teste."""
+    """O backend montado com PostgreSQL de verdade, gateway mock e autenticação de teste."""
 
     app: FastAPI
     database: Database
-    orders: SqliteOrderRepository
-    outbox: SqliteEmailOutbox
+    orders: PostgresOrderRepository
+    outbox: PostgresEmailOutbox
     gateway: MockPaymentGateway
     checkout: CheckoutService
     payment_events: PaymentEventService
@@ -99,7 +99,7 @@ class World:
     rate_limits: RateLimits
     order_locks: KeyedLock[OrderId]
     admin: AdminService
-    refunds: SqliteRefundRepository
+    refunds: PostgresRefundRepository
     refund_worker: RefundWorker
     pix_auto_worker: PixAutomaticWorker
     pix_auto_signal: PixAutomaticSignal
@@ -127,9 +127,21 @@ def default_capabilities() -> PaymentCapabilities:
     )
 
 
+@pytest.fixture(scope="session")
+def postgres() -> Generator[PostgresServer]:
+    with running_server() as server:
+        yield server
+
+
 @pytest.fixture
-async def database(tmp_path: Path) -> AsyncGenerator[Database]:
-    opened = Database(tmp_path / "nossafase.db")
+def database_url(postgres: PostgresServer) -> Generator[SecretStr]:
+    with postgres.new_database() as url:
+        yield url
+
+
+@pytest.fixture
+async def database(database_url: SecretStr) -> AsyncGenerator[Database]:
+    opened = Database(database_url)
     await opened.open()
     yield opened
     await opened.close()
@@ -153,7 +165,7 @@ def build_world(
     config = Settings()
     signals = SignalRecorder()
     boleto_cap = config.boleto_emails_per_day if boleto_emails_per_day is None else boleto_emails_per_day
-    orders = SqliteOrderRepository(database, boleto_emails_per_day=boleto_cap)
+    orders = PostgresOrderRepository(database, boleto_emails_per_day=boleto_cap)
     limits = OrderLimits(
         message_max_length=config.message_max_length,
         nickname_max_length=config.nickname_max_length,
@@ -193,14 +205,14 @@ def build_world(
         refunds=ClientLimiter(limit=1_000, window_seconds=60),
     )
     admin = AdminService(
-        SqliteAdminRepository(database),
+        PostgresAdminRepository(database),
         order_locks=order_locks,
         orders=orders,
         gateway=gateway,
         notifier=signals,
         email_worker=signals,
     )
-    refunds = SqliteRefundRepository(database)
+    refunds = PostgresRefundRepository(database)
     refund_worker = RefundWorker(orders=orders, refunds=refunds, gateway=gateway, email_worker=signals)
     pix_auto_signal = PixAutomaticSignal()
     pix_auto_worker = PixAutomaticWorker(
@@ -223,7 +235,7 @@ def build_world(
         payment_events=payment_events,
         code_recovery=code_recovery,
         refunds=RefundService(orders=orders, refunds=refunds, email_worker=signals, refund_worker=signals),
-        mural=MuralService(SqliteMuralRepository(database)),
+        mural=MuralService(PostgresMuralRepository(database)),
         admin=admin,
         authenticate_admin=_authenticate,
         parse_webhook=PaymentEvent.model_validate_json,
@@ -236,7 +248,7 @@ def build_world(
         app=create_app(services),
         database=database,
         orders=orders,
-        outbox=SqliteEmailOutbox(database),
+        outbox=PostgresEmailOutbox(database),
         gateway=gateway,
         checkout=checkout,
         payment_events=payment_events,

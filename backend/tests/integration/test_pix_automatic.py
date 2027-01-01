@@ -46,8 +46,6 @@ from tests.conftest import ADMIN_ASSERTION, World, build_world
 from tests.factories import PaymentEventFactory, order_with, pix_automatic_payment
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     import httpx
 
     from app.domain.models import Catalog
@@ -276,25 +274,21 @@ async def test_idempotency_detects_changed_pix_automatic_installments(client: ht
     _ = assert_problem(changed, 409, "idempotency-conflict")
 
 
-def test_feature_flag_and_split_control_pix_automatic_availability(tmp_path: Path) -> None:
-    base: dict[str, object] = {"database_path": tmp_path / "nossafase.db"}
+def test_feature_flag_and_split_control_pix_automatic_availability() -> None:
     split = (SplitRule(wallet_id="w1", percentual_value=Decimal(10)),)
 
     # Mock liga por padrão, mas desliga se explicitamente false ou com split.
-    assert PaymentMethod.PIX_AUTOMATIC in composition.build_services(Settings.model_validate(base)).capabilities.methods
+    assert PaymentMethod.PIX_AUTOMATIC in composition.build_services(Settings()).capabilities.methods
     assert (
         PaymentMethod.PIX_AUTOMATIC
-        not in composition.build_services(
-            Settings.model_validate(base | {"pix_automatic_enabled": False})
-        ).capabilities.methods
+        not in composition.build_services(Settings(pix_automatic_enabled=False)).capabilities.methods
     )
     assert (
-        PaymentMethod.PIX_AUTOMATIC
-        not in composition.build_services(Settings.model_validate(base | {"asaas_split": split})).capabilities.methods
+        PaymentMethod.PIX_AUTOMATIC not in composition.build_services(Settings(asaas_split=split)).capabilities.methods
     )
 
     # Asaas vem desligado por padrão até ser habilitado explicitamente, e sempre desliga com split.
-    asaas_base = base | {"payment_provider": "asaas", "asaas_api_key": SecretStr("x" * 40)}
+    asaas_base: dict[str, object] = {"payment_provider": "asaas", "asaas_api_key": SecretStr("x" * 40)}
     assert (
         PaymentMethod.PIX_AUTOMATIC
         not in composition.build_services(Settings.model_validate(asaas_base)).capabilities.methods

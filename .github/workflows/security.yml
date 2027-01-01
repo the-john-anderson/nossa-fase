@@ -161,7 +161,7 @@ jobs:
         run: docker compose build
       - name: Verifica cada imagem
         run: |
-          for image in nossafase-backend nossafase-frontend nossafase-backup; do
+          for image in nossafase-backend nossafase-frontend; do
             docker run --rm -v /var/run/docker.sock:/var/run/docker.sock:ro \
               -v "${RUNNER_TEMP}/trivy:/root/.cache/trivy" "${TRIVY_IMAGE}" image \
               --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "${image}:local"

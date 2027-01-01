@@ -7,10 +7,11 @@ description = "API do Nossa Fase (John & Laila, 29/05/2027)"
 # O orjson não é usado: a 3.13.0, a mais nova, tem falhas de memória sem correção (PYSEC-2026-4403 a 4406).
 requires-python = ">=3.15,<3.16"
 dependencies = [
-    "aiosqlite>=0.22.1",
     "fastapi>=0.168.4",
     "httptools>=0.9.0",
     "httpx>=0.29.0",
+    "psycopg-pool>=3.3.4",
+    "psycopg[binary,pool]>=3.3.11",
     "pydantic>=2.14.4",
     "pydantic-core>=2.50.5",
     "pydantic-settings>=2.16.4",
@@ -154,7 +155,8 @@ forbidden_modules = [
     "starlette",
     "sqlalchemy",
     "httpx",
-    "aiosqlite",
+    "psycopg",
+    "psycopg_pool",
     "structlog",
     "pydantic_settings",
 ]
@@ -163,7 +165,16 @@ forbidden_modules = [
 name = "Casos de uso não conhecem infraestrutura nem API"
 type = "forbidden"
 source_modules = ["app.application"]
-forbidden_modules = ["app.infra", "app.api", "fastapi", "starlette", "httpx", "aiosqlite", "pydantic_settings"]
+forbidden_modules = [
+    "app.infra",
+    "app.api",
+    "fastapi",
+    "starlette",
+    "httpx",
+    "psycopg",
+    "psycopg_pool",
+    "pydantic_settings",
+]
 
 [tool.deptry]
 known_first_party = ["app", "tests"]
@@ -195,9 +206,8 @@ ignore_names = [
     "tagline",
     # Valores de enum que chegam pelo banco ou pelo ambiente.
     "TEST",
-    # Atributos lidos pela biblioteca padrão (sqlite3 e logging).
+    # Atributo lido pela biblioteca padrão (logging).
     "handlers",
-    "row_factory",
 ]
 
 [tool.slotscheck]

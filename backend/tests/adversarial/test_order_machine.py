@@ -1,12 +1,11 @@
-"""Máquina de estados contra o SQLite de verdade: qualquer ordem e repetição de eventos mantém as invariantes."""
+"""Máquina de estados contra o PostgreSQL de verdade: qualquer ordem e repetição de eventos mantém as invariantes."""
 
 import asyncio
-import tempfile
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from pathlib import Path
-from typing import TYPE_CHECKING, Final, override
+from typing import TYPE_CHECKING, ClassVar, Final, override
 from uuid import uuid4
 
 import pytest
@@ -36,9 +35,9 @@ from app.domain.models import (
 from app.domain.money import CENT
 from app.infra.catalog import load_catalog
 from app.infra.config import Settings
-from app.infra.db.admin import SqliteAdminRepository
+from app.infra.db.admin import PostgresAdminRepository
 from app.infra.db.database import Database
-from app.infra.db.mural import SqliteMuralRepository
+from app.infra.db.mural import PostgresMuralRepository
 from app.infra.payments.mock import MockPaymentGateway
 from tests.adversarial.support import place
 from tests.conftest import World, build_world, default_capabilities
@@ -54,6 +53,7 @@ if TYPE_CHECKING:
     from collections.abc import Coroutine
 
     from app.domain.models import Catalog, Order, OrderId, Payment
+    from tests.postgres import PostgresServer
 
 _LISTING_LIMIT = 100
 _GIFTS: Final = Decimal("320.00")
@@ -142,18 +142,22 @@ class Book:
 
 
 class OrderMachine(RuleBasedStateMachine):
+    """Cada exemplo tem um banco só dele, apagado no fim mesmo que o exemplo falhe."""
+
+    server: ClassVar[PostgresServer]
     placed: Bundle[OrderId] = Bundle("placed")
     events: Bundle[PaymentEvent] = Bundle("events")
 
     def __init__(self) -> None:
         super().__init__()
-        self.runner: asyncio.Runner = asyncio.Runner()
-        self.folder: tempfile.TemporaryDirectory[str] = tempfile.TemporaryDirectory()
-        self.database: Database = Database(Path(self.folder.name) / "nossafase.db")
         self.catalog: Catalog = load_catalog(Settings().catalog_path)
-        self.world: World = build_world(self.database, self.catalog, MockPaymentGateway(default_capabilities()))
-        self.mural: SqliteMuralRepository = SqliteMuralRepository(self.database)
         self.book: Book = Book()
+        with ExitStack() as opened:
+            self.runner: asyncio.Runner = opened.enter_context(asyncio.Runner())
+            self.database: Database = Database(opened.enter_context(self.server.new_database()))
+            self.world: World = build_world(self.database, self.catalog, MockPaymentGateway(default_capabilities()))
+            self.mural: PostgresMuralRepository = PostgresMuralRepository(self.database)
+            self.opened: ExitStack = opened.pop_all()
 
     def run[T](self, work: Coroutine[object, object, T]) -> T:
         return self.runner.run(work)
@@ -276,7 +280,7 @@ class OrderMachine(RuleBasedStateMachine):
         assert erased.anonymized_at == expected.anonymized_at
 
     @invariant()
-    def statuses_match_the_model(self) -> None:
+    def orders_match_the_model(self) -> None:
         for order_id, expected in self.book.orders.items():
             stored = self.run(self.world.orders.get(order_id))
             assert stored is not None
@@ -287,20 +291,17 @@ class OrderMachine(RuleBasedStateMachine):
             assert stored.lines == expected.order.lines
             assert stored.gateway_payment_id == expected.order.gateway_payment_id
             assert stored.cards == expected.order.cards
+            self._only_an_anonymized_order_loses_its_data(stored, expected)
 
-    @invariant()
-    def only_the_anonymized_orders_lose_their_data(self) -> None:
-        for order_id, expected in self.book.orders.items():
-            stored = self.run(self.world.orders.get(order_id))
-            assert stored is not None
-            assert stored.anonymized_at == expected.anonymized_at
-            texts = (stored.payer_name, stored.payer_email, stored.nickname, stored.message, stored.pix, stored.boleto)
-            order = expected.order
-            # O código Pix e o boleto só ficam guardados enquanto o pedido espera o pagamento.
-            codes = (order.pix, order.boleto) if stored.status is OrderStatus.PENDING else (None, None)
-            original = (order.payer_name, order.payer_email, order.nickname, order.message, *codes)
-            assert texts == (original if expected.anonymized_at is None else (None,) * len(original))
-            assert bool(self.run(self.world.orders.token_hashes(order_id))) is (expected.anonymized_at is None)
+    def _only_an_anonymized_order_loses_its_data(self, stored: Order, expected: Expected) -> None:
+        assert stored.anonymized_at == expected.anonymized_at
+        texts = (stored.payer_name, stored.payer_email, stored.nickname, stored.message, stored.pix, stored.boleto)
+        order = expected.order
+        # O código Pix e o boleto só ficam guardados enquanto o pedido espera o pagamento.
+        codes = (order.pix, order.boleto) if stored.status is OrderStatus.PENDING else (None, None)
+        original = (order.payer_name, order.payer_email, order.nickname, order.message, *codes)
+        assert texts == (original if expected.anonymized_at is None else (None,) * len(original))
+        assert bool(self.run(self.world.orders.token_hashes(order.id))) is (expected.anonymized_at is None)
 
     @invariant()
     def emails_are_queued_once_per_payment(self) -> None:
@@ -331,7 +332,7 @@ class OrderMachine(RuleBasedStateMachine):
     def totals_count_only_paid_orders(self) -> None:
         if not self.book.orders:
             return
-        summary = self.run(SqliteAdminRepository(self.database).summary())
+        summary = self.run(PostgresAdminRepository(self.database).summary())
         paid = [expected.order for expected in self.book.orders.values() if expected.status is OrderStatus.PAID]
         assert summary.paid_orders == len(paid)
         assert summary.paid_total == sum((order.total for order in paid), Decimal(0))
@@ -344,9 +345,8 @@ class OrderMachine(RuleBasedStateMachine):
 
     @override
     def teardown(self) -> None:
-        self.run(self.database.close())
-        self.runner.close()
-        self.folder.cleanup()
+        with self.opened:
+            self.run(self.database.close())
 
     def _deliver(self, event: PaymentEvent, order_id: OrderId, *, matches_card: bool = True) -> None:
         expected = self.book.orders[order_id]
@@ -362,7 +362,10 @@ class OrderMachine(RuleBasedStateMachine):
         self.book.changes += changed
 
 
-# Ligar e desligar um SQLite por exemplo custa caro, por isso há menos exemplos aqui.
+# Depois de cada passo, todos os pedidos são relidos do banco, por isso há menos exemplos aqui.
 @pytest.mark.timeout(120)
-def test_any_sequence_of_events_keeps_the_invariants() -> None:
-    run_state_machine_as_test(OrderMachine, settings=settings(max_examples=40, stateful_step_count=25))
+def test_any_sequence_of_events_keeps_the_invariants(postgres: PostgresServer) -> None:
+    class Machine(OrderMachine):
+        server = postgres
+
+    run_state_machine_as_test(Machine, settings=settings(max_examples=40, stateful_step_count=25))

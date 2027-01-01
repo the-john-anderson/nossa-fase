@@ -49,7 +49,7 @@ async def test_orders_unknown_to_the_gateway_expire(world: World, state: ChargeS
 
 
 async def test_orders_that_ended_unpaid_are_deleted_after_a_month(world: World) -> None:
-    """Sem isto, quem criasse pedidos sem pagar encheria o disco que o banco divide com 30 cópias de backup."""
+    """Sem isto, quem criasse pedidos sem pagar encheria o banco."""
     expired = await _unconfirmed(world, ChargeState.AMBIGUOUS)
     paid = await _unconfirmed(world, ChargeState.CREATED, known_to_gateway=True)
     waiting = await _unconfirmed(world, ChargeState.CREATED, known_to_gateway=True)
@@ -63,9 +63,10 @@ async def test_orders_that_ended_unpaid_are_deleted_after_a_month(world: World) 
     # Pago nunca sai por aqui, e pendente com cobrança registrada ainda pode ser pago.
     assert await world.orders.get_status(paid.id) is OrderStatus.PAID
     assert await world.orders.get_status(waiting.id) is OrderStatus.PENDING
-    async with world.database.read() as connection:
-        orphans = "SELECT order_id FROM order_lines WHERE order_id = :id UNION ALL SELECT order_id FROM order_tokens "
-        assert not await fetch_all(connection, orphans + "WHERE order_id = :id", {"id": str(expired.id)})
+    async with world.database.connection() as connection:
+        orphans = "SELECT order_id FROM order_lines UNION ALL SELECT order_id FROM order_tokens"
+        left = {row["order_id"] for row in await fetch_all(connection, orphans, {})}
+    assert left == {paid.id, waiting.id}
 
 
 async def test_the_pix_code_leaves_with_the_wait(world: World) -> None:

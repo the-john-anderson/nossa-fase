@@ -4,8 +4,6 @@ import asyncio
 import json
 import logging
 import re
-import sqlite3
-from contextlib import closing
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -55,9 +53,9 @@ from tests.factories import (
 from tests.fake_clock import FakeClock
 from tests.fake_http import FakeHttp, bank_refusal, reply
 from tests.log_state import restored_logging
+from tests.postgres import dump
 
 if TYPE_CHECKING:
-    from pathlib import Path
     from uuid import UUID
 
     from app.domain.models import Catalog, Charge, PaymentCapabilities
@@ -612,15 +610,11 @@ async def test_another_card_or_split_needs_another_key(
 
 # Códigos, assinaturas e horas são aleatórios e poderiam conter quatro dígitos quaisquer.
 _RANDOM: Final = re.compile(
-    r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{32,}|\d{4}-\d\d-\d\dT[0-9:.]+\+00:00"
+    r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{32,}|\d{4}-\d\d-\d\dT[0-9:.]+[+-]\d\d:\d\d"
 )
 
 
-def _files(folder: Path) -> list[bytes]:
-    return [path.read_bytes() for path in folder.glob("nossafase.db*")]
-
-
-async def test_the_database_never_holds_card_data(world: World, tmp_path: Path) -> None:
+async def test_the_database_never_holds_card_data(world: World, database_url: SecretStr) -> None:
     cards = ((VALID_CARD, "9786"), (SECOND_CARD, "8697"))
     body = json.dumps(pix_payload(payment=two_cards_payment())).replace("MARIA DA SILVA", "TITULAR CANARIO")
     for _, cvv in cards:
@@ -629,15 +623,15 @@ async def test_the_database_never_holds_card_data(world: World, tmp_path: Path) 
     await world.card_capture.process_due()
     assert await world.orders.get_status(order.id) is OrderStatus.PAID
 
-    raw = b"".join(_files(tmp_path))
-    with closing(sqlite3.connect(tmp_path / "nossafase.db")) as connection:
-        dump = _RANDOM.sub("", "\n".join(line for line in connection.iterdump() if line.startswith("INSERT")))
-    assert 'INSERT INTO "order_cards"' in dump
-    assert "TITULAR CANARIO" not in dump
+    tables = dump(database_url)
+    assert tables["order_cards"].count(str(order.id)) == len(cards)
+    everything = str(tables)
+    stored = _RANDOM.sub("", everything)
+    assert "TITULAR CANARIO" not in stored
     for number, cvv in cards:
-        assert number.encode() not in raw
-        assert number[-4:] not in dump
-        assert cvv not in dump
+        assert number not in everything
+        assert number[-4:] not in stored
+        assert cvv not in stored
 
 
 async def test_the_worker_only_reads_reserved_two_card_orders(world: World, gateway: TwoCardsGateway) -> None:
