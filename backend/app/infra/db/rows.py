@@ -24,6 +24,7 @@ from app.domain.models import (
     OrderId,
     OrderInstallment,
     OrderLine,
+    OrderOrigin,
     OrderStatus,
     PaymentMethod,
     PixAutoAuthStatus,
@@ -52,6 +53,8 @@ class OrderRow(_Row):
     id: UUID
     status: OrderStatus
     charge_state: ChargeState
+    origin: OrderOrigin
+    frame_name: str | None
     nickname: str | None
     message: str | None
     immortal_tier: ImmortalTier
@@ -96,6 +99,8 @@ class OrderRow(_Row):
             id=OrderId(self.id),
             status=self.status,
             charge_state=self.charge_state,
+            origin=self.origin,
+            frame_name=self.frame_name,
             nickname=self.nickname,
             message=self.message,
             immortal_tier=self.immortal_tier,

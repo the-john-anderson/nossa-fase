@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.anyio
 
 _objects: TypeAdapter[dict[str, object]] = TypeAdapter(dict[str, object])
+_paths: TypeAdapter[dict[str, dict[str, dict[str, object]]]] = TypeAdapter(dict[str, dict[str, dict[str, object]]])
 
 
 async def test_health_ready_and_catalog(client: httpx.AsyncClient, world: World) -> None:
@@ -69,8 +70,15 @@ async def test_openapi_describes_the_order_body(database: Database, catalog: Cat
         document = await client.get("/api/openapi.json")
     assert '"$ref":"#/components/schemas/PlaceOrder"' in document.text
     assert "$defs" not in document.text
-    for name in ("LineInput", "CardPayment", "HideEntry"):
+    for name in ("LineInput", "CardPayment", "HideEntry", "PlaceQuadroOrder"):
         assert f'"{name}":' in document.text
+    paths = _paths.validate_python(_objects.validate_json(document.content)["paths"])
+    key = {"name": "Idempotency-Key", "in": "header", "required": True, "schema": {"type": "string", "format": "uuid"}}
+    for path, command in (("/api/orders", "PlaceOrder"), ("/api/orders/quadro", "PlaceQuadroOrder")):
+        operation = paths[path]["post"]
+        body = {"schema": {"$ref": f"#/components/schemas/{command}"}}
+        assert operation["requestBody"] == {"required": True, "content": {"application/json": body}}
+        assert operation["parameters"] == [key]
 
 
 async def _write_half_and_fail(database: Database) -> None:

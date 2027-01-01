@@ -75,6 +75,20 @@ export const DATA_ROWS: readonly LegalRow[] = [
     ],
   },
   {
+    title: 'Nome para o quadro',
+    note: 'Só no Quadro dos Apoiadores, e só se você quiser escrever',
+    cells: [
+      [
+        'Compor o quadro físico da casa de John e Laila, e nada mais. Aparece também na página do seu pedido, no seu recibo e no aviso aos noivos.',
+        'Seu consentimento (art. 7º, I), que você pode retirar a qualquer momento.',
+        `Se você deixar em branco, o seu lugar no quadro pode levar o nome de quem pagou. ${CONTRACT}.`,
+      ],
+      [
+        'Banco de dados do site, quadro na casa dos noivos e, por e-mail, o seu recibo e o aviso aos noivos. Se uma gráfica fizer o quadro, ela recebe só os nomes. Nunca em uma página pública.',
+      ],
+    ],
+  },
+  {
     title: 'Pedido de devolução',
     note: 'Motivo, comentário e datas, só se você pedir a devolução',
     cells: [
@@ -131,12 +145,12 @@ export const SERVICE_ROWS: readonly LegalRow[] = [
     note: 'Envio de e-mails',
     cells: [
       [
-        'Envia o recibo para você, com nome, código do pedido, presentes, valores, forma e data do pagamento. Se você deixar um recado, o recibo traz também o texto e o apelido.',
+        'Envia o recibo para você, com nome, código do pedido, presentes, valores, forma e data do pagamento. Se você deixar um recado, o recibo traz também o texto e o apelido. Se escrever um nome para o quadro, traz esse nome.',
         'Se você escolher boleto, envia antes a linha digitável, o vencimento e o valor.',
         'Se o pagamento com dois cartões for desfeito, envia a você um aviso de que nada ficou cobrado, com nome, presentes, valores e forma de pagamento.',
         'Se a autorização do Pix Automático for recusada depois da primeira parcela ou cancelada no meio, envia a você um aviso confirmando que as parcelas já pagas valem e que não haverá novos débitos automáticos.',
         'Se a autorização acabar antes da última parcela ou uma parcela falhar, avisa os noivos, com o seu nome e o valor já pago.',
-        'Envia o aviso aos noivos, com o seu nome, apelido, presentes, valores e recado.',
+        'Envia o aviso aos noivos, com o seu nome, apelido, presentes, valores, recado e nome para o quadro.',
         'Se você pedir uma devolução, envia a você e aos noivos os avisos sobre ela. O dos noivos leva o motivo e o comentário.',
         'Envia também códigos temporários de entrada no painel para os noivos e para a cerimonialista.',
         'Não recebe CPF nem dados do cartão.',
@@ -219,6 +233,26 @@ export const BROWSER_ROWS: readonly LegalRow[] = [
     note: LOCAL,
     cells: [
       ['Guarda um código aleatório que impede cobrar o mesmo pedido duas vezes.'],
+      ['Até o servidor confirmar o que aconteceu com o pedido.'],
+    ],
+  },
+  {
+    title: 'nossafase.quadro.pedido',
+    note: LOCAL,
+    cells: [
+      [
+        'Guarda o código do pedido feito no Quadro dos Apoiadores, para você voltar ao pagamento depois de fechar a página. Não guarda o valor nem o nome para o quadro.',
+      ],
+      ['Até o site mostrar o resultado do pagamento.'],
+    ],
+  },
+  {
+    title: 'nossafase.quadro.tentativa',
+    note: LOCAL,
+    cells: [
+      [
+        'Guarda um código aleatório que impede cobrar duas vezes o mesmo presente do Quadro dos Apoiadores.',
+      ],
       ['Até o servidor confirmar o que aconteceu com o pedido.'],
     ],
   },

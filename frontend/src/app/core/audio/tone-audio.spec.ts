@@ -4,7 +4,7 @@ import { TestBed } from '@angular/core/testing';
 import { FakeToneHarness } from '../../testing/fake-tone-engine';
 import { Stage } from '../stage/stage';
 import { AUDIO_ENGINE_LOADER, RAW_AUDIO_CONTEXT_FACTORY } from './audio-engine';
-import { AudioPreference } from './audio-preference';
+import { AudioPreference, MUSIC_MUTED_KEY, MUTED_KEY } from './audio-preference';
 import { AudioService } from './audio-service';
 import {
   ADD_TO_BAG_NOTES,
@@ -337,6 +337,106 @@ describe('ToneAudio', () => {
     await flush();
     expect(audio.muted()).toBe(false);
     expect(harness.lastEngine().startedScenes).toEqual(['shop']);
+  });
+
+  describe('página que nasce muda', () => {
+    it('não baixa nem toca nada até o convidado ligar o som ali, e não grava a escolha', async () => {
+      setup();
+      audio.setQuiet(true);
+      audio.setScene('checkout');
+      audio.preload();
+      document.dispatchEvent(new Event('touchend'));
+      audio.play('level-up');
+      await flush();
+      expect([harness.loadCalls, harness.contexts.length, audio.unlocked()]).toEqual([0, 0, false]);
+
+      audio.toggleMute();
+      await flush();
+      const engine = harness.lastEngine();
+      expect([engine.muted, engine.startedScenes]).toEqual([false, ['checkout']]);
+      // A comemoração pedida no mudo perdeu a vez. A próxima toca.
+      expect(engine.played).toEqual([]);
+      audio.play('level-up');
+      expect(engine.played).toEqual([LEVEL_UP_NOTES]);
+      expect(localStorage).toHaveLength(0);
+    });
+
+    it('cala o som que vinha tocando e o devolve na saída, com a música do site', async () => {
+      setup();
+      audio.powerOn();
+      await flush();
+      const engine = harness.lastEngine();
+      engine.played.length = 0;
+
+      audio.setQuiet(true);
+      audio.play('click');
+      expect([engine.muted, engine.played.length]).toEqual([true, 0]);
+
+      audio.toggleMute();
+      audio.toggleMusic();
+      expect([engine.muted, engine.musicMuted]).toEqual([false, true]);
+
+      audio.setQuiet(false);
+      expect([engine.muted, engine.musicMuted]).toEqual([false, false]);
+      audio.play('click');
+      expect(engine.played).toHaveLength(1);
+    });
+
+    it('com o site no mudo, o som ligado ali se cala na saída', async () => {
+      localStorage.setItem(MUTED_KEY, '1');
+      setup();
+      TestBed.inject(AudioPreference).restore();
+      audio.setQuiet(true);
+      audio.toggleMute();
+      await flush();
+      expect(harness.lastEngine().muted).toBe(false);
+
+      audio.setQuiet(false);
+      expect([audio.muted(), harness.lastEngine().muted]).toEqual([true, true]);
+      expect([MUTED_KEY, MUSIC_MUTED_KEY].map((key) => localStorage.getItem(key))).toEqual([
+        '1',
+        null,
+      ]);
+    });
+
+    it('com o motor ainda baixando, adormece o contexto e desiste do acorde do Start', async () => {
+      setup('manual');
+      audio.powerOn();
+      audio.setQuiet(true);
+      expect(harness.lastContext().state).toBe('suspended');
+      harness.resolveLoad();
+      await flush();
+      expect(harness.engines).toHaveLength(0);
+
+      audio.toggleMute();
+      await flush();
+      expect(harness.lastContext().state).toBe('running');
+      expect(harness.lastEngine().played).toEqual([]);
+    });
+
+    it('com o motor ainda baixando, sair do mudo da página retoma o contexto e inicia a trilha', async () => {
+      setup('manual');
+      stage.gateOpen.set(false);
+      audio.setScene('phase-1');
+      audio.powerOn();
+      audio.setQuiet(true);
+      expect(harness.lastContext().state).toBe('suspended');
+
+      harness.resolveLoad();
+      await flush();
+      expect(harness.engines).toHaveLength(0);
+
+      const resumesBefore = harness.lastContext().resumeCalls;
+      audio.setQuiet(false);
+      expect(harness.lastContext().resumeCalls).toBe(resumesBefore + 1);
+      expect(harness.lastContext().state).toBe('running');
+      await flush();
+
+      expect(harness.engines).toHaveLength(1);
+      expect(harness.lastEngine().muted).toBe(false);
+      expect(harness.lastEngine().startedScenes).toEqual(['phase-1']);
+      expect(harness.lastEngine().played).toEqual([]);
+    });
   });
 
   it('mantém os efeitos ligados quando só a música está desligada', async () => {

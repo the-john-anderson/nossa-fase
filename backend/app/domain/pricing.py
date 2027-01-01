@@ -29,6 +29,8 @@ from app.domain.money import CENT, ZERO, format_money, from_cents, to_cents
 
 # Nas contas que decidem valores, um float ou um inteiro em centavos falha na hora em vez de virar outro preço.
 _STRICT: Final = ConfigDict(strict=True, hide_input_in_errors=True)
+# O piso que a página do quadro anuncia. Vale mesmo se um dia o gateway aceitar menos.
+QUADRO_MIN_AMOUNT: Final = Decimal("5.00")
 
 
 def price_lines(catalog: Catalog, lines: tuple[LineInput, ...]) -> tuple[OrderLine, ...]:
@@ -58,6 +60,13 @@ def check_total(total: Decimal, *, capabilities: PaymentCapabilities, max_total:
     if total > max_total:
         message = f"O valor máximo por pedido é R$ {_brl(max_total)}."
         raise AboveLimitError(message)
+
+
+@validate_call(config=_STRICT)
+def check_quadro_amount(amount: Decimal, *, capabilities: PaymentCapabilities, max_total: Decimal) -> None:
+    """Valor livre: tem piso próprio, e o resto é igual ao de qualquer pedido."""
+    floor = max(QUADRO_MIN_AMOUNT, capabilities.min_charge)
+    check_total(amount, capabilities=capabilities.model_copy(update={"min_charge": floor}), max_total=max_total)
 
 
 @validate_call(config=_STRICT)

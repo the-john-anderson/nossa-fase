@@ -34,6 +34,8 @@ const summaryJson = {
 const adminOrderJson = {
   id: ORDER_ID,
   status: 'paid',
+  origin: 'shop',
+  frame_name: null,
   nickname: XSS,
   payer_name: 'Maria Convidada',
   payer_email: 'maria@example.com',
@@ -89,6 +91,16 @@ const buyerJson = {
   last_order_status: 'paid',
   last_order_at: '2027-01-01T12:00:00Z',
   linked_family_id: null,
+};
+/** Presente do Quadro dos Apoiadores: um valor só, sem itens, recado nem apelido. */
+const quadroOrderJson = {
+  ...adminOrderJson,
+  origin: 'quadro',
+  frame_name: 'Tio Carlos e Tia Ana',
+  nickname: null,
+  message: null,
+  immortal_tier: 'none',
+  lines: [],
 };
 const entryJson = { ...muralEntryJson, hidden: false, order_id: ORDER_ID };
 const rsvpRoundJson = {
@@ -208,6 +220,11 @@ describe('Admin', () => {
 
   const muralUrl = '/api/admin/mural?limit=25';
   const isHidden = (): boolean => root.querySelector('[data-entry].hidden-entry') !== null;
+  /** O que a lista de contribuições mostra em uma coluna, de cima para baixo. */
+  const column = (label: string): readonly string[] =>
+    Array.from(root.querySelectorAll(`.summary [data-label="${label}"]`), (cell) =>
+      cell.textContent.trim(),
+    );
 
   beforeEach(async () => {
     HTMLDialogElement.prototype.showModal = function (): void {
@@ -253,6 +270,24 @@ describe('Admin', () => {
     expect(received).toContain('Recebido até agora');
     expect(received).toContain('R$\u00a01.123,34');
     expect(received).toContain('Pix Automático');
+  });
+
+  it('só com presentes do quadro, os totais contam e a tabela diz que é só da lojinha', async () => {
+    await flush('/api/admin/auth/me', coupleMeJson);
+    await flush('/api/admin/summary', {
+      ...summaryJson,
+      paid_total: '100.00',
+      received_total: '100.00',
+      gifts_total: '100.00',
+      immortal_total: '0.00',
+      paid_orders: 1,
+      items: [],
+    });
+    expect(root.textContent).toContain('R$\u00a0100,00');
+    expect(root.querySelector('table')).toBeNull();
+    const items = root.querySelector('[aria-labelledby="itens-titulo"]')?.textContent;
+    expect(items).toContain('Os do Quadro dos Apoiadores entram nos totais acima.');
+    expect(items).toContain('Nenhum presente da lojinha confirmado ainda.');
   });
 
   it('sem sessão, pede e-mail e código de 6 dígitos e deixa sair depois', async () => {
@@ -489,6 +524,58 @@ describe('Admin', () => {
     expect(erased?.querySelector('[data-testid="anonymize-order"]')).toBeNull();
   });
 
+  describe('Quadro dos Apoiadores nas contribuições', () => {
+    async function openOrders(...orders: readonly object[]): Promise<void> {
+      await openView('Contribuições', '/api/admin/orders?limit=25', { orders, next_before: null });
+    }
+
+    it('diz de onde veio cada presente e mostra só o nome que o convidado escreveu', async () => {
+      await openOrders(
+        quadroOrderJson,
+        { ...quadroOrderJson, id: MURAL_ID, frame_name: null },
+        { ...adminOrderJson, id: '0198c5e2-0000-7000-8000-aaaaaaaaaaaa' },
+      );
+      expect(column('Origem')).toEqual(['Quadro', 'Quadro', 'Loja']);
+      expect(column('Nome no quadro')).toEqual(['Tio Carlos e Tia Ana', '—', '—']);
+    });
+
+    it('mantém cada célula na ordem do cabeçalho, com o mesmo nome no celular', async () => {
+      await openOrders(quadroOrderJson);
+      const titles = Array.from(root.querySelectorAll('thead th'), (th) => th.textContent.trim());
+      expect(titles).toEqual([
+        'Quem',
+        'Origem',
+        'Nome no quadro',
+        'Quando',
+        'Situação',
+        'Pagamento',
+        'Total',
+        'Detalhes',
+      ]);
+      const labels = Array.from(root.querySelectorAll('tr.summary > *'), (cell) =>
+        cell.getAttribute('data-label'),
+      );
+      // No celular o cabeçalho some, mas o nome de quem deu e o botão se explicam sozinhos.
+      expect(labels).toEqual([null, ...titles.slice(1, -1), null]);
+    });
+
+    it('abre os detalhes na largura da tabela, sem uma lista de presentes vazia', async () => {
+      await openOrders(quadroOrderJson);
+      await click('Detalhes');
+      const details = root.querySelector<HTMLTableRowElement>('tr.details');
+      expect(details?.textContent).toContain('maria@example.com');
+      expect(details?.querySelector('ul')).toBeNull();
+      expect(details?.cells).toHaveLength(1);
+      expect(details?.cells[0]?.colSpan).toBe(root.querySelectorAll('thead th').length);
+    });
+
+    it('mostra como texto um nome com HTML', async () => {
+      await openOrders({ ...quadroOrderJson, frame_name: XSS });
+      expect(column('Nome no quadro')).toEqual([XSS]);
+      expect(root.querySelector('img[src="x"]')).toBeNull();
+    });
+  });
+
   describe('apagar os dados pessoais de um pedido', () => {
     const eraseUrl = `/api/admin/orders/${ORDER_ID}/personal-data`;
 
@@ -532,6 +619,18 @@ describe('Admin', () => {
       expect(root.textContent).toContain('maria@example.com');
     });
 
+    it('avisa que o nome no quadro some do site, mas não da lista que vocês já tiraram', async () => {
+      await openOrder(quadroOrderJson);
+      await click('Apagar dados pessoais');
+      const listUnder = (title: string): string | undefined =>
+        Array.from(root.querySelectorAll('dialog h3')).find((h3) => h3.textContent === title)
+          ?.nextElementSibling?.textContent;
+      expect(listUnder('Será apagado do site')).toContain('Nome no quadro');
+      expect(listUnder('Este botão não alcança')).toContain(
+        'A lista de nomes para o quadro, se vocês já a tiraram do site: apaguem o nome dela',
+      );
+    });
+
     it('só muda a tela quando o servidor confirma, anuncia e mantém o foco no pedido', async () => {
       await openOrder();
       root.querySelector<HTMLElement>('[data-testid="anonymize-order"]')?.focus();
@@ -553,6 +652,23 @@ describe('Admin', () => {
         /^Dados pessoais apagados do pedido [\da-f]{12}\.$/,
       );
       expect(document.activeElement).toBe(root.querySelector('.toggle button'));
+    });
+
+    it('no presente do quadro, apaga também o nome e diz que ele não volta', async () => {
+      await openOrder(quadroOrderJson);
+      expect(column('Nome no quadro')).toEqual(['Tio Carlos e Tia Ana']);
+      await confirmErasure();
+      await flush(eraseUrl, { ...erasedOrderJson, origin: 'quadro', lines: [] });
+
+      expect(root.textContent).not.toContain('Tio Carlos e Tia Ana');
+      // Sem apelido, o diálogo diz o nome de quem pagou: fechado, ele também precisa esquecer.
+      expect(root.textContent).not.toContain('Maria Convidada');
+      expect(column('Nome no quadro')).toEqual(['—']);
+      expect(column('Origem')).toEqual(['Quadro']);
+      const notice = root.querySelector('[data-testid="anonymized-at"]')?.textContent;
+      expect(notice?.replace(/\s+/g, ' ')).toContain(
+        'Nome, e-mail, apelido, recado e nome no quadro não podem ser recuperados.',
+      );
     });
 
     it('explica que um pedido à espera de pagamento ainda não pode ser apagado', async () => {

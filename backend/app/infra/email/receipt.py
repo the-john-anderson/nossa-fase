@@ -1,5 +1,8 @@
 """O recibo do convidado, em clima de festa. Os outros e-mails usam a forma sóbria de `layout`.
 
+São dois, com a mesma forma: o da lojinha, com os presentes e o recado, e o do Quadro dos Apoiadores, com o nome que
+vai para a parede no lugar deles.
+
 Nada vem de fora: a cena do cabeçalho é feita de células coloridas, e continua lá quando o leitor bloqueia imagens. O
 que o Outlook do Windows exige à parte (largura fixa e botão em VML) fica em comentários que só ele lê.
 """
@@ -38,6 +41,13 @@ class Plan(NamedTuple):
     note: str | None
 
 
+class Frame(NamedTuple):
+    """O lugar do convidado no quadro físico da casa."""
+
+    # Nada de nome quando ele ficou em branco ou traz um endereço de site. O nome do pagador nunca entra no lugar.
+    name: str | None
+
+
 class Receipt(NamedTuple):
     subject: str
     # Nada de nome quando ele traz um endereço de site.
@@ -49,6 +59,8 @@ class Receipt(NamedTuple):
     contact: Contact
     plan: Plan | None = None
     message: Message | None = None
+    # Só no recibo do Quadro dos Apoiadores.
+    frame: Frame | None = None
 
 
 class _Link(NamedTuple):
@@ -56,21 +68,29 @@ class _Link(NamedTuple):
     url: str
 
 
-_TITLE: Final = "Fase concluída!"
-_TAGLINE: Final = "O seu presente chegou até nós, e a festa já começou por aqui."
-_THANKS: Final = (
-    "O pagamento foi confirmado e nós estamos comemorando. Você acaba de ajudar a construir a próxima fase da nossa "
-    "história, e ela fica muito mais divertida com você no time."
-)
+class _Wording(NamedTuple):
+    """O que muda de um recibo para o outro."""
+
+    title: str
+    tagline: str
+    thanks_title: str
+    thanks: str
+    legal: str
+    # Uma letra por bloco, 50 por linha: cada bloco ocupa 2% da largura.
+    scene: tuple[str, ...]
+
+
 _RECEIPT_TITLE: Final = "Seu comprovante"
 _TOTAL: Final = "Total do seu presente"
 _MESSAGE_TITLE: Final = "Seu recado já está no mural"
 _WALL: Final = "Ver o mural de recados"
+_FRAME_TITLE: Final = "Seu lugar no quadro"
+_FRAME_NAMED: Final = "Este é o texto exato que reservamos para o quadro da nossa casa:"
+_FRAME_BLANK: Final = "Pode comemorar: seu nome já está garantido no quadro da nossa casa."
+_MY_FRAME: Final = "Ver o meu quadro"
+# A credencial do pedido fica só no navegador que pagou: este e-mail vai para um endereço que ninguém conferiu.
+_MY_FRAME_NOTE: Final = "O quadro abre no mesmo navegador em que você fez o presente, por até 7 dias."
 _QUESTIONS: Final = "Ficou com alguma dúvida? Fale com a gente:"
-_LEGAL: Final = (
-    f"Este comprovante confirma uma contribuição simbólica em dinheiro para {COUPLE}. Os presentes da lista são "
-    "ilustrativos: não há venda nem entrega de produtos. Este comprovante não é documento fiscal."
-)
 
 _NIGHT: Final = "#1c1838"
 _PURPLE: Final = "#5c2f86"
@@ -100,8 +120,7 @@ _PIXELS: Final = {
     "K": "#ff93b4",
     "B": "#7fb2ff",
 }
-# Uma letra por bloco, 50 por linha: cada bloco ocupa 2% da largura.
-_SCENE: Final = (
+_GIFT_SCENE: Final = (
     "..............G...................Y...............",
     ".......Y..............HH..HH..............B.......",
     ".....K...K...........HWHHHHHH...........G...G.....",
@@ -118,6 +137,52 @@ _SCENE: Final = (
     ".....WWDWW.........PPPPPYYPPPPP.........WWDWW.....",
     ".....WWDWW.........PPPPPYYPPPPP.........WWDWW.....",
 )
+# O quadro na parede: a moldura de madeira, os nomes e, no meio, o coração.
+_FRAME_SCENE: Final = (
+    ".......G..................................Y.......",
+    "...Y......DDDDDDDDDDDDDDDDDDDDDDDDDDDDDD......K...",
+    "..........DDDDDDDDDDDDDDDDDDDDDDDDDDDDDD..........",
+    "....K.....DDWWWWWWWWWWWWWWWWWWWWWWWWWWDD.....B....",
+    "..K.W.K...DDWSSSWGGGGWWHHWWHHWWRRRWSSWDD...B.W.B..",
+    "....K.....DDWWWWWWWWWWHWHHHHHHWWWWWWWWDD.....B....",
+    "..........DDWPPPPWKKWWHHHHHHHHWWGGGGWWDD..........",
+    ".......B..DDWWWWWWWWWWWHHHHHHWWWWWWWWWDD..Y.......",
+    "..........DDWGGWRRRRWWWWHHHHWWWWKKKKWWDD..........",
+    "...G......DDWWWWWWWWWWWWWHHWWWWWWWWWWWDD......R...",
+    "..........DDWKKKWSSSWPPPWWRRRRWGGWSSSWDD..........",
+    "......R...DDWWWWWWWWWWWWWWWWWWWWWWWWWWDD....G.....",
+    "..........DDDDDDDDDDDDDDDDDDDDDDDDDDDDDD..........",
+    "....Y.....DDDDDDDDDDDDDDDDDDDDDDDDDDDDDD.....K....",
+    "..................................................",
+)
+_SHOP: Final = _Wording(
+    title="Fase concluída!",
+    tagline="O seu presente chegou até nós, e a festa já começou por aqui.",
+    thanks_title="Obrigado",
+    thanks=(
+        "O pagamento foi confirmado e nós estamos comemorando. Você acaba de ajudar a construir a próxima fase da "
+        "nossa história, e ela fica muito mais divertida com você no time."
+    ),
+    legal=(
+        f"Este comprovante confirma uma contribuição simbólica em dinheiro para {COUPLE}. Os presentes da lista são "
+        "ilustrativos: não há venda nem entrega de produtos. Este comprovante não é documento fiscal."
+    ),
+    scene=_GIFT_SCENE,
+)
+_QUADRO: Final = _Wording(
+    title="Você está no quadro!",
+    tagline="O seu presente chegou até nós, e o seu lugar na nossa parede está guardado.",
+    thanks_title="Obrigado por celebrar este dia com a gente",
+    thanks=(
+        "Ter você na nossa festa já era um presente, e você ainda deu outro. O pagamento foi confirmado, e ele já faz "
+        "parte da história da nossa casa."
+    ),
+    legal=(
+        f"Este comprovante confirma uma contribuição simbólica em dinheiro para {COUPLE}: não há venda nem entrega de "
+        "produtos, e o quadro fica na casa dos dois. Este comprovante não é documento fiscal."
+    ),
+    scene=_FRAME_SCENE,
+)
 
 _STYLE: Final = (
     "body{margin:0;padding:0;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%}"
@@ -133,10 +198,11 @@ _LINK: Final = f"color:{_LIGHT};text-decoration:underline"
 
 
 def to_text(receipt: Receipt) -> str:
+    wording = _wording(receipt)
     blocks: list[tuple[str, ...]] = [
         (f"{BRAND.upper()} | {COUPLE}",),
-        (_TITLE.upper(), _TAGLINE),
-        (_thanks_title(receipt), _THANKS),
+        (wording.title.upper(), wording.tagline),
+        (_thanks_title(receipt), wording.thanks),
         (_RECEIPT_TITLE.upper(), *_lines(receipt.details)),
         _lines(receipt.items),
     ]
@@ -145,12 +211,18 @@ def to_text(receipt: Receipt) -> str:
     blocks.append(_lines(((_TOTAL, receipt.total),)))
     if receipt.message is not None:
         blocks.append((_MESSAGE_TITLE.upper(), receipt.message.text, _signed(receipt.message)))
+    if receipt.frame is not None:
+        blocks.append((_FRAME_TITLE.upper(), *_frame_lines(receipt.frame)))
     channels = _channels(receipt.contact)
     if channels:
         blocks.append((_QUESTIONS, *(channel.label for channel in channels)))
-    wall = _wall(receipt.contact)
-    links = (*(() if wall is None else (wall,)), *_site_links(receipt))
-    blocks += [_lines(links), (_LEGAL,), (COUPLE, WEDDING_DAY)]
+    main_link, note = _main_link(receipt), _main_link_note(receipt)
+    links = (
+        *(() if main_link is None else _lines((main_link,))),
+        *(() if note is None else (note,)),
+        *_lines(_site_links(receipt)),
+    )
+    blocks += [links, (wording.legal,), (COUPLE, WEDDING_DAY)]
     return "\n\n".join("\n".join(block) for block in blocks if block)
 
 
@@ -170,11 +242,15 @@ def to_html(receipt: Receipt) -> str:
         '<!--[if mso]><table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0" '
         'border="0"><tr><td width="600"><![endif]-->'
         f'{TABLE} bgcolor="#ffffff" style="width:100%;max-width:600px;margin:0 auto;background-color:#ffffff">'
-        f"{_HEADER}{_thanks(receipt)}{_card(receipt)}{_message(receipt.message)}"
-        f"{_button(_wall(receipt.contact))}{_footer(receipt)}"
+        f"{_header(_wording(receipt))}{_thanks(receipt)}{_card(receipt)}{_message(receipt.message)}"
+        f"{_frame(receipt.frame)}{_button(_main_link(receipt), _main_link_note(receipt))}{_footer(receipt)}"
         "</table><!--[if mso]></td></tr></table><![endif]-->"
         "</td></tr></table></div></body></html>"
     )
+
+
+def _wording(receipt: Receipt) -> _Wording:
+    return _SHOP if receipt.frame is None else _QUADRO
 
 
 def _lines(rows: tuple[Row | _Link, ...]) -> tuple[str, ...]:
@@ -187,15 +263,29 @@ def _preview(receipt: Receipt) -> str:
 
 
 def _thanks_title(receipt: Receipt) -> str:
-    return "Obrigado!" if receipt.first_name is None else f"Obrigado, {receipt.first_name}!"
+    thanks = _wording(receipt).thanks_title
+    return f"{thanks}!" if receipt.first_name is None else f"{thanks}, {receipt.first_name}!"
 
 
 def _signed(message: Message) -> str:
     return f"Assinado por {message.signature}"
 
 
-def _wall(contact: Contact) -> _Link | None:
-    return None if contact.site_url is None else _Link(_WALL, f"{contact.site_url}/mural")
+def _frame_lines(frame: Frame) -> tuple[str, ...]:
+    return (_FRAME_BLANK,) if frame.name is None else (_FRAME_NAMED, frame.name)
+
+
+def _main_link(receipt: Receipt) -> _Link | None:
+    site = receipt.contact.site_url
+    if site is None:
+        return None
+    if receipt.frame is None:
+        return _Link(_WALL, f"{site}/mural")
+    return _Link(_MY_FRAME, f"{site}/quadro/pedido/{receipt.order_id}")
+
+
+def _main_link_note(receipt: Receipt) -> str | None:
+    return None if receipt.frame is None or receipt.contact.site_url is None else _MY_FRAME_NOTE
 
 
 def _site_links(receipt: Receipt) -> tuple[_Link, ...]:
@@ -248,16 +338,19 @@ _GRASS: Final = (
     f'<tr><td height="12" bgcolor="{_MEADOW}" style="background-color:{_MEADOW};font-size:1px;line-height:1px">'
     "&nbsp;</td></tr>"
 )
-_HEADER: Final = (
-    f"{_decoration(_pixels(_DUSK, height=8))}"
-    f'<tr><td align="center" bgcolor="{_NIGHT}" style="padding:26px 20px 22px;background-color:{_NIGHT}">'
-    f'<p style="margin:0 0 18px;{MONO};font-size:17px;line-height:24px;font-weight:bold;letter-spacing:2px;'
-    f'color:{_LIGHT}">{BRAND}</p>'
-    f'<h1 class="title" style="margin:0 0 10px;{MONO};font-size:40px;line-height:48px;font-weight:bold;'
-    f'color:#ffffff">{_TITLE}</h1>'
-    f'<p style="margin:0;{SANS};font-size:19px;line-height:28px;color:#fcf1de">{_TAGLINE}</p></td></tr>'
-    f"{_decoration(''.join(map(_scene_row, _SCENE)))}{_GRASS}"
-)
+
+
+def _header(wording: _Wording) -> str:
+    return (
+        f"{_decoration(_pixels(_DUSK, height=8))}"
+        f'<tr><td align="center" bgcolor="{_NIGHT}" style="padding:26px 20px 22px;background-color:{_NIGHT}">'
+        f'<p style="margin:0 0 18px;{MONO};font-size:17px;line-height:24px;font-weight:bold;letter-spacing:2px;'
+        f'color:{_LIGHT}">{BRAND}</p>'
+        f'<h1 class="title" style="margin:0 0 10px;{MONO};font-size:40px;line-height:48px;font-weight:bold;'
+        f'color:#ffffff">{wording.title}</h1>'
+        f'<p style="margin:0;{SANS};font-size:19px;line-height:28px;color:#fcf1de">{wording.tagline}</p></td></tr>'
+        f"{_decoration(''.join(map(_scene_row, wording.scene)))}{_GRASS}"
+    )
 
 
 def _thanks(receipt: Receipt) -> str:
@@ -265,7 +358,8 @@ def _thanks(receipt: Receipt) -> str:
         '<tr><td align="left" style="padding:32px 20px 24px">'
         f'<h2 style="margin:0 0 10px;{SANS};font-size:26px;line-height:34px;font-weight:bold;color:{_PURPLE};{_BREAK}">'
         f"{escape(_thanks_title(receipt))}</h2>"
-        f'<p style="margin:0;{SANS};font-size:17px;line-height:27px;color:#1a1a23">{_THANKS}</p></td></tr>'
+        f'<p style="margin:0;{SANS};font-size:17px;line-height:27px;color:#1a1a23">{_wording(receipt).thanks}</p>'
+        "</td></tr>"
     )
 
 
@@ -277,8 +371,7 @@ def _card(receipt: Receipt) -> str:
         f'<h2 style="margin:0;{MONO};font-size:19px;line-height:26px;font-weight:bold;color:{_LIGHT}">'
         f"{_RECEIPT_TITLE}</h2></td></tr>"
         f'<tr><td style="padding:10px 6px 6px">{_details(receipt.details)}</td></tr>'
-        f'<tr><td style="padding:0 18px 18px">{_items(receipt.items)}</td></tr>'
-        f"{_plan(receipt.plan)}"
+        f"{_items(receipt.items)}{_plan(receipt.plan)}"
         f'<tr><td align="center" bgcolor="{_PURPLE}" style="padding:20px 18px 22px;background-color:{_PURPLE};'
         'border-top:6px solid #ffc24b">'
         f'<p style="margin:0;{SANS};font-size:17px;line-height:24px;font-weight:bold;color:#ffffff">{_TOTAL}</p>'
@@ -304,6 +397,8 @@ def _details(rows: tuple[Row, ...]) -> str:
 
 def _items(rows: tuple[Row, ...]) -> str:
     """É uma tabela de dados, e o leitor de tela precisa saber: por isso não leva role="presentation"."""
+    if not rows:
+        return ""
     head = f"{SANS};font-size:14px;line-height:20px;font-weight:normal;color:#5a4a34"
     cell = f"{SANS};font-size:17px;line-height:24px;color:#1a1a23"
     lines = "".join(
@@ -313,9 +408,10 @@ def _items(rows: tuple[Row, ...]) -> str:
         for name, price in rows
     )
     return (
+        '<tr><td style="padding:0 18px 18px">'
         '<table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-top:2px dashed #b99a5e">'
         f'<tr><th scope="col" align="left" style="padding:10px 12px 8px 0;{head}">Presente</th>'
-        f'<th scope="col" align="right" style="padding:10px 0 8px;{head}">Valor</th></tr>{lines}</table>'
+        f'<th scope="col" align="right" style="padding:10px 0 8px;{head}">Valor</th></tr>{lines}</table></td></tr>'
     )
 
 
@@ -354,10 +450,36 @@ def _message(message: Message | None) -> str:
     )
 
 
-def _button(link: _Link | None) -> str:
+def _frame(frame: Frame | None) -> str:
+    """O nome dentro de uma moldura, feita com o fundo da célula: o Outlook corta as bordas em 8px."""
+    if frame is None:
+        return ""
+    ink = f"{SANS};font-size:17px;line-height:27px;color:#1a1a23"
+    content = (
+        f'<p style="margin:0;{ink}">{_FRAME_BLANK}</p>'
+        if frame.name is None
+        else f'<p style="margin:0 0 14px;{ink}">{_FRAME_NAMED}</p>'
+        f'{TABLE} bgcolor="#8a5230" style="background-color:#8a5230"><tr><td style="padding:12px">'
+        f'{TABLE} bgcolor="#fff1d6" style="background-color:#fff1d6"><tr><td align="center" style="padding:28px 14px;'
+        f'{MONO};font-size:30px;line-height:38px;font-weight:bold;color:#560f2d;{_BREAK}">{escape(frame.name)}</td>'
+        "</tr></table></td></tr></table>"
+    )
+    return (
+        '<tr><td align="left" style="padding:0 20px 28px">'
+        f'<h2 style="margin:0 0 8px;{SANS};font-size:22px;line-height:30px;font-weight:bold;color:{_PURPLE}">'
+        f"{_FRAME_TITLE}</h2>{content}</td></tr>"
+    )
+
+
+def _button(link: _Link | None, note: str | None) -> str:
     if link is None:
         return ""
     url, label = escape(link.url), escape(link.label)
+    small_print = (
+        ""
+        if note is None
+        else f'<p style="margin:12px 0 0;{SANS};font-size:14px;line-height:21px;color:#5a4a34">{note}</p>'
+    )
     return (
         '<tr><td align="center" style="padding:0 20px 36px">'
         '<!--[if mso]><v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" '
@@ -369,7 +491,7 @@ def _button(link: _Link | None) -> str:
         f'<tr><td align="center" bgcolor="{_PURPLE}" style="background:{_PURPLE};border-radius:12px">'
         f'<a href="{url}" style="display:inline-block;padding:14px 34px;border:1px solid {_PURPLE};'
         f"border-radius:12px;background-color:{_PURPLE};{SANS};font-size:18px;line-height:24px;font-weight:bold;"
-        f'color:#ffffff;text-decoration:none">{label}</a></td></tr></table><!--<![endif]--></td></tr>'
+        f'color:#ffffff;text-decoration:none">{label}</a></td></tr></table><!--<![endif]-->{small_print}</td></tr>'
     )
 
 
@@ -394,7 +516,9 @@ def _footer(receipt: Receipt) -> str:
         f"{escape(COUPLE)}</p>"
         f'<p style="margin:0 0 18px;{SANS};font-size:16px;line-height:24px;color:#fcf1de">{WEDDING_DAY}</p>'
         f"{questions}{site}"
-        f'<p style="margin:0;{SANS};font-size:14px;line-height:21px;color:#d2c8e8">{escape(_LEGAL)}</p></td></tr>'
+        f'<p style="margin:0;{SANS};font-size:14px;line-height:21px;color:#d2c8e8">'
+        f"{escape(_wording(receipt).legal)}</p>"
+        "</td></tr>"
     )
 
 

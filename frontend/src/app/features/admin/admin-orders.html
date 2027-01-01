@@ -21,6 +21,8 @@
       <thead role="rowgroup">
         <tr role="row">
           <th role="columnheader" scope="col">Quem</th>
+          <th role="columnheader" scope="col">Origem</th>
+          <th role="columnheader" scope="col">Nome no quadro</th>
           <th role="columnheader" scope="col">Quando</th>
           <th role="columnheader" scope="col">Situação</th>
           <th role="columnheader" scope="col">Pagamento</th>
@@ -39,6 +41,14 @@
               }}</span>
               <span class="soft" dir="auto">{{ who(order).detail }}</span>
             </th>
+            <td role="cell" data-label="Origem">
+              <span class="origin" [attr.data-origin]="order.origin">{{
+                originLabels[order.origin]
+              }}</span>
+            </td>
+            <td role="cell" data-label="Nome no quadro" class="frame-name">
+              <span dir="auto">{{ order.frame_name ?? '—' }}</span>
+            </td>
             <td role="cell" data-label="Quando">{{ order.created_at | fullDate: 'short' }}</td>
             <td role="cell" data-label="Situação">
               <span class="status" [attr.data-status]="order.status">{{
@@ -68,25 +78,27 @@
           </tr>
           @if (open) {
             <tr role="row" class="details" [id]="'detalhes-' + order.id">
-              <td role="cell" colspan="6">
-                <ul class="lines">
-                  @for (line of order.lines; track line.item_id) {
-                    <li>
-                      <span>{{ line.name }}</span>
-                      <span class="number"
-                        >{{ line.amount | brl }}
-                        <span class="soft">({{ percent(line.percent) }})</span></span
-                      >
-                    </li>
-                  }
-                </ul>
+              <td role="cell" colspan="8">
+                @if (order.lines.length > 0) {
+                  <ul class="lines">
+                    @for (line of order.lines; track line.item_id) {
+                      <li>
+                        <span>{{ line.name }}</span>
+                        <span class="number"
+                          >{{ line.amount | brl }}
+                          <span class="soft">({{ percent(line.percent) }})</span></span
+                        >
+                      </li>
+                    }
+                  </ul>
+                }
                 <dl>
                   @if (anonymized) {
                     <div class="wide">
                       <dt>Dados pessoais</dt>
                       <dd data-testid="anonymized-at">
                         Apagados em {{ order.anonymized_at ?? '' | fullDate: 'short' }}. Nome,
-                        e-mail, apelido e recado não podem ser recuperados.
+                        e-mail, apelido, recado e nome no quadro não podem ser recuperados.
                       </dd>
                     </div>
                   } @else {
@@ -306,6 +318,7 @@
           Nome completo, e-mail e cadastro na aba Compradores (se for o único pedido da pessoa)
         </li>
         <li>Apelido e recado, que também sai do mural</li>
+        <li>Nome no quadro</li>
         <li>Código Pix ou boleto, acesso do convidado à página do pedido e e-mails por enviar</li>
         <li>Motivo e comentário do pedido de devolução, se houver</li>
       </ul>
@@ -319,6 +332,7 @@
         <li>Os registros que o Asaas guarda por lei</li>
         <li>As cópias de segurança na Azure, que somem sozinhas em {{ backupDays }} dias</li>
         <li>Os avisos na caixa de e-mail de vocês: apaguem o deste pedido</li>
+        <li>A lista de nomes para o quadro, se vocês já a tiraram do site: apaguem o nome dela</li>
       </ul>
     </div>
   }

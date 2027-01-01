@@ -16,7 +16,7 @@ from app.domain.guests import (
     UpdateGuestFamily,
     UpdateGuestMember,
 )
-from app.domain.models import AskRefund, PlaceOrder, RequestLoginCode, UpdateBuyer, VerifyLoginCode
+from app.domain.models import AskRefund, PlaceOrder, PlaceQuadroOrder, RequestLoginCode, UpdateBuyer, VerifyLoginCode
 from app.domain.whatsapp import DispatchWhatsAppCampaign
 from app.infra.payments.asaas_schemas import AsaasWebhook
 from app.infra.whatsapp.webhook import MetaWhatsAppWebhookEnvelope
@@ -76,6 +76,7 @@ _IDEMPOTENCY_KEY: Final[list[JsonObject]] = [
 ]
 _JSON_BODIES: Final = (
     ("/api/orders", "post", PlaceOrder),
+    ("/api/orders/quadro", "post", PlaceQuadroOrder),
     ("/api/refund-requests", "post", AskRefund),
     ("/api/invite/enter", "post", InviteEnter),
     ("/api/invite/rsvp", "put", SubmitRsvp),
@@ -147,7 +148,8 @@ def complete_openapi(app: FastAPI) -> None:
             },
         }
     # Na rota ele é opcional só para que a falta dele responda 400 com o nosso erro.
-    paths["/api/orders"]["post"]["parameters"] = _IDEMPOTENCY_KEY
+    for path in ("/api/orders", "/api/orders/quadro"):
+        paths[path]["post"]["parameters"] = _IDEMPOTENCY_KEY
     _drop_default_validation_error(paths, models)
 
 

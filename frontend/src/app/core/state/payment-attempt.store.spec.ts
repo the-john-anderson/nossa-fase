@@ -1,6 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 
-import { type OrderRequest } from '../api/models';
+import { QUADRO_ATTEMPT_KEY, QuadroAttemptStore } from '../../features/quadro/quadro-session.store';
+import { type OrderRequest, type QuadroOrderRequest } from '../api/models';
 import { cents } from '../money/money';
 import { ATTEMPT_STORAGE_KEY, PaymentAttemptStore } from './payment-attempt.store';
 
@@ -216,4 +217,52 @@ describe('PaymentAttemptStore', () => {
       expect(tab.begin(request('1')).fresh).toBe(true);
     },
   );
+});
+
+describe('a loja e o quadro têm gavetas separadas', () => {
+  type Screen = 'shop' | 'quadro';
+
+  const framed: QuadroOrderRequest = {
+    amount: cents(10_000),
+    frame_name: 'Tio Carlos e Tia Ana',
+    privacy_version: '2026-12-24',
+    payer: request('52998224725').payer,
+    payment: { method: 'pix' },
+  };
+
+  function openScreens(): Record<Screen, PaymentAttemptStore | QuadroAttemptStore> {
+    return TestBed.runInInjectionContext(() => ({
+      shop: new PaymentAttemptStore(),
+      quadro: new QuadroAttemptStore(),
+    }));
+  }
+
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('o quadro também grava só a chave aleatória, e no lugar dele', () => {
+    const { key } = openScreens().quadro.begin(framed);
+    expect(localStorage.getItem(QUADRO_ATTEMPT_KEY)).toBe(JSON.stringify({ version: '1', key }));
+    expect(localStorage).toHaveLength(1);
+  });
+
+  it.each<[Screen, Screen]>([
+    ['shop', 'quadro'],
+    ['quadro', 'shop'],
+  ])('uma tentativa em aberto em %s não aparece em %s nem é encerrada por ela', (from, to) => {
+    const screens = openScreens();
+    const lost = screens[from].begin(framed);
+    screens[from].unanswered(lost);
+    // Nem com o aviso de outra aba, nem depois de recarregar a página.
+    window.dispatchEvent(new StorageEvent('storage', { key: null }));
+    expect([screens[to].unresolved(), openScreens()[to].unresolved()]).toEqual([false, false]);
+
+    // O mesmo corpo, na outra tela, é outra cobrança.
+    const other = screens[to].begin(framed);
+    expect([other.fresh, other.key === lost.key]).toEqual([true, false]);
+    screens[to].accepted(other);
+    expect(openScreens()[to].unresolved()).toBe(false);
+    expect(openScreens()[from].begin(framed).key).toBe(lost.key);
+  });
 });

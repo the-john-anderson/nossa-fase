@@ -1,6 +1,7 @@
 """Textos dos e-mails, em tom sóbrio. A forma e o escape do que vem do convidado ficam em `layout`.
 
-O recibo do convidado é a exceção: comemora, com texto e forma próprios em `receipt`.
+O recibo do convidado é a exceção: comemora, com texto e forma próprios em `receipt`. No Quadro dos Apoiadores, nenhum
+e-mail ao convidado traz o nome de quem pagou: só o que a pessoa escreveu para o quadro.
 """
 
 from datetime import timedelta
@@ -14,6 +15,7 @@ from app.domain.models import (
     ImmortalTier,
     Order,
     OrderInstallment,
+    OrderOrigin,
     OrderStatus,
     OutboxEmail,
     OutboxId,
@@ -47,6 +49,9 @@ _MODERATION: Final = "Para ocultar o recado do mural, use o painel /admin."
 _REFUND_PANEL: Final = "Os pedidos de devolução ficam no painel /admin, na aba Devoluções."
 _ANONYMIZED: Final = "Um presente foi confirmado. Os dados pessoais deste pedido já tinham sido apagados."
 _NAME_WITH_LINK: Final = "Alguém que pôs um endereço de site no lugar do nome"
+_QUADRO: Final = "Quadro dos Apoiadores"
+_NO_FRAME_NAME: Final = "Em branco. O site avisou, antes do pagamento, que vocês podem usar o nome de quem pagou."
+_FRAME_NAME_WITH_LINK: Final = "O texto parece trazer um endereço de site. Leiam no painel /admin."
 _TIER_NAMES: Final = {
     ImmortalTier.COMMON: "Recado Comum",
     ImmortalTier.GOLD: "Recado Imortal Dourado",
@@ -131,18 +136,30 @@ def _receipt(email: OutboxEmail, order: Order, contact: receipt.Contact) -> Emai
     if order.payer_name is None or order.payer_email is None or order.status is OrderStatus.REFUNDED:
         # Preso na fila até depois da devolução, ele comemoraria um presente que já voltou e um recado fora do mural.
         return None
-    content = receipt.Receipt(
-        # "Recibo" é o nome que o site usa ao mandar procurar este e-mail.
-        subject="Fase concluída! Recibo do seu presente para John & Laila",
-        first_name=_first_name(order.payer_name),
-        order_id=str(order.id),
-        details=_receipt_details(order),
-        items=_gifts(order).rows,
-        total=_brl(order.total),
-        contact=contact,
-        plan=_receipt_plan(order),
-        message=None if order.message is None else receipt.Message(order.message, _signature(order)),
-    )
+    # "Recibo" é o nome que o site usa ao mandar procurar este e-mail.
+    if order.origin is OrderOrigin.QUADRO:
+        content = receipt.Receipt(
+            subject="Obrigado pela presença e pelo presente! Recibo do quadro de John & Laila",
+            first_name=None,
+            order_id=str(order.id),
+            details=_receipt_details(order),
+            items=(),
+            total=_brl(order.total),
+            contact=contact,
+            frame=receipt.Frame(None if contains_link(order.frame_name or "") else order.frame_name),
+        )
+    else:
+        content = receipt.Receipt(
+            subject="Fase concluída! Recibo do seu presente para John & Laila",
+            first_name=_first_name(order.payer_name),
+            order_id=str(order.id),
+            details=_receipt_details(order),
+            items=_gifts(order).rows,
+            total=_brl(order.total),
+            contact=contact,
+            plan=_receipt_plan(order),
+            message=None if order.message is None else receipt.Message(order.message, _signature(order)),
+        )
     return EmailMessage(
         id=email.id,
         kind=email.kind,
@@ -218,7 +235,7 @@ def _payment_undone(email: OutboxEmail, order: Order, notes: tuple[str, ...]) ->
         label="Pagamento desfeito",
         title="O pagamento não foi concluído",
         intro=(
-            _greeting(order.payer_name),
+            _greeting(order),
             f"{undone} Nada ficou cobrado em nenhum deles.",
             "Se o valor ainda aparecer no extrato, o banco o retira em alguns dias.",
             "Para presentear, faça um novo pedido no site com outro cartão, Pix ou boleto.",
@@ -258,7 +275,7 @@ def _pix_auto_stopped(email: OutboxEmail, order: Order, notes: tuple[str, ...]) 
         tone=WAITING,
         label="Pix Automático",
         title=title,
-        intro=(_greeting(order.payer_name), lead, "O presente continua valendo com o valor já pago."),
+        intro=(_greeting(order), lead, "O presente continua valendo com o valor já pago."),
         highlights=(("Pago até agora", _brl(paid_amount)), ("Total do pedido", _brl(order.total))),
         details=_details(order),
         notes=notes,
@@ -344,14 +361,15 @@ def _digitable_line(line: str) -> str:
 
 
 def _couple_alert(email: OutboxEmail, order: Order, recipients: tuple[str, ...]) -> EmailMessage:
-    subject = f"Novo presente: {_brl(order.total)}"
+    from_quadro = order.origin is OrderOrigin.QUADRO
+    subject = f"{'Novo presente no quadro' if from_quadro else 'Novo presente'}: {_brl(order.total)}"
     if order.payer_name is None:
         intro = _ANONYMIZED
     else:
         # O nome não passa pela moderação do mural, e o recibo vai para um endereço que ninguém conferiu.
         payer = _NAME_WITH_LINK if contains_link(order.payer_name) else order.payer_name
         subject += f" de {order.nickname or payer}"
-        intro = f"{payer} enviou um presente para vocês."
+        intro = f"{payer} enviou um presente para vocês{f' pelo {_QUADRO}' if from_quadro else ''}."
     signature = f"Assinatura no mural: {_signature(order)}"
     letter = Letter(
         subject=subject,
@@ -361,16 +379,29 @@ def _couple_alert(email: OutboxEmail, order: Order, recipients: tuple[str, ...])
         title="Vocês ganharam um presente",
         intro=(intro,),
         highlights=(("Total", _brl(order.total)),),
-        items=_gifts(order),
+        items=None if from_quadro else _gifts(order),
         quote=None if order.message is None else Quote("Recado", order.message, signature),
-        details=_details(order),
+        details=_details(order, *_quadro_rows(order)),
         notes=() if order.message is None else (_MODERATION,),
     )
     return _message(email, recipients, letter)
 
 
-def _greeting(name: str) -> str:
-    return "Olá." if contains_link(name) else f"Olá, {name}."
+def _quadro_rows(order: Order) -> tuple[Row, ...]:
+    if order.origin is not OrderOrigin.QUADRO or order.payer_name is None:
+        return ()
+    if order.frame_name is None:
+        name = _NO_FRAME_NAME
+    else:
+        name = _FRAME_NAME_WITH_LINK if contains_link(order.frame_name) else order.frame_name
+    return (("Nome no quadro", name),)
+
+
+def _greeting(order: Order) -> str:
+    name = order.payer_name
+    if name is None or order.origin is OrderOrigin.QUADRO or contains_link(name):
+        return "Olá."
+    return f"Olá, {name}."
 
 
 def _refund_received(email: OutboxEmail, order: Order, notes: tuple[str, ...]) -> EmailMessage | None:
@@ -394,7 +425,7 @@ def _refund_received(email: OutboxEmail, order: Order, notes: tuple[str, ...]) -
         tone=WAITING,
         label="Devolução em andamento",
         title="Pedido de devolução recebido",
-        intro=(_greeting(order.payer_name), "Recebemos o seu pedido de devolução.", next_step),
+        intro=(_greeting(order), "Recebemos o seu pedido de devolução.", next_step),
         highlights=(("Valor pago", _brl(order.paid_amount)),),
         details=_details(order),
         notes=notes,
@@ -420,7 +451,7 @@ def _refund_done(email: OutboxEmail, order: Order, notes: tuple[str, ...]) -> Em
         tone=DONE,
         label="Devolução concluída",
         title="Valor devolvido",
-        intro=(_greeting(order.payer_name), returned, where, *removed),
+        intro=(_greeting(order), returned, where, *removed),
         highlights=(("Valor devolvido", _brl(amount)),),
         details=_details(order),
         notes=notes,

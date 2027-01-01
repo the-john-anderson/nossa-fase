@@ -49,7 +49,8 @@ th {
   font-weight: 700;
 }
 
-.status {
+.status,
+.origin {
   display: inline-block;
   padding: 0.125rem 0.625rem;
   border-radius: var(--shape-chip);
@@ -73,6 +74,11 @@ th {
 .status[data-status='refunded'] {
   background: var(--md-error-container);
   color: var(--md-on-error-container);
+}
+
+.origin[data-origin='quadro'] {
+  background: var(--md-tertiary-container);
+  color: var(--md-on-tertiary-container);
 }
 
 .lines li {
@@ -166,7 +172,7 @@ dd {
 }
 
 /* Celular: cada contribuição vira um cartão. */
-@media (width < 56rem) {
+@media (width < 64rem) {
   table,
   tbody,
   tr,
@@ -200,6 +206,7 @@ dd {
   }
 
   .summary td[data-label]::before {
+    flex-shrink: 0;
     content: attr(data-label);
     color: var(--md-on-surface-variant);
     font-weight: 400;
@@ -216,7 +223,7 @@ dd {
   }
 }
 
-@media (width >= 56rem) {
+@media (width >= 64rem) {
   th,
   .summary td {
     padding: 0.75rem 0.5rem;
@@ -226,6 +233,21 @@ dd {
   thead th {
     color: var(--md-on-surface-variant);
     font-size: var(--text-caption);
+  }
+
+  /* Só os nomes podem quebrar no meio da palavra: data, valor e botão ficam inteiros. */
+  thead th,
+  .summary td {
+    overflow-wrap: normal;
+  }
+
+  .summary .frame-name {
+    overflow-wrap: anywhere;
+  }
+
+  .total,
+  .toggle {
+    white-space: nowrap;
   }
 
   tbody {

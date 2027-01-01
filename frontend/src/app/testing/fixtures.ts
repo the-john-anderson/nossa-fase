@@ -73,6 +73,8 @@ export const catalogJson = {
 export const orderJson = {
   id: ORDER_ID,
   status: 'pending',
+  origin: 'shop',
+  frame_name: null,
   total: '370.00',
   gifts_total: '320.00',
   immortal_total: '50.00',
@@ -144,9 +146,23 @@ export const adminSummaryJson = {
   ],
 };
 
+/** O presente do Quadro dos Apoiadores: um valor só, sem itens nem recado. */
+export const quadroOrderJson = {
+  ...orderJson,
+  origin: 'quadro',
+  frame_name: 'Tio Carlos e Tia Ana',
+  total: '100.00',
+  gifts_total: '100.00',
+  immortal_total: '0.00',
+  lines: [],
+  immortal_tier: 'none',
+};
+
 export const adminOrderJson = {
   id: ORDER_ID,
   status: 'paid',
+  origin: 'shop',
+  frame_name: null,
   nickname: 'Tia do Pavê',
   payer_name: 'Maria Convidada',
   payer_email: 'maria@example.com',

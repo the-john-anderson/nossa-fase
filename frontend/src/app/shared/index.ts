@@ -1,5 +1,5 @@
 export { Motion } from './motion/motion';
-export { PixelBurst } from './motion/pixel-burst';
+export { type BurstLook, PixelBurst } from './motion/pixel-burst';
 export { PressSpring } from './motion/press-spring';
 export { SpringIn, type SpringInFrom } from './motion/spring-in';
 export { springDefault, springFast, springSlow } from './motion/springs';
@@ -15,4 +15,9 @@ export { type IconName } from './ui/icon-paths';
 export { type FrameTone, PixelFrame } from './ui/pixel-frame';
 export { Snackbar, type SnackbarOptions, SnackbarRegion, type SnackbarTone } from './ui/snackbar';
 export { Sprite } from './ui/sprite';
-export { TextField, type TextFieldInputMode, type TextFieldType } from './ui/text-field';
+export {
+  TextField,
+  type TextFieldInputMode,
+  type TextFieldSize,
+  type TextFieldType,
+} from './ui/text-field';

@@ -1,5 +1,6 @@
 """`not_charged` só aparece com certeza: um falso aqui levaria o convidado a pagar duas vezes."""
 
+import asyncio
 from typing import TYPE_CHECKING, Final
 from uuid import UUID, uuid4
 
@@ -9,9 +10,19 @@ import pytest
 from app.domain.errors import PaymentAmbiguousError, PaymentUnavailableError, StorageError
 from app.infra.db.orders import PostgresOrderRepository
 from tests.adversarial.production import running_production
-from tests.adversarial.support import ScriptedGateway, as_object, assert_problem, order_id_of, submit
+from tests.adversarial.support import (
+    QUADRO,
+    SHOP,
+    Door,
+    ScriptedGateway,
+    as_object,
+    assert_problem,
+    both_doors,
+    order_id_of,
+    submit,
+)
 from tests.conftest import World, build_world
-from tests.factories import DECLINED_CARD, PaymentEventFactory, card_payment, pix_payload
+from tests.factories import DECLINED_CARD, PaymentEventFactory, card_payment
 from tests.fake_http import Reply, errors, reply
 
 if TYPE_CHECKING:
@@ -44,13 +55,14 @@ async def buyer(shop: World) -> AsyncGenerator[httpx.AsyncClient]:
         yield client
 
 
-async def _limited(shop: World, buyer: httpx.AsyncClient, key: str) -> dict[str, object]:
+async def _limited(shop: World, buyer: httpx.AsyncClient, door: Door, key: str) -> dict[str, object]:
     """O que responde o limite de pedidos por IP, já esgotado, a mais um envio desta chave."""
     while shop.rate_limits.orders.hit(GUEST) is None:
         pass
-    return assert_problem(await submit(buyer, key=key), 429, "rate-limited")
+    return assert_problem(await door.submit(buyer, key=key), 429, "rate-limited")
 
 
+@both_doors
 @pytest.mark.parametrize(
     ("route", "answer", "certain"),
     [
@@ -65,16 +77,18 @@ async def _limited(shop: World, buyer: httpx.AsyncClient, key: str) -> dict[str,
     ],
 )
 async def test_an_unavailable_gateway_says_when_nothing_was_charged(
-    database_url: SecretStr, route: str, answer: Reply, *, certain: bool
+    database_url: SecretStr, door: Door, route: str, answer: Reply, *, certain: bool
 ) -> None:
     async with running_production(database_url) as running:
         running.network.answers[route] = answer
-        problem = assert_problem(await running.order(payment=card_payment()), 503, "payment-unavailable")
+        refused = await door.submit(running.client, payment=card_payment())
+        problem = assert_problem(refused, 503, "payment-unavailable")
         assert problem.get("not_charged") is (True if certain else None)
 
 
+@both_doors
 async def test_a_failed_lookup_of_an_uncertain_charge_promises_nothing(
-    buyer: httpx.AsyncClient, gateway: ScriptedGateway
+    buyer: httpx.AsyncClient, gateway: ScriptedGateway, door: Door
 ) -> None:
     async def time_out(_order: Order) -> None:
         raise PaymentAmbiguousError
@@ -84,31 +98,36 @@ async def test_a_failed_lookup_of_an_uncertain_charge_promises_nothing(
 
     gateway.before_charge, gateway.before_find = time_out, offline
     key = str(uuid4())
-    assert (await submit(buyer, key=key)).status_code == 201
-    assert "not_charged" not in assert_problem(await submit(buyer, key=key), 503, "payment-unavailable")
+    assert (await door.submit(buyer, key=key)).status_code == 201
+    assert "not_charged" not in assert_problem(await door.submit(buyer, key=key), 503, "payment-unavailable")
 
 
-async def test_the_order_limit_is_sure_about_a_key_nobody_used(shop: World, buyer: httpx.AsyncClient) -> None:
-    assert (await _limited(shop, buyer, str(uuid4())))["not_charged"] is True
-    without_key = await buyer.post("/api/orders", json=pix_payload())
+@both_doors
+async def test_the_order_limit_is_sure_about_a_key_nobody_used(
+    shop: World, buyer: httpx.AsyncClient, door: Door
+) -> None:
+    assert (await _limited(shop, buyer, door, str(uuid4())))["not_charged"] is True
+    without_key = await buyer.post(door.path, json=door.payload())
     assert "not_charged" not in assert_problem(without_key, 429, "rate-limited")
 
 
+@both_doors
 async def test_the_order_limit_is_sure_after_a_charge_that_never_started(
-    shop: World, buyer: httpx.AsyncClient, gateway: ScriptedGateway
+    shop: World, buyer: httpx.AsyncClient, gateway: ScriptedGateway, door: Door
 ) -> None:
     async def offline(_order: Order) -> None:
         raise PaymentUnavailableError
 
     gateway.before_charge = offline
     key = str(uuid4())
-    _ = assert_problem(await submit(buyer, key=key), 503, "payment-unavailable")
-    assert (await _limited(shop, buyer, key))["not_charged"] is True
+    _ = assert_problem(await door.submit(buyer, key=key), 503, "payment-unavailable")
+    assert (await _limited(shop, buyer, door, key))["not_charged"] is True
 
 
+@both_doors
 @pytest.mark.parametrize("failure", [None, PaymentAmbiguousError(), PaymentUnavailableError(charge_possible=True)])
 async def test_the_order_limit_promises_nothing_after_a_possible_charge(
-    shop: World, buyer: httpx.AsyncClient, gateway: ScriptedGateway, failure: Exception | None
+    shop: World, buyer: httpx.AsyncClient, gateway: ScriptedGateway, door: Door, failure: Exception | None
 ) -> None:
     async def fail(_order: Order) -> None:
         if failure is not None:
@@ -116,29 +135,43 @@ async def test_the_order_limit_promises_nothing_after_a_possible_charge(
 
     gateway.before_charge = fail
     key = str(uuid4())
-    _ = await submit(buyer, key=key)
-    assert "not_charged" not in await _limited(shop, buyer, key)
+    _ = await door.submit(buyer, key=key)
+    assert "not_charged" not in await _limited(shop, buyer, door, key)
 
 
+@pytest.mark.parametrize(("first", "then"), [(SHOP, QUADRO), (QUADRO, SHOP)], ids=["no quadro", "na lojinha"])
+async def test_a_key_charged_at_one_door_promises_nothing_at_the_other(
+    shop: World, buyer: httpx.AsyncClient, first: Door, then: Door
+) -> None:
+    key = str(uuid4())
+    assert (await first.submit(buyer, key=key)).status_code == 201
+    assert "not_charged" not in assert_problem(await then.submit(buyer, key=key), 409, "idempotency-conflict")
+    assert "not_charged" not in await _limited(shop, buyer, then, key)
+
+
+@both_doors
 async def test_the_order_limit_promises_nothing_while_the_charge_is_running(
-    shop: World, buyer: httpx.AsyncClient, gateway: ScriptedGateway
+    shop: World, buyer: httpx.AsyncClient, gateway: ScriptedGateway, door: Door
 ) -> None:
     key = str(uuid4())
     seen: list[dict[str, object]] = []
 
     async def look_from_another_tab(_order: Order) -> None:
-        seen.append(await _limited(shop, buyer, key))
+        # Se o limite não a recusasse, a outra aba esperaria a cobrança acabar, e a cobrança espera por ela.
+        async with asyncio.timeout(5):
+            seen.append(await _limited(shop, buyer, door, key))
 
     gateway.before_charge = look_from_another_tab
-    assert as_object(await submit(buyer, key=key))["status"] == "pending"
+    assert as_object(await door.submit(buyer, key=key))["status"] == "pending"
     assert ["not_charged" in problem for problem in seen] == [False]
 
 
+@both_doors
 async def test_an_outdated_acceptance_is_refused_with_certainty(
-    buyer: httpx.AsyncClient, gateway: ScriptedGateway, monkeypatch: pytest.MonkeyPatch
+    buyer: httpx.AsyncClient, gateway: ScriptedGateway, monkeypatch: pytest.MonkeyPatch, door: Door
 ) -> None:
     """Sem a certeza, a tela prenderia a chave, e o corpo com a versão nova cairia em um 409."""
-    never_sent = await submit(buyer, privacy_version="2020-01-01")
+    never_sent = await door.submit(buyer, privacy_version="2020-01-01")
     assert assert_problem(never_sent, 422, "privacy-outdated")["not_charged"] is True
     assert gateway.attempts == []
 
@@ -147,9 +180,9 @@ async def test_an_outdated_acceptance_is_refused_with_certainty(
 
     gateway.before_charge = offline
     key = str(uuid4())
-    _ = assert_problem(await submit(buyer, key=key), 503, "payment-unavailable")
+    _ = assert_problem(await door.submit(buyer, key=key), 503, "payment-unavailable")
     monkeypatch.setattr("app.application.checkout.PRIVACY_VERSION", "2099-01-01")
-    assert assert_problem(await submit(buyer, key=key), 422, "privacy-outdated")["not_charged"] is True
+    assert assert_problem(await door.submit(buyer, key=key), 422, "privacy-outdated")["not_charged"] is True
     assert len(gateway.attempts) == 1
 
 
@@ -191,12 +224,14 @@ async def test_a_new_try_of_an_uncharged_order_never_charges_the_old_price(
     assert len(gateway.attempts) == 1
 
 
+@both_doors
 @pytest.mark.parametrize("failure", [None, PaymentAmbiguousError(), PaymentUnavailableError(charge_possible=True)])
 async def test_a_possible_charge_is_shown_even_with_an_outdated_acceptance(
     buyer: httpx.AsyncClient,
     shop: World,
     gateway: ScriptedGateway,
     monkeypatch: pytest.MonkeyPatch,
+    door: Door,
     failure: Exception | None,
 ) -> None:
     """Recusar aqui levaria o convidado a recarregar, começar outro pedido e pagar duas vezes."""
@@ -207,9 +242,9 @@ async def test_a_possible_charge_is_shown_even_with_an_outdated_acceptance(
 
     gateway.before_charge = fail
     key = str(uuid4())
-    _ = await submit(buyer, key=key)
+    _ = await door.submit(buyer, key=key)
     monkeypatch.setattr("app.application.checkout.PRIVACY_VERSION", "2099-01-01")
-    repeated = await submit(buyer, key=key)
+    repeated = await door.submit(buyer, key=key)
     assert repeated.status_code == 201, repeated.text
     order = await shop.orders.get_by_key(UUID(key))
     assert order is not None
@@ -217,53 +252,58 @@ async def test_a_possible_charge_is_shown_even_with_an_outdated_acceptance(
     assert len(gateway.attempts) == 1
 
 
-async def test_a_webhook_beats_what_the_gateway_answered(shop: World, buyer: httpx.AsyncClient) -> None:
+@both_doors
+async def test_a_webhook_beats_what_the_gateway_answered(shop: World, buyer: httpx.AsyncClient, door: Door) -> None:
     key = str(uuid4())
-    refused = await submit(buyer, key=key, payment=card_payment(DECLINED_CARD))
+    refused = await door.submit(buyer, key=key, payment=card_payment(DECLINED_CARD))
     _ = assert_problem(refused, 402, "payment-declined")
     order = await shop.orders.get_by_key(UUID(key))
     assert order is not None
-    _ = await shop.payment_events.handle(PaymentEventFactory.build(order_id=order.id))
-    assert "not_charged" not in await _limited(shop, buyer, key)
+    _ = await shop.payment_events.handle(PaymentEventFactory.build(order_id=order.id, value=order.total))
+    assert "not_charged" not in await _limited(shop, buyer, door, key)
 
 
+@both_doors
 async def test_a_webhook_during_the_failure_also_wins(
-    shop: World, buyer: httpx.AsyncClient, gateway: ScriptedGateway
+    shop: World, buyer: httpx.AsyncClient, gateway: ScriptedGateway, door: Door
 ) -> None:
     async def pay_then_fail(order: Order) -> None:
-        _ = await shop.payment_events.handle(PaymentEventFactory.build(order_id=order.id))
+        _ = await shop.payment_events.handle(PaymentEventFactory.build(order_id=order.id, value=order.total))
         raise PaymentUnavailableError
 
     gateway.before_charge = pay_then_fail
-    assert "not_charged" not in assert_problem(await submit(buyer), 503, "payment-unavailable")
+    assert "not_charged" not in assert_problem(await door.submit(buyer), 503, "payment-unavailable")
 
 
+@both_doors
 async def test_an_unreadable_database_promises_nothing(
-    shop: World, buyer: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+    shop: World, buyer: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch, door: Door
 ) -> None:
     async def broken(_self: PostgresOrderRepository, _key: UUID) -> Order | None:
         raise StorageError
 
     monkeypatch.setattr(PostgresOrderRepository, "get_by_key", broken)
-    assert "not_charged" not in await _limited(shop, buyer, str(uuid4()))
+    assert "not_charged" not in await _limited(shop, buyer, door, str(uuid4()))
 
 
-async def test_the_general_limit_promises_nothing(shop: World, buyer: httpx.AsyncClient) -> None:
+@both_doors
+async def test_the_general_limit_promises_nothing(shop: World, buyer: httpx.AsyncClient, door: Door) -> None:
     while shop.rate_limits.requests.hit(GUEST) is None:
         pass
-    assert "not_charged" not in assert_problem(await submit(buyer), 429, "rate-limited")
+    assert "not_charged" not in assert_problem(await door.submit(buyer), 429, "rate-limited")
 
 
+@both_doors
 async def test_the_key_of_a_charge_that_never_started_still_refuses_another_body(
-    buyer: httpx.AsyncClient, gateway: ScriptedGateway
+    buyer: httpx.AsyncClient, gateway: ScriptedGateway, door: Door
 ) -> None:
     async def offline(_order: Order) -> None:
         raise PaymentUnavailableError
 
     gateway.before_charge = offline
     key = str(uuid4())
-    problem = assert_problem(await submit(buyer, key=key, payment=card_payment()), 503, "payment-unavailable")
+    problem = assert_problem(await door.submit(buyer, key=key, payment=card_payment()), 503, "payment-unavailable")
     assert problem["not_charged"] is True
     gateway.before_charge = None
-    _ = assert_problem(await submit(buyer, key=key), 409, "idempotency-conflict")
-    assert order_id_of(await submit(buyer))
+    _ = assert_problem(await door.submit(buyer, key=key), 409, "idempotency-conflict")
+    assert order_id_of(await door.submit(buyer))

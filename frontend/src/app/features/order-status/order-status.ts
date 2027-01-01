@@ -179,7 +179,10 @@ export class OrderStatus {
   private readonly router = inject(Router);
 
   private readonly watch = signal<OrderWatch | null>(null);
-  protected readonly order = computed(() => this.watch()?.order() ?? null);
+  protected readonly order = computed(() => {
+    const order = this.watch()?.order() ?? null;
+    return order?.origin === 'shop' ? order : null;
+  });
   protected readonly closed = computed(() => this.watch()?.mode() === 'closed');
   protected readonly error = computed(() => this.watch()?.error() ?? null);
   /** O pagamento caiu agora, ou o convidado ainda não tinha visto que caiu. */
@@ -259,6 +262,14 @@ export class OrderStatus {
           this.activeOrder.forget(this.id());
         }
       });
+    });
+    // Um presente do quadro tem outra tela, sem a Mochila nem o mural.
+    effect(() => {
+      if (this.watch()?.order()?.origin === 'quadro') {
+        untracked(
+          () => void this.router.navigate(['/quadro/pedido', this.id()], { replaceUrl: true }),
+        );
+      }
     });
   }
 

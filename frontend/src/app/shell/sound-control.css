@@ -1,0 +1,43 @@
+:host {
+  display: block;
+}
+
+.audio {
+  padding-inline: 0.125rem;
+}
+
+.audio button {
+  display: grid;
+  place-items: center;
+  width: var(--pm-touch);
+  height: var(--pm-touch);
+  border-radius: 9999px;
+  touch-action: manipulation;
+}
+
+.mute[aria-pressed='true'] {
+  background: var(--md-error-container);
+  color: var(--md-on-error-container);
+}
+
+.music[aria-pressed='true'] {
+  color: var(--md-primary);
+}
+
+.audio button:disabled {
+  color: var(--md-outline);
+  cursor: not-allowed;
+}
+
+@media (hover: hover) {
+  .audio button:enabled:hover {
+    background: var(--md-surface-bright);
+  }
+}
+
+/* Sem JavaScript os botões de som não teriam o que fazer. */
+@media (scripting: none) {
+  .audio {
+    display: none;
+  }
+}

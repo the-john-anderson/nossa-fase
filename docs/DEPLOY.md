@@ -476,6 +476,8 @@ Confira:
 - [ ] Um pedido por boleto mostra a linha digitável e a manda por e-mail. Confirme o recebimento pelo painel do sandbox:
       o pedido vira pago.
 - [ ] Um pedido com dois cartões de teste diferentes vira pago em cerca de um minuto, com duas cobranças no Asaas.
+- [ ] Um presente em `https://nossafase.live/quadro`, com um nome para o quadro, vira pago e manda os dois e-mails. O
+      nome aparece no recibo e no `/admin`, e nada vai para o mural.
 
 ## 7. Virar para produção
 
@@ -648,6 +650,9 @@ dados, [restaure](#restaurar) também o banco e só então suba a versão antiga
 `--restore-time`. Os pedidos feitos depois da atualização ficam para trás. Para sair do modo "detached" depois:
 `git switch main`.
 
+Cuidado ao voltar para uma versão de antes do `/quadro` com presentes do quadro já gravados: ela não conhece o nome no
+quadro, e o banco recusa o **Apagar dados pessoais** desses pedidos até a versão nova subir de novo.
+
 **Ninguém cria, muda nem apaga tabelas à mão em produção**, nem vocês, nem um agente de IA, seja pelo `banco`, pelo
 portal ou pelo Cloud Shell. O SQL vai para o Git como [migração](DATABASE.md#escrever-uma-migração), passa por revisão
 no pull request e é o próprio site que o aplica, ao subir. Assim o banco é sempre o que os testes aprovaram. A única
@@ -706,7 +711,7 @@ sudo reboot
 | `remaining connection slots are reserved` ou `too many clients` | As 35 conexões acabaram. Feche os `banco` abertos, deixe `NOSSAFASE_DB_POOL_MAX_SIZE` vazia ou abaixo de 25 e reinicie a API: `docker compose up --detach --force-recreate backend` |
 | `migração` e um número no log, e a API não sobe | O PostgreSQL recusou essa mudança e a desfez por inteiro. Volte à versão anterior (seção 9). Se o motivo for `LockNotAvailable`, algo está usando a tabela: feche os `banco` abertos, que o site tenta de novo sozinho |
 | O servidor de banco foi apagado por engano | A Azure guarda os backups dele por 5 dias, sem garantia: corra para [restaurar o servidor apagado](https://learn.microsoft.com/azure/postgresql/backup-restore/how-to-restore-deleted-server) |
-| Convidados na mesma rede veem "muitas tentativas" | Na festa, todos saem pelo mesmo IP do Wi-Fi. Aumente `NOSSAFASE_RATE_LIMIT_ORDERS` (`NOSSAFASE_RATE_LIMIT_REFUNDS`, se for na devolução, ou `NOSSAFASE_RATE_LIMIT_INVITE`, se for ao abrir o convite) no `backend` em `docker-compose.prod.yml` antes do evento |
+| Convidados na mesma rede veem "muitas tentativas" | Na festa, todos saem pelo mesmo IP do Wi-Fi. Aumente os limites antes do evento, como em [No dia da festa](#no-dia-da-festa-o-qr-code-do-quadro). Se for na devolução, a variável é `NOSSAFASE_RATE_LIMIT_REFUNDS`; se for ao abrir o convite, `NOSSAFASE_RATE_LIMIT_INVITE`; as duas ficam no mesmo arquivo |
 
 O log tem linhas longas. Para ver só o motivo de uma falha do banco:
 
@@ -724,11 +729,60 @@ com uma `$senha` criada como na seção 1:
 de convidados podem ter sido expostos, siga também o
 [plano de incidentes](LGPD_COMPLIANCE.md#7-se-houver-um-incidente-de-segurança): há prazo para avisar.
 
+### No dia da festa: o QR code do `/quadro`
+
+O QR code da festa leva todo mundo para `https://nossafase.live/quadro`, quase ao mesmo tempo. Quem está no Wi-Fi do
+salão chega ao site pelo mesmo IP, e os limites contam por IP: com os valores normais, o 11º envio em 10 minutos já
+recebe "muitas tentativas". Quem usa a internet do celular costuma chegar por outros endereços.
+
+Antes do dia, no servidor, edite o `backend` em `docker-compose.prod.yml`. As duas primeiras linhas já estão lá, vazias;
+a terceira é nova. No `.env` elas não funcionam, porque dali não chegam à API.
+
+```yaml
+      NOSSAFASE_RATE_LIMIT_ORDERS: "300"
+      NOSSAFASE_RATE_LIMIT_REQUESTS: "1200"
+      NOSSAFASE_SSE_MAX_STREAMS_PER_IP: "40"
+```
+
+Rode `docker compose up --detach` antes de os convidados chegarem: a API reinicia, e o site fica alguns segundos fora do
+ar.
+
+| Variável | Normal | Na festa | O que limita, por IP |
+| --- | --- | --- | --- |
+| `NOSSAFASE_RATE_LIMIT_ORDERS` | `10` | `300` | Envios de pagamento a cada 10 minutos, somando a lojinha e o `/quadro`. Cartão recusado também conta |
+| `NOSSAFASE_RATE_LIMIT_REQUESTS` | `240` | `1200` | Chamadas à API por minuto |
+| `NOSSAFASE_SSE_MAX_STREAMS_PER_IP` | `6` | `40` | Telas que acompanham o pagamento ao vivo, de até 200 no site inteiro. As outras consultam o pedido a cada 3 segundos |
+
+**A conta.** Assim, cerca de 100 pessoas no mesmo Wi-Fi podem esperar o pagamento ao mesmo tempo, em vez de 18: 40 ao
+vivo e 60 consultando, com 20 chamadas por minuto cada uma. E cada uma dessas 100 tem três envios a cada 10 minutos,
+para o caso de precisar tentar de novo.
+
+**O nginx não precisa mudar.** Ele aceita, por IP, 60 conexões ao mesmo tempo na API e 20 chamadas por segundo, com
+folga para uma rajada de 100 (`frontend/nginx/nginx.conf`). As 40 telas ao vivo deixam 20 conexões para os envios, e
+1.200 chamadas por minuto são as mesmas 20 por segundo. Pôr mais que isso no `backend` não adianta: quem barraria seria
+o nginx.
+
+Dois cuidados no dia:
+
+- **Cartões recusados.** O limite de envios também define quando o cartão fica "em pausa" para uma rede. Nos valores
+  normais, 10 recusas em 10 minutos param só o Wi-Fi do salão. Com `300`, ele só para em 30, que é o limite do site
+  inteiro, e aí o cartão para em todo lugar. O Pix continua.
+- **E-mails.** Cada presente pago manda o recibo e um aviso a cada endereço de `NOSSAFASE_COUPLE_EMAILS`. Confira no
+  Resend se a cota do dia aguenta a festa. Passou dela, os e-mails atrasam, e o site tenta de novo por 3 dias.
+
+**Depois da festa, volte ao normal**, porque os números maiores valem para qualquer IP, não só para o do salão:
+
+```bash
+git restore docker-compose.prod.yml    # desfaz tudo o que foi mudado nesse arquivo
+docker compose up --detach
+```
+
 ## 11. Apagar os dados e encerrar
 
 `/privacidade` promete que os dados pessoais saem do site em **25/11/2027**, 180 dias depois da festa. Nada faz isso
-sozinho: coloquem um lembrete na agenda dos dois. O `scripts/lgpd_purge.py` apaga nome, e-mail, telefone, apelido,
-recado e o resto do que identifica alguém, e deixa presentes, valores e datas. Com o site no ar, no servidor:
+sozinho: coloquem um lembrete na agenda dos dois. O `scripts/lgpd_purge.py` apaga nome, e-mail, telefone, apelido, recado, nome
+no quadro e o resto do que identifica alguém, e deixa presentes, valores e datas. **Antes de rodá-lo, tirem do banco os
+[nomes do quadro](#os-nomes-do-quadro)**, porque depois não há de onde tirar. Com o site no ar, no servidor:
 
 ```bash
 cd nossa-fase
@@ -752,7 +806,8 @@ O passo 2 não tem volta. A saída só traz contagens: guardem-na como registro.
 espera de pagamento, rodem os passos 2 e 3 de novo quando eles vencerem.
 
 Falta o que o script não alcança: o servidor antigo de alguma restauração (seção 8), alguma cópia do banco que vocês
-tenham feito e os avisos de presente na caixa de e-mail de vocês. A Política promete que tudo isso também sai.
+tenham feito e os avisos de presente na caixa de e-mail de vocês. A Política promete que tudo isso também sai. A lista de
+nomes do quadro sai assim que ele ficar pronto.
 
 **Um convidado pediu antes?** Use o botão **Apagar dados pessoais** nos detalhes do pedido, no `/admin`. Com o painel
 fora do ar, o script faz o mesmo:
@@ -760,6 +815,36 @@ fora do ar, o script faz o mesmo:
 ```bash
 docker compose exec -T backend python - --order CODIGO-DO-PEDIDO < scripts/lgpd_purge.py
 ```
+
+### Os nomes do quadro
+
+O site não mostra a lista de nomes do quadro da casa: ela sai do banco, da view `v_quadro_apoiadores`, que junta os
+presentes pagos da lojinha e do `/quadro`. Rodem no computador de vocês, para não deixar uma cópia no servidor:
+
+```bash
+ssh noivos@IP_DA_MAQUINA 'bash -ic "banco psql --no-align --tuples-only"' > nomes-do-quadro.txt <<'SQL'
+SELECT CASE origin WHEN 'shop' THEN 'CONFIRMAR: ' ELSE '' END || nome_sugerido
+FROM v_quadro_apoiadores
+WHERE nome_sugerido IS NOT NULL
+ORDER BY origin = 'shop', coalesce(paid_at, created_at), order_id;
+SQL
+```
+
+**Abram o arquivo e confiram se os nomes estão lá antes de rodar o expurgo.** Ele é criado mesmo quando o comando falha,
+e vazio não serve: depois do expurgo não há segunda chance. O `bash -ic` é o que faz o atalho
+[`banco`](#abrir-o-banco) existir por `ssh`; um aviso sobre `job control` no terminal é normal.
+
+O arquivo sai com um nome por linha, na ordem dos pagamentos e sem valores. Primeiro vêm os do `/quadro`: o nome que a
+pessoa escreveu ou, se ela deixou em branco, o de quem pagou, como o site avisa antes do pagamento. Os marcados com
+`CONFIRMAR:` vieram da lojinha e são só uma sugestão: é o apelido do mural ou, sem ele, o nome de quem pagou. Perguntem à
+pessoa antes de usar.
+
+Leiam a lista inteira antes de mandar para a gráfica. O nome do quadro não passa pela moderação do mural, e quem deu
+mais de um presente aparece mais de uma vez. Presente devolvido e dados apagados não entram.
+
+> **A lista tem dados pessoais.** Mandem à gráfica só os nomes já conferidos, não deixem o arquivo em pasta
+> compartilhada e apaguem-no quando o quadro ficar pronto. As outras regras estão em
+> [`LGPD_COMPLIANCE.md`](LGPD_COMPLIANCE.md#os-nomes-do-quadro).
 
 ### Pix Automático: o site fica no ar até a última parcela
 
@@ -788,12 +873,13 @@ Para terminar mais cedo:
   que foi pago e vocês deixam de receber o resto.
 
 Se só faltam parcelas e vocês não querem mais pedidos novos, bloqueiem na Cloudflare, em **Security > Security rules**, o
-método `POST` no caminho `/api/orders`. Não desativem o túnel: é por ele que chega o aviso de cada parcela paga.
+método `POST` nos caminhos `/api/orders` e `/api/orders/quadro`. Não desativem o túnel: é por ele que chega o aviso de
+cada parcela paga.
 
 ### Desligar de vez
 
 1. Confiram, com a consulta acima, que não falta nenhuma parcela do Pix Automático.
-2. Baixem do Asaas os relatórios que o contador pedir.
+2. Baixem do Asaas os relatórios que o contador pedir e tirem do banco os [nomes do quadro](#os-nomes-do-quadro).
 3. Desativem o túnel na Cloudflare, para não entrar pedido novo, e rodem o passo 2 do expurgo com `--include-pending`,
    que inclui os pedidos ainda não pagos. Não usem essa opção com o site recebendo pedidos.
 4. Apaguem as cópias e os avisos citados acima. Se quiserem guardar o banco, façam a cópia só depois do expurgo: na

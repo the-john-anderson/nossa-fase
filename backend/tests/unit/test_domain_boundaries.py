@@ -26,6 +26,7 @@ from app.domain.moderation import clean_message, clean_nickname
 from app.domain.money import Money
 from app.domain.pricing import (
     check_payment,
+    check_quadro_amount,
     check_total,
     matches_expected_value,
     percent_of,
@@ -151,6 +152,39 @@ def test_total_limits_are_inclusive_and_explained(capabilities: PaymentCapabilit
         check_total(Decimal("4.99"), capabilities=capabilities, max_total=limit)
     with pytest.raises(AboveLimitError, match=r"^O valor máximo por pedido é R\$ 100,00\.$"):
         check_total(Decimal("100.01"), capabilities=capabilities, max_total=limit)
+
+
+@pytest.mark.parametrize(
+    ("min_charge", "refused", "floor"),
+    [
+        ("5.00", "4.99", "5.00"),
+        ("5.00", "0.00", "5.00"),
+        # O piso é o que a página anuncia, mesmo que o gateway aceite menos.
+        ("1.00", "4.99", "5.00"),
+        ("0.01", "0.00", "5.00"),
+        # Se o gateway pedir mais, vale o dele.
+        ("5.01", "5.00", "5.01"),
+        ("10.00", "9.99", "10.00"),
+    ],
+)
+def test_the_quadro_floor_is_the_higher_of_the_two(
+    capabilities: PaymentCapabilities, min_charge: str, refused: str, floor: str
+) -> None:
+    accepted = capabilities.model_copy(update={"min_charge": Decimal(min_charge)})
+    check_quadro_amount(Decimal(floor), capabilities=accepted, max_total=Decimal("100.00"))
+    with pytest.raises(BelowFloorError) as caught:
+        check_quadro_amount(Decimal(refused), capabilities=accepted, max_total=Decimal("100.00"))
+    text = f"O valor mínimo para pagar é R$ {floor.replace('.', ',')}."
+    assert (caught.value.slug, caught.value.detail) == ("below-floor", text)
+
+
+def test_the_quadro_shares_the_order_limit(capabilities: PaymentCapabilities) -> None:
+    limit = Decimal("100.00")
+    check_quadro_amount(limit, capabilities=capabilities, max_total=limit)
+    with pytest.raises(AboveLimitError) as caught:
+        check_quadro_amount(Decimal("100.01"), capabilities=capabilities, max_total=limit)
+    text = "O valor máximo por pedido é R$ 100,00."
+    assert (caught.value.slug, caught.value.detail) == ("above-limit", text)
 
 
 def test_paying_at_once_has_no_installment_rules(capabilities: PaymentCapabilities) -> None:

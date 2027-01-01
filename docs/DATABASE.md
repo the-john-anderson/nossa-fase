@@ -9,7 +9,7 @@ do código só conhece os contratos de `backend/app/domain/ports.py`.
 
 | Tabela | O que guarda |
 | --- | --- |
-| `orders` | O pedido: situação, valores, forma de pagamento, quem paga, recado e código da cobrança |
+| `orders` | O pedido: por onde entrou (`origin`: `shop` ou `quadro`), situação, valores, forma de pagamento, quem paga, recado, nome para o quadro (`frame_name`) e código da cobrança |
 | `order_lines` | Os presentes, com o nome e o preço do dia da compra |
 | `order_cards` | As duas partes de um pagamento com dois cartões. Nada do cartão, nem os últimos dígitos |
 | `order_tokens` | O hash da credencial que o cookie do convidado leva |
@@ -27,6 +27,10 @@ do código só conhece os contratos de `backend/app/domain/ports.py`.
 | `guest_families` | Famílias convidadas, lista de espera e arquivadas, prioridade, cota de vagas, `invite_code` e `qr_token` |
 | `guest_members` | Convidados e acompanhantes de cada família, status RSVP, rodada confirmada e restrição alimentar |
 | `schema_migrations` | As migrações aplicadas |
+
+A view `v_quadro_apoiadores` lista os presentes pagos, da lojinha e do `/quadro`, com os nomes e o valor. O site não a usa:
+é dela que o casal tira os nomes do quadro da casa ([`DEPLOY.md`](DEPLOY.md#os-nomes-do-quadro)). Uma view prende as
+colunas que usa: a migração que mudar o tipo de uma delas precisa apagá-la antes e recriá-la depois.
 
 As tabelas de um pedido apontam para `orders` com `ON DELETE CASCADE`: apagar o pedido leva todas junto.
 
@@ -99,7 +103,8 @@ o migrator a rodar esse arquivo fora de transação. Não crie o índice à mão
 testes aprovaram.
 
 **Coluna com dado pessoal** pede mais no mesmo PR: apagá-la em `backend/app/infra/db/admin.py` e em
-`scripts/lgpd_purge.py`, incluí-la na restrição `orders_anonymized_check` e registrá-la em
+`scripts/lgpd_purge.py`, incluí-la na restrição `orders_anonymized_check`, tirá-la das estatísticas
+(`SET STATISTICS 0`) e registrá-la em
 [`LGPD_COMPLIANCE.md`](LGPD_COMPLIANCE.md) e em `/privacidade`.
 
 ## Conferir um plano
@@ -183,9 +188,9 @@ ALTER ROLE ai_readonly SET idle_in_transaction_session_timeout = '30s';
 GRANT CONNECT ON DATABASE nossafase TO ai_readonly;
 GRANT USAGE ON SCHEMA public TO ai_readonly;
 GRANT SELECT ON order_lines, mural_entries, email_outbox, schema_migrations TO ai_readonly;
-GRANT SELECT (id, status, charge_state, method, installments, immortal_tier, gifts_cents, immortal_cents, created_at,
-    charge_attempted_at, paid_at, undoing_at, pix_expires_at, boleto_due_date, privacy_version, privacy_accepted_at,
-    anonymized_at) ON orders TO ai_readonly;
+GRANT SELECT (id, origin, status, charge_state, method, installments, immortal_tier, gifts_cents, immortal_cents,
+    created_at, charge_attempted_at, paid_at, undoing_at, pix_expires_at, boleto_due_date, privacy_version,
+    privacy_accepted_at, anonymized_at) ON orders TO ai_readonly;
 GRANT SELECT (order_id, position, amount_cents, installments, returned_at) ON order_cards TO ai_readonly;
 GRANT SELECT (order_id, status, first_cents, installment_cents, start_date, finish_date, cancellation_reason)
     ON pix_automatic_plans TO ai_readonly;
@@ -218,6 +223,7 @@ GRANT SELECT (event_id, family_id, member_id, action, device_id, occurred_at, sy
   agente precisa citar as colunas.
 - A lista é por coluna, e não por uma visão, porque uma visão criada à mão impediria uma migração de mudar a coluna que
   ela usa. Coluna e tabela novas já nascem fora do alcance.
+- Nunca libere `frame_name` nem a view `v_quadro_apoiadores`: ela traz nome e valor e passa por cima da lista de colunas.
 - Um diagnóstico precisa de outra coluna? Libere-a e retire depois, com `GRANT SELECT (coluna) ON orders TO ai_readonly`
   e `REVOKE SELECT (coluna) ON orders FROM ai_readonly`.
 - O que sobra não é anônimo. A hora do pagamento é a mesma do recado no mural público: quem cruzar as duas liga o

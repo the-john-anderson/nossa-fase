@@ -10,11 +10,12 @@ from hypothesis import strategies as st
 from pydantic import SecretStr, TypeAdapter, ValidationError
 
 from app.domain.documents import is_valid_card_number, is_valid_cpf
-from app.domain.errors import InstallmentsInvalidError
+from app.domain.errors import AboveLimitError, BelowFloorError, InstallmentsInvalidError
 from app.domain.models import CardPayment, LineInput, PaymentEvent
 from app.domain.money import Money, format_money, from_cents, to_cents
 from app.domain.pricing import (
     check_payment,
+    check_quadro_amount,
     matches_expected_value,
     percent_of,
     price_lines,
@@ -97,6 +98,32 @@ def test_no_installment_below_the_floor(capabilities: PaymentCapabilities, total
         return
     with pytest.raises(InstallmentsInvalidError):
         check_payment(amount, payment, capabilities=capabilities)
+
+
+@given(
+    value=st.integers(min_value=0, max_value=3_000) | st.integers(min_value=4_999_000, max_value=5_001_000) | cents,
+    gateway_floor=st.integers(min_value=1, max_value=2_000),
+)
+@example(value=499, gateway_floor=1)
+@example(value=500, gateway_floor=500)
+@example(value=999, gateway_floor=1_000)
+@example(value=5_000_000, gateway_floor=500)
+@example(value=5_000_001, gateway_floor=500)
+def test_the_quadro_takes_any_amount_from_its_floor_to_the_limit(
+    capabilities: PaymentCapabilities, value: int, gateway_floor: int
+) -> None:
+    """O piso de R$ 5,00 vale mesmo que o gateway aceite menos, e sobe junto se ele passar a exigir mais."""
+    gateway = capabilities.model_copy(update={"min_charge": from_cents(gateway_floor)})
+    amount, limit = from_cents(value), Decimal("50000.00")
+    floor = max(500, gateway_floor)
+    if floor <= value <= 5_000_000:
+        check_quadro_amount(amount, capabilities=gateway, max_total=limit)
+        return
+    with pytest.raises(BelowFloorError if value < floor else AboveLimitError) as refused:
+        check_quadro_amount(amount, capabilities=gateway, max_total=limit)
+    # A tela mostra este texto: ele precisa dizer o limite que valeu.
+    named = f"{floor // 100},{floor % 100:02d}" if value < floor else "50000,00"
+    assert f"R$ {named}." in refused.value.detail
 
 
 @given(total=st.integers(min_value=1000, max_value=5_000_000), count=installment_counts)

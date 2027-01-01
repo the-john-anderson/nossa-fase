@@ -33,4 +33,20 @@ describe('Footer', () => {
       'Eu amo código aberto: veja o deste site no GitHub',
     );
   });
+
+  it('convida para o Quadro dos Apoiadores, menos dentro da área do próprio quadro', () => {
+    TestBed.configureTestingModule({ providers: [provideRouter([])] });
+    const fixture = TestBed.createComponent(Footer);
+    const root = fixture.nativeElement as HTMLElement;
+    const links = (): (string | null)[] =>
+      Array.from(root.querySelectorAll('a'), (link) => link.getAttribute('href'));
+    fixture.detectChanges();
+    const invite = root.querySelector('a[href="/quadro"]');
+    expect(invite?.textContent).toBe('Quadro dos Apoiadores');
+
+    fixture.componentRef.setInput('lean', true);
+    fixture.detectChanges();
+    expect(links()).toEqual(['/privacidade', '/termos']);
+    expect(root.querySelector('.couple')?.textContent).toContain('John & Laila');
+  });
 });

@@ -12,7 +12,8 @@ export const COUPLE_FRAME = { width: 32, height: 48 } as const;
 
 export type WalkPose = 'walk-1' | 'walk-2' | 'walk-3' | 'walk-4';
 /** `hold`: de mãos dadas. Lado a lado, o braço de um encosta no do outro na borda do quadro. */
-export type JohnPose = WalkPose | 'front' | 'blink' | 'hold' | 'hold-blink' | 'kneel' | 'cheer';
+export type JohnPose =
+  WalkPose | 'front' | 'blink' | 'hold' | 'hold-blink' | 'kneel' | 'surprised' | 'cheer';
 export type LailaPose =
   WalkPose | 'front' | 'blink' | 'hold' | 'hold-blink' | 'surprised' | 'cheer';
 

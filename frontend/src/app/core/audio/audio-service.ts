@@ -51,6 +51,11 @@ export abstract class AudioService {
   /** Ligar o som também pede a trilha, para quem entrou sem passar pelo PRESS START. */
   abstract toggleMute(): void;
   abstract toggleMusic(): void;
+  /**
+   * Página que nasce muda: nem o primeiro toque nem os efeitos soam até o convidado ligar o som
+   * nela. Ao sair, a escolha do resto do site volta sozinha.
+   */
+  abstract setQuiet(quiet: boolean): void;
 
   /** Com a aba escondida, o `level-up` espera e toca quando o convidado volta. */
   abstract play(effect: SoundEffect): void;

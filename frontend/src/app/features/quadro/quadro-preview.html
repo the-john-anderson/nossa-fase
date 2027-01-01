@@ -1,0 +1,46 @@
+<div
+  class="stage"
+  aria-hidden="true"
+  data-testid="quadro-preview"
+  [attr.data-tier]="tier()?.id ?? null"
+>
+  <div class="ink pixel-corners">
+    <div class="wood pixel-corners">
+      <div class="paper">
+        <p class="crowd">{{ crowd }}</p>
+        <div class="polaroid">
+          <div class="photo">
+            @if (tier(); as current) {
+              <pm-icon class="charm" [name]="current.charms[0]" />
+              <pm-icon class="charm right" [name]="current.charms[1]" />
+            }
+            <pm-couple [pose]="pose()" />
+          </div>
+          <p class="date">{{ date }}</p>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p
+    class="giant"
+    data-testid="giant-name"
+    [class.invite]="isInvite()"
+    [style.--name-size]="fit().size"
+  >
+    <span class="ribbon">
+      @for (line of fit().lines; track $index) {
+        <span
+          class="line"
+          [style.margin-top.em]="fit().above[$index]"
+          [style.margin-bottom.em]="$last ? fit().below : 0"
+          >{{ line }}</span
+        >
+      }
+    </span>
+  </p>
+  @if (paid()) {
+    <p class="seal" data-testid="seal"><pm-icon name="check" />Confirmado</p>
+  }
+  <pm-pixel-burst />
+</div>
+<p class="sr-only">{{ description() }}</p>

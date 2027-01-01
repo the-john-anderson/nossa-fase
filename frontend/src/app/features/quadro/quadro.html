@@ -1,0 +1,107 @@
+<section class="page quadro" aria-labelledby="quadro-title">
+  <h1 id="quadro-title" tabindex="-1" class="text-display">Quadro dos Apoiadores</h1>
+
+  <div class="step" [attr.id]="paying() ? 'pagamento' : null">
+    <div role="status">
+      @if (ready() && session.orderId(); as orderId) {
+        <div class="waiting" data-testid="pending-notice">
+          <pm-icon name="alert" />
+          <p>
+            Você já possui um presente em andamento. Caso já tenha pago, não realize um novo
+            pagamento.
+          </p>
+          <a pmButton variant="tonal" [routerLink]="['/quadro/pedido', orderId]"
+            >Voltar ao pedido</a
+          >
+        </div>
+      } @else if (paidOrderId(); as orderId) {
+        <div class="waiting" data-testid="paid-notice">
+          <pm-icon name="check" />
+          <p>Pagamento confirmado. O seu lugar no quadro já está garantido.</p>
+          <a pmButton variant="tonal" [routerLink]="['/quadro/pedido', orderId]">Ver o pedido</a>
+        </div>
+      }
+    </div>
+
+    @if (!paying()) {
+      <div class="choose">
+        <app-quadro-preview [name]="session.frameName()" [tier]="tier()" />
+
+        <form class="gift" novalidate (submit)="$event.preventDefault(); goToPayment()">
+          <p class="speech" role="status" data-testid="reaction" [attr.data-tier]="tier()?.id">
+            {{
+              tier()?.reaction ??
+                'Dê um presente a partir de ' +
+                  floorText() +
+                  ' e o seu nome vai, gigante, para a parede da nossa casa.'
+            }}
+          </p>
+
+          <div>
+            <pm-text-field
+              label="Quanto você quer dar?"
+              prefix="R$"
+              placeholder="0,00"
+              inputMode="decimal"
+              size="lg"
+              data-testid="quadro-amount"
+              [value]="session.amount()"
+              [error]="amountError()"
+              (valueChange)="type($event)"
+              (touch)="commitAmount()"
+            />
+            <ul class="ways" aria-label="Formas de pagamento">
+              <li><app-pay-icon name="qr" />Pix na hora</li>
+              <li><app-pay-icon name="card" />Cartão de crédito {{ installments() }}</li>
+            </ul>
+          </div>
+
+          <pm-text-field
+            label="Nome(s) para o quadro (opcional)"
+            placeholder="Ex.: João e Maria / Família Silva"
+            hint="Usado apenas para compor o quadro físico da nossa casa."
+            strict
+            data-testid="quadro-name"
+            [maxLength]="nameMax"
+            [(value)]="session.frameName"
+          />
+
+          <div class="go">
+            <button
+              pmButton
+              type="submit"
+              size="lg"
+              data-testid="continue"
+              aria-describedby="quadro-minimo"
+              [disabled]="!canPay()"
+            >
+              Ir para o pagamento
+            </button>
+            <p id="quadro-minimo" class="note">
+              @if (canPay()) {
+                Você confere tudo antes de pagar.
+              } @else if (isTooHigh()) {
+                Para continuar, informe um valor até {{ limitText() }}.
+              } @else {
+                Para continuar, informe um valor a partir de {{ floorText() }}.
+              }
+            </p>
+          </div>
+        </form>
+      </div>
+    }
+
+    @if (opened()) {
+      <app-quadro-payment
+        [open]="paying()"
+        [amount]="due()"
+        [frameName]="frameName()"
+        (back)="changeGift()"
+      />
+    }
+  </div>
+
+  @if (!paying()) {
+    <app-story-invite />
+  }
+</section>

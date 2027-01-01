@@ -2,14 +2,17 @@ import { expect, type Locator, type Page, test } from '@playwright/test';
 
 import { PRIVACY_VERSION } from '../src/app/core/legal/legal';
 import {
+  chooseGift,
   chooseItem,
   confirmPayment,
   enter,
   expectHealthy,
   fillPayer,
   openBag,
+  openQuadro,
   orderIdOf,
   PAYER,
+  payQuadro,
   unique,
   writeMessage,
 } from './support';
@@ -40,6 +43,8 @@ const summary = {
 const order = {
   id: ORDER_ID,
   status: 'paid',
+  origin: 'shop',
+  frame_name: null,
   nickname: 'Tia do Pavê',
   payer_name: 'Maria Convidada',
   payer_email: 'maria@example.com',
@@ -275,6 +280,9 @@ test('mostra totais, presentes e contribuições', async ({ page }) => {
   await mockAdmin(page);
   await page.goto('/admin');
   await expect(page.getByText('R$ 4.820,50')).toBeVisible();
+  await expect(
+    page.getByText('Só os da lojinha. Os do Quadro dos Apoiadores entram nos totais acima.'),
+  ).toBeVisible();
   await expect(page.getByRole('row', { name: /Sofá da Soneca Lendária.*R\$/ })).toBeVisible();
   await expectHealthy(page);
 
@@ -550,6 +558,12 @@ test.describe('painel de verdade, com pedido feito no site', () => {
     return row;
   }
 
+  /** De onde veio o pedido e o nome que vai para a parede. */
+  async function expectFrame(row: Locator, origin: string, frameName: string): Promise<void> {
+    await expect(row.locator('[data-label="Origem"]')).toHaveText(origin);
+    await expect(row.locator('[data-label="Nome no quadro"]')).toHaveText(frameName);
+  }
+
   test('o pedido aparece com o aceite, é anonimizado pela tela e some do mural', async ({
     page,
   }) => {
@@ -561,6 +575,7 @@ test.describe('painel de verdade, com pedido feito no site', () => {
     expect(await (await page.request.get('/api/mural')).text()).toContain(message);
 
     let row = await findOrder(page, orderId);
+    await expectFrame(row, 'Loja', '—');
     await expect(row).toContainText(nickname);
     await expect(row).toContainText(PAYER.name);
     await expect(row).toContainText('R$\u00a090,00');
@@ -600,6 +615,42 @@ test.describe('painel de verdade, com pedido feito no site', () => {
     expect(mural).not.toContain(nickname);
     await page.goto(`/pedido/${orderId}`);
     await expect(page.getByRole('heading', { name: 'Pedido não encontrado' })).toBeVisible();
+  });
+
+  test('o presente do quadro mostra a origem e o nome para a parede, que some ao apagar os dados', async ({
+    page,
+  }) => {
+    const frameName = unique('Padrinhos');
+    await openQuadro(page);
+    await chooseGift(page, '100', frameName);
+    await fillPayer(page);
+    await payQuadro(page);
+    await confirmPayment(page);
+    const orderId = orderIdOf(page);
+
+    let row = await findOrder(page, orderId);
+    await expectFrame(row, 'Quadro', frameName);
+    await expect(row).toContainText(PAYER.name);
+    await expect(row).toContainText('R$\u00a0100,00');
+    await row.getByRole('button', { name: /^Detalhes/ }).click();
+    await expect(row).toContainText(PAYER.email);
+    await expectHealthy(page);
+
+    await row.getByRole('button', { name: /^Apagar dados pessoais/ }).click();
+    const dialog = page.getByRole('dialog', { name: 'Apagar os dados pessoais?' });
+    await expect(dialog).toContainText('Nome no quadro');
+    await dialog.getByRole('button', { name: 'Apagar de vez' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(row.getByTestId('anonymized-at')).toContainText('Apagados em');
+    // Nem o diálogo fechado guarda o nome apagado na tela.
+    expect(await page.content()).not.toContain(frameName);
+
+    row = await findOrder(page, orderId);
+    await expectFrame(row, 'Quadro', '—');
+    await expect(row).toContainText('Dados apagados');
+    await page.goto(`/quadro/pedido/${orderId}`);
+    await expect(page.getByRole('heading', { name: 'Pedido não encontrado' })).toBeVisible();
+    expect(await page.content()).not.toContain(frameName);
   });
 
   test('pedido que ainda espera pagamento não é apagado, e o painel diz por quê', async ({

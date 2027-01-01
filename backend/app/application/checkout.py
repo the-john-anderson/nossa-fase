@@ -1,4 +1,4 @@
-"""Fechar a Mochila: valida, grava o pedido e só então fala com o gateway."""
+"""Fechar a Mochila ou o presente do quadro: valida, grava o pedido e só então fala com o gateway."""
 
 import hashlib
 import hmac
@@ -27,6 +27,7 @@ from app.domain.errors import (
     StorageError,
     TotalChangedError,
 )
+from app.domain.frame_name import clean_frame_name
 from app.domain.models import (
     CARD_METHODS,
     PRIVACY_VERSION,
@@ -40,16 +41,26 @@ from app.domain.models import (
     OrderCard,
     OrderId,
     OrderInstallment,
+    OrderOrigin,
     OrderStatus,
     PaymentMethod,
     PixAutoAuthStatus,
     PixAutomaticPayment,
     PixAutomaticPlan,
     PlaceOrder,
+    PlaceQuadroOrder,
     TwoCardsPayment,
 )
 from app.domain.moderation import clean_message, clean_nickname
-from app.domain.pricing import check_payment, check_total, pix_automatic_amounts, price_lines, sum_lines
+from app.domain.money import ZERO
+from app.domain.pricing import (
+    check_payment,
+    check_quadro_amount,
+    check_total,
+    pix_automatic_amounts,
+    price_lines,
+    sum_lines,
+)
 from app.domain.schedule import pix_automatic_finish_date, pix_automatic_schedule
 
 if TYPE_CHECKING:
@@ -58,7 +69,7 @@ if TYPE_CHECKING:
     from pydantic import SecretStr
 
     from app.application.card_capture import CardQueue
-    from app.domain.models import Card, Payment
+    from app.domain.models import Card, OrderCommand, Payment, PaymentCapabilities
     from app.domain.ports import CardBrake, OrderRepository, PaymentGateway
 
 logger = logging.getLogger(__name__)
@@ -119,6 +130,18 @@ class CheckoutService:
 
     async def place_order(self, command: PlaceOrder, *, idempotency_key: UUID, client_ip: str) -> PlacedOrder:
         order = self._build_order(command)
+        return await self._place(order, command, idempotency_key=idempotency_key, client_ip=client_ip)
+
+    async def place_quadro_order(
+        self, command: PlaceQuadroOrder, *, idempotency_key: UUID, client_ip: str
+    ) -> PlacedOrder:
+        """Presente de valor livre do Quadro dos Apoiadores. Daqui em diante é um pedido como os outros."""
+        order = self._build_quadro_order(command)
+        return await self._place(order, command, idempotency_key=idempotency_key, client_ip=client_ip)
+
+    async def _place(
+        self, order: Order, command: OrderCommand, *, idempotency_key: UUID, client_ip: str
+    ) -> PlacedOrder:
         token = new_token()
         fingerprint = self._fingerprint(command)
         async with self._locks.hold(idempotency_key):
@@ -141,7 +164,7 @@ class CheckoutService:
                 await self._orders.add_token(reservation.order.id, hash_token(token))
             return PlacedOrder(order=await self._reload(reservation.order.id), token=token)
 
-    async def _refuse_stale_page(self, command: PlaceOrder, total: Decimal, idempotency_key: UUID) -> None:
+    async def _refuse_stale_page(self, command: OrderCommand, total: Decimal, idempotency_key: UUID) -> None:
         """Só cobra quem aceitou os textos vigentes e viu o valor de hoje.
 
         Um pedido que já pode ter sido cobrado volta mesmo assim: recusá-lo levaria o convidado a começar outro e pagar
@@ -167,9 +190,7 @@ class CheckoutService:
         gifts_total = sum_lines(lines)
         immortal_total = self._catalog.immortal_price(command.immortal_tier)
         total = gifts_total + immortal_total
-        capabilities = self._gateway.capabilities
-        if command.method not in capabilities.methods:
-            raise InvalidInputError(errors=(FieldError("payment.method", _NO_METHOD),))
+        capabilities = self._capabilities_for(command)
         check_total(total, capabilities=capabilities, max_total=limits.max_order_total)
         check_payment(total, command.payment, capabilities=capabilities)
         now = datetime.now(UTC)
@@ -177,6 +198,8 @@ class CheckoutService:
             id=OrderId(uuid7()),
             status=OrderStatus.PENDING,
             charge_state=ChargeState.IN_FLIGHT,
+            origin=OrderOrigin.SHOP,
+            frame_name=None,
             nickname=nickname,
             message=message,
             immortal_tier=command.immortal_tier,
@@ -194,6 +217,40 @@ class CheckoutService:
             privacy_accepted_at=now,
         )
 
+    def _build_quadro_order(self, command: PlaceQuadroOrder) -> Order:
+        frame_name = None if command.frame_name is None else clean_frame_name(command.frame_name)
+        capabilities = self._capabilities_for(command)
+        check_quadro_amount(command.amount, capabilities=capabilities, max_total=self._limits.max_order_total)
+        check_payment(command.amount, command.payment, capabilities=capabilities)
+        now = datetime.now(UTC)
+        return Order(
+            id=OrderId(uuid7()),
+            status=OrderStatus.PENDING,
+            charge_state=ChargeState.IN_FLIGHT,
+            origin=OrderOrigin.QUADRO,
+            frame_name=frame_name,
+            nickname=None,
+            message=None,
+            immortal_tier=ImmortalTier.NONE,
+            lines=(),
+            gifts_total=command.amount,
+            immortal_total=ZERO,
+            method=command.method,
+            installments=command.installments,
+            payer_name=command.payer.full_name,
+            payer_email=command.payer.email,
+            created_at=now,
+            privacy_version=command.privacy_version,
+            privacy_accepted_at=now,
+        )
+
+    def _capabilities_for(self, command: OrderCommand) -> PaymentCapabilities:
+        """As regras do gateway, se ele aceita a forma de pagamento escolhida."""
+        capabilities = self._gateway.capabilities
+        if command.method not in capabilities.methods:
+            raise InvalidInputError(errors=(FieldError("payment.method", _NO_METHOD),))
+        return capabilities
+
     def _mural_texts(self, command: PlaceOrder) -> tuple[str | None, str | None]:
         """Apelido e recado, já moderados. Sem recado não há o que moderar, e nada pode vir junto."""
         if command.immortal_tier is ImmortalTier.NONE:
@@ -209,7 +266,7 @@ class CheckoutService:
             return None, message
         return clean_nickname(command.nickname, max_length=self._limits.nickname_max_length), message
 
-    async def _charge(self, order: Order, command: PlaceOrder, *, client_ip: str) -> None:
+    async def _charge(self, order: Order, command: OrderCommand, *, client_ip: str) -> None:
         is_card = order.method in CARD_METHODS
         # A recusa testou os dois cartões, mesmo quando só um foi recusado.
         cards = max(len(order.cards), 1)
@@ -251,7 +308,7 @@ class CheckoutService:
                 return False
             return order is None or order.is_known_uncharged
 
-    async def _resume(self, order: Order, command: PlaceOrder, *, client_ip: str) -> None:
+    async def _resume(self, order: Order, command: OrderCommand, *, client_ip: str) -> None:
         """Mesma chave de novo: devolve o que existe e só cobra se a tentativa anterior comprovadamente não cobrou."""
         if order.status is OrderStatus.DECLINED:
             raise PaymentDeclinedError(None if order.method in CARD_METHODS else _PAYER_DECLINED)
@@ -268,7 +325,7 @@ class CheckoutService:
         if not await self._reconcile(order) and order.charge_state is ChargeState.IN_FLIGHT:
             await self._orders.set_charge_state(order.id, ChargeState.AMBIGUOUS)
 
-    async def _charge_again(self, order: Order, command: PlaceOrder, *, client_ip: str) -> None:
+    async def _charge_again(self, order: Order, command: OrderCommand, *, client_ip: str) -> None:
         # O pedido guardado tem o preço de quando foi feito, que pode não ser mais o da tela.
         if command.expected_total not in {None, order.total}:
             raise TotalChangedError
@@ -350,7 +407,7 @@ class CheckoutService:
             raise NotFoundError
         return order
 
-    def _fingerprint(self, command: PlaceOrder) -> str:
+    def _fingerprint(self, command: OrderCommand) -> str:
         """Reconhece a repetição do mesmo envio. Fica no banco, então nada sensível entra na conta.
 
         Nem como hash o CVV pode ser guardado depois da autorização (PCI DSS 3.3.1). Do cartão vão só os quatro

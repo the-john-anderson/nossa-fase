@@ -1,0 +1,16 @@
+/* Cápsula comum às pílulas de navegação, Mochila e som. */
+.pill {
+  --icon-size: 1.25rem;
+  display: flex;
+  align-items: center;
+  min-height: 3.25rem;
+  border: 2px solid var(--pm-ink);
+  border-radius: 9999px;
+  background: var(--md-surface-container-high);
+  box-shadow: var(--elevation-2);
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: auto;
+}

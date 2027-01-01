@@ -11,9 +11,12 @@ from app.domain.errors import PaymentAmbiguousError, PaymentUnavailableError
 from app.domain.models import Charge, ChargeState, Order, OrderStatus, PlaceOrder
 from app.infra.db.rows import fetch_all
 from app.infra.payments.mock import MockPaymentGateway
+from tests.adversarial.support import place, place_quadro
 from tests.factories import PaymentEventFactory, PlaceOrderFactory
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from tests.conftest import World
 
 pytestmark = pytest.mark.anyio
@@ -21,12 +24,18 @@ pytestmark = pytest.mark.anyio
 LATE = UNCONFIRMED_TTL + timedelta(minutes=1)
 
 
-async def _unconfirmed(world: World, state: ChargeState, *, known_to_gateway: bool = False) -> Order:
-    placed = await world.checkout.place_order(PlaceOrderFactory.build(), idempotency_key=uuid4(), client_ip="::1")
-    await world.orders.set_charge_state(placed.order.id, state)
+async def _unconfirmed(
+    world: World,
+    state: ChargeState,
+    *,
+    known_to_gateway: bool = False,
+    place_order: Callable[[World], Awaitable[Order]] = place,
+) -> Order:
+    order = await place_order(world)
+    await world.orders.set_charge_state(order.id, state)
     if not known_to_gateway:
         world.gateway.charges.clear()
-    return placed.order
+    return order
 
 
 def _sweeper(world: World) -> OrderSweeper:
@@ -38,9 +47,12 @@ async def _sweep_later(world: World) -> int:
         return await _sweeper(world).sweep()
 
 
+@pytest.mark.parametrize("place_order", [place, place_quadro])
 @pytest.mark.parametrize("state", [ChargeState.AMBIGUOUS, ChargeState.IN_FLIGHT, ChargeState.NOT_CHARGED])
-async def test_orders_unknown_to_the_gateway_expire(world: World, state: ChargeState) -> None:
-    order = await _unconfirmed(world, state)
+async def test_orders_unknown_to_the_gateway_expire(
+    world: World, state: ChargeState, place_order: Callable[[World], Awaitable[Order]]
+) -> None:
+    order = await _unconfirmed(world, state, place_order=place_order)
     assert await _sweeper(world).sweep() == 0
     assert await _sweep_later(world) == 1
     assert await world.orders.get_status(order.id) is OrderStatus.EXPIRED

@@ -1,7 +1,7 @@
 """Gateway de mentira para desenvolvimento e testes. Proibido em produção pela configuração."""
 
 from datetime import UTC, datetime
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 from app.domain.errors import PaymentAmbiguousError, PaymentDeclinedError, PaymentUnavailableError
 from app.domain.models import (
@@ -17,12 +17,14 @@ from app.domain.models import (
     PixAutoAuthStatus,
     PixAutomaticCharge,
     PixCode,
-    PlaceOrder,
     TwoCardsPayment,
 )
 from app.infra.payments.dates import boleto_due_date, end_of_day_utc, pix_due_date
 from app.infra.payments.messages import two_cards_declined
 from app.infra.payments.qr_placeholder import placeholder_qr_base64
+
+if TYPE_CHECKING:
+    from app.domain.models import OrderCommand
 
 DECLINED_SUFFIX: Final = "0002"
 AMBIGUOUS_SUFFIX: Final = "0044"
@@ -50,7 +52,7 @@ class MockPaymentGateway:
     def capabilities(self) -> PaymentCapabilities:
         return self._capabilities
 
-    async def create_charge(self, order: Order, command: PlaceOrder, *, client_ip: str) -> Charge:
+    async def create_charge(self, order: Order, command: OrderCommand, *, client_ip: str) -> Charge:
         del client_ip
         numbers = _card_numbers(command)
         declined = [number.endswith(DECLINED_SUFFIX) for number in numbers]
@@ -99,7 +101,7 @@ class MockPaymentGateway:
         return self.installment_outcomes.get(payment_id)
 
 
-def _card_numbers(command: PlaceOrder) -> list[str]:
+def _card_numbers(command: OrderCommand) -> list[str]:
     match command.payment:
         case CardPayment(card=card):
             cards = [card]

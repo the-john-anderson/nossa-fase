@@ -36,6 +36,7 @@ from app.domain.models import (
     OrderCard,
     OrderId,
     OrderInstallment,
+    OrderOrigin,
     Payer,
     PaymentCapabilities,
     PaymentEventKind,
@@ -44,7 +45,6 @@ from app.domain.models import (
     PixAutomaticCharge,
     PixAutomaticPayment,
     PixCode,
-    PlaceOrder,
     TwoCardsPayment,
 )
 from app.infra.json_body import encode_json
@@ -66,6 +66,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     from decimal import Decimal
 
+    from app.domain.models import OrderCommand
     from app.infra.config import SplitRule
 
 logger = logging.getLogger(__name__)
@@ -73,7 +74,11 @@ logger = logging.getLogger(__name__)
 type JsonBody = dict[str, object]
 
 _USER_AGENT: Final = "nossa-fase/1.0"
-_DESCRIPTION: Final = "Presente de casamento - John & Laila"
+# Quem paga lê isto na fatura do Asaas e no aplicativo do banco.
+_DESCRIPTIONS: Final = {
+    OrderOrigin.SHOP: "Presente de casamento - John & Laila",
+    OrderOrigin.QUADRO: "Presente de casamento — Quadro dos Apoiadores (John & Laila)",
+}
 # Prazos da chamada inteira: os limites do httpx recomeçam a cada pedaço recebido. A soma dos dois (cliente e
 # cobrança) precisa ficar abaixo do proxy_read_timeout do nginx.
 _DEFAULT_SECONDS: Final = 15.0
@@ -157,14 +162,14 @@ class AsaasPaymentGateway:
     def capabilities(self) -> PaymentCapabilities:
         return self._capabilities
 
-    async def create_charge(self, order: Order, command: PlaceOrder, *, client_ip: str) -> Charge:
+    async def create_charge(self, order: Order, command: OrderCommand, *, client_ip: str) -> Charge:
         customer_id = await self._create_customer(order.id, command.payer)
         if isinstance(command.payment, TwoCardsPayment):
             return await self._reserve_cards(order, command.payer, command.payment, customer_id, client_ip)
         if isinstance(command.payment, PixAutomaticPayment):
             return await self._create_pix_automatic(order, customer_id)
         body = self._payment_body(
-            customer_id, order.method, reference=str(order.id), value=order.total, installments=order.installments
+            customer_id, order, reference=str(order.id), value=order.total, installments=order.installments
         )
         if isinstance(command.payment, CardPayment):
             body |= _card_body(command.payer, command.payment.card, command.payment.billing, client_ip)
@@ -368,7 +373,7 @@ class AsaasPaymentGateway:
         bodies = [
             self._payment_body(
                 customer_id,
-                order.method,
+                order,
                 reference=_card_reference(order.id, card.position),
                 value=card.amount,
                 installments=card.installments,
@@ -494,18 +499,18 @@ class AsaasPaymentGateway:
         return payment
 
     def _payment_body(
-        self, customer_id: str, method: PaymentMethod, *, reference: str, value: Decimal, installments: int
+        self, customer_id: str, order: Order, *, reference: str, value: Decimal, installments: int
     ) -> JsonBody:
         now = datetime.now(UTC)
         body: JsonBody = {
             "customer": customer_id,
-            "billingType": _BILLING_TYPES.get(method, "CREDIT_CARD"),
+            "billingType": _BILLING_TYPES.get(order.method, "CREDIT_CARD"),
             # No cartão a cobrança é imediata seja qual for a data; amanhã evita recusa por data passada à meia-noite.
             "dueDate": pix_due_date(now).isoformat(),
             "externalReference": reference,
-            "description": _DESCRIPTION,
+            "description": _DESCRIPTIONS[order.origin],
         }
-        if method is PaymentMethod.BOLETO:
+        if order.method is PaymentMethod.BOLETO:
             body |= {
                 "dueDate": boleto_due_date(now).isoformat(),
                 "daysAfterDueDateToRegistrationCancellation": _BOLETO_DAYS_AFTER_DUE,

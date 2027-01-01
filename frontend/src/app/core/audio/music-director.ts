@@ -26,7 +26,7 @@ function cleanPath(url: string): string {
  * Traduz a rota atual e o estado do `Stage` na cena musical correspondente.
  * - Página inicial (`/`, `/lojinha`, `/mural`): gate aberto → `title`; história → `phase-N`;
  *   mural ou lojinha → `shop`.
- * - Mochila, pedido, páginas legais, admin e página não encontrada → `checkout`.
+ * - Mochila, pedido, quadro, páginas legais, admin e página não encontrada → `checkout`.
  */
 export function resolveScene(url: string, state: StageSnapshot): MusicScene {
   const path = cleanPath(url);

@@ -1,0 +1,245 @@
+/*
+ * Tudo é medido em `--cell`, um pixel do desenho: a moldura tem 114 de largura, como no PNG de
+ * quadro-canvas-export.ts. Os noivos são a exceção: só crescem de 64 em 64 px, para nenhum pixel
+ * deles sair torto.
+ */
+:host {
+  display: block;
+  container-type: inline-size;
+}
+
+.stage {
+  --cell: calc(100cqi / 114);
+  --couple: 128px;
+  --wood: #8a5230;
+  --wood-dark: #5b331f;
+  --paper: #fff1d6;
+  --rays: transparent;
+  position: relative;
+}
+
+.ink {
+  --px: max(2px, var(--cell));
+  padding: var(--px);
+  background: var(--pm-ink);
+}
+
+.wood {
+  --px: max(2px, var(--cell));
+  padding: calc(6 * var(--cell));
+  background:
+    linear-gradient(#b87a4a, #b87a4a) top / 100% var(--cell) no-repeat,
+    linear-gradient(var(--wood-dark), var(--wood-dark)) bottom / 100% calc(1.5 * var(--cell))
+      no-repeat,
+    repeating-linear-gradient(
+      var(--wood) 0 calc(2 * var(--cell)),
+      #7d4829 0 calc(2.5 * var(--cell)),
+      #94603a 0 calc(4 * var(--cell)),
+      #7d4829 0 calc(4.5 * var(--cell))
+    );
+}
+
+.paper {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  overflow: hidden;
+  /* O nome fica por cima, na metade de baixo. */
+  padding: calc(4 * var(--cell)) 0 calc(56 * var(--cell));
+  border: max(2px, var(--cell)) solid var(--pm-ink);
+  background: var(--paper);
+  color: var(--wood-dark);
+}
+
+.crowd {
+  position: absolute;
+  inset: 0;
+  font-family: var(--font-display);
+  font-size: max(0.625rem, 2.9cqi);
+  line-height: 1.35;
+  text-align: center;
+  opacity: 0.42;
+}
+
+.polaroid {
+  position: relative;
+  padding: calc(3 * var(--cell)) calc(3 * var(--cell)) 0;
+  border: max(2px, calc(0.75 * var(--cell))) solid var(--pm-ink);
+  background: #fffdf7;
+  box-shadow: 0 calc(1.5 * var(--cell)) 0 0 rgb(14 10 34 / 35%);
+}
+
+.photo {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  overflow: hidden;
+  padding: 0.75rem 0.5rem 0;
+  background:
+    linear-gradient(transparent calc(100% - 0.75rem), #3f8a45 0),
+    repeating-conic-gradient(from 0deg at 50% 100%, var(--rays) 0 9deg, transparent 9deg 18deg),
+    linear-gradient(#5c3478, #c65a7c 65%, #ffb25c);
+}
+
+pm-couple {
+  width: var(--couple);
+}
+
+.charm {
+  --icon-size: max(0.875rem, 5cqi);
+  position: absolute;
+  top: 0.375rem;
+  left: 0.375rem;
+  color: #ffd23f;
+}
+
+.charm.right {
+  right: 0.375rem;
+  left: auto;
+}
+
+.date {
+  color: #2a1e3d;
+  font-family: var(--font-display);
+  font-size: max(1.25rem, 7cqi);
+  line-height: 1.35;
+  text-align: center;
+}
+
+/* Um pouco mais larga que a moldura: de tão grande, o nome não cabe no quadro. */
+.giant {
+  --band: calc(100cqi + 0.5rem);
+  position: absolute;
+  right: -0.25rem;
+  bottom: calc(6 * var(--cell));
+  left: -0.25rem;
+  display: grid;
+  align-items: center;
+  height: calc(60 * var(--cell));
+}
+
+.ribbon {
+  display: grid;
+  justify-items: center;
+  overflow: hidden;
+  padding-block: calc(2 * var(--cell));
+  border: max(2px, var(--cell)) solid var(--pm-ink);
+  border-inline-width: 0;
+  background: linear-gradient(#e0483e, #a32a2c);
+  box-shadow: 0 calc(1.5 * var(--cell)) 0 0 rgb(14 10 34 / 45%);
+}
+
+.line {
+  color: #ffe08a;
+  font-family: var(--font-display);
+  font-size: calc(0.92 * var(--band) * var(--name-size));
+  line-height: 0.98;
+  white-space: pre;
+  text-shadow:
+    0.03em 0 0 var(--pm-ink),
+    -0.03em 0 0 var(--pm-ink),
+    0 -0.03em 0 var(--pm-ink),
+    0 0.06em 0 var(--pm-ink);
+}
+
+.seal {
+  --icon-size: 1.125rem;
+  position: absolute;
+  top: calc(-1 * var(--cell));
+  right: calc(-1 * var(--cell));
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.375rem 0.75rem;
+  border: 2px solid var(--pm-ink);
+  border-radius: var(--shape-chip);
+  background: var(--md-secondary);
+  color: var(--md-on-secondary);
+  box-shadow: var(--elevation-1);
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  line-height: 1;
+}
+
+/* ---------- Reações ---------- */
+[data-tier] pm-couple {
+  animation: 0.9s steps(2, jump-none) infinite alternate;
+}
+
+[data-tier='below'] pm-couple {
+  animation: shake 0.12s steps(2, jump-none) 6 alternate;
+}
+
+[data-tier='roots'] pm-couple,
+[data-tier='hearts'] pm-couple {
+  animation-name: bob;
+}
+
+[data-tier='hearts'] pm-couple {
+  animation-duration: 0.5s;
+}
+
+[data-tier='party'] pm-couple {
+  animation-name: hop;
+  animation-duration: 0.36s;
+}
+
+[data-tier='boss'] pm-couple,
+[data-tier='legendary'] pm-couple {
+  animation-name: hop;
+  animation-duration: 0.24s;
+}
+
+[data-tier='below'] .charm {
+  color: #ffb59f;
+}
+
+[data-tier='roots'] .charm,
+[data-tier='hearts'] .charm {
+  color: #ff93b4;
+}
+
+[data-tier='boss'] {
+  --rays: rgb(255 255 255 / 22%);
+}
+
+[data-tier='legendary'] {
+  --rays: rgb(255 210 63 / 70%);
+}
+
+@keyframes bob {
+  to {
+    transform: translateY(-2px);
+  }
+}
+
+@keyframes hop {
+  to {
+    transform: translateY(-8px);
+  }
+}
+
+@keyframes shake {
+  from {
+    transform: translateX(-3px);
+  }
+  to {
+    transform: translateX(3px);
+  }
+}
+
+@container (width >= 26rem) {
+  .stage {
+    --couple: 192px;
+  }
+
+  .photo {
+    padding: 1rem 0.75rem 0;
+  }
+}
+
+@container (width >= 34rem) {
+  .stage {
+    --couple: 256px;
+  }
+}

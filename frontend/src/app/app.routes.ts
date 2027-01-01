@@ -43,6 +43,16 @@ export const routes: Routes = [
     loadComponent: () => import('./features/order-status/order-status').then((m) => m.OrderStatus),
   },
   {
+    path: 'quadro',
+    title: `Quadro dos Apoiadores | ${BRAND}`,
+    loadComponent: () => import('./features/quadro/quadro').then((m) => m.Quadro),
+  },
+  {
+    path: 'quadro/pedido/:id',
+    title: `Seu presente no quadro | ${BRAND}`,
+    loadComponent: () => import('./features/quadro/quadro-order').then((m) => m.QuadroOrder),
+  },
+  {
     path: 'devolucao',
     title: `Pedir devolução | ${BRAND}`,
     loadComponent: () => import('./features/refund/refund').then((m) => m.Refund),

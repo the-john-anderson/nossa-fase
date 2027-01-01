@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, type Locator, type Page } from '@playwright/test';
+import { expect, type Locator, type Page, type Request } from '@playwright/test';
 
 import { catalogJson } from '../src/app/testing/fixtures';
 
@@ -118,7 +118,7 @@ export async function fillBilling(page: Page): Promise<void> {
   await page.getByLabel('Número do endereço').fill('100');
 }
 
-/** Pedido aberto → pagamento simulado → tela de confirmação. */
+/** Pedido aberto, da lojinha ou do quadro → pagamento simulado → tela de confirmação. */
 export async function confirmPayment(page: Page): Promise<void> {
   await expect(page).toHaveURL(/\/pedido\/[\da-f-]{36}$/);
   await page.getByRole('button', { name: 'Simular pagamento' }).click();
@@ -144,13 +144,44 @@ export interface OrderBody {
   };
 }
 
-/** Clica em pagar e devolve o corpo que o navegador mandou. */
-export async function pay(page: Page): Promise<OrderBody> {
+/** Corpo de `POST /api/orders/quadro`, só com o que os testes conferem. */
+export interface QuadroOrderBody {
+  readonly amount: string;
+  readonly frame_name: string | null;
+  readonly privacy_version: string;
+  readonly payment: { readonly method: string; readonly installments?: number };
+}
+
+async function payAt(page: Page, path: string): Promise<Request> {
   const sent = page.waitForRequest(
-    (request) => request.method() === 'POST' && new URL(request.url()).pathname === '/api/orders',
+    (request) => request.method() === 'POST' && new URL(request.url()).pathname === path,
   );
   await page.getByTestId('pay').click();
-  return (await sent).postDataJSON() as OrderBody;
+  return sent;
+}
+
+/** Clica em pagar e devolve o corpo que o navegador mandou. */
+export async function pay(page: Page): Promise<OrderBody> {
+  return (await payAt(page, '/api/orders')).postDataJSON() as OrderBody;
+}
+
+/** O mesmo, no pagamento do Quadro dos Apoiadores. */
+export async function payQuadro(page: Page): Promise<QuadroOrderBody> {
+  return (await payAt(page, '/api/orders/quadro')).postDataJSON() as QuadroOrderBody;
+}
+
+/** Abre `/quadro` direto e espera a página responder: as parcelas só aparecem com o catálogo. */
+export async function openQuadro(page: Page): Promise<void> {
+  await page.goto('/quadro');
+  await expect(page.getByText(/^Cartão de crédito em até \d+x sem juros$/)).toBeVisible();
+}
+
+/** Em `/quadro`, escolhe o valor, escreve o nome (sem ele, fica em branco) e segue para o pagamento. */
+export async function chooseGift(page: Page, amount: string, name = ''): Promise<void> {
+  await page.getByLabel('Quanto você quer dar?').fill(amount);
+  await page.getByLabel('Nome(s) para o quadro (opcional)').fill(name);
+  await page.getByTestId('continue').click();
+  await expect(page.getByRole('heading', { name: 'Pagamento e Dados do Pagador' })).toBeFocused();
 }
 
 export function orderIdOf(page: Page): string {
@@ -255,6 +286,8 @@ export async function expectNoTrace(page: Page, trail: PageTrail): Promise<void>
     'nossafase.audio.sem-musica',
     'nossafase.mochila',
     'nossafase.pedido',
+    'nossafase.quadro.pedido',
+    'nossafase.quadro.tentativa',
     'nossafase.start',
     'nossafase.tentativa',
   ];

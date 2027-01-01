@@ -21,6 +21,10 @@
         O recado é opcional. Se você deixar um, ele fica público com o apelido que escolher, ou como
         Anônimo, e sai do mural quando você pedir.
       </li>
+      <li>
+        O nome para o quadro também é opcional. Serve só para o quadro que vai ficar na casa de John
+        &amp; Laila e nunca aparece em uma página pública.
+      </li>
       <li>Não há cookies de publicidade, de análise de audiência nem de rastreamento.</li>
       <li>
         Os dados pessoais ficam guardados até {{ retentionDeadline }}, {{ retentionDays }} dias
@@ -63,14 +67,15 @@
       sem eles; e-mail, para enviar o recibo, o boleto e os avisos do pagamento (como pagamento
       desfeito ou interrupção do Pix Automático); e telefone com WhatsApp, usado na prevenção a
       fraude do cartão e guardado para contato e envio de convites pelos noivos. Sem esses quatro
-      dados não é possível pagar. Apelido e recado são opcionais.
+      dados não é possível pagar. Apelido, recado e nome para o quadro são opcionais.
     </p>
 
     <h3>O que fica público</h3>
     <p>
       Se você deixar um recado, qualquer pessoa com o endereço do site vê o texto, o apelido (ou
-      Anônimo), o nome dos presentes e a data. O mural não mostra valores. Pedimos aos buscadores
-      que não indexem o site.
+      Anônimo), o nome dos presentes e a data. O mural não mostra valores nem o nome escrito para o
+      quadro. Pedimos aos buscadores que não mostrem o site. A exceção é a página do
+      <a routerLink="/quadro">Quadro dos Apoiadores</a>, que não traz dados de nenhum convidado.
     </p>
     <p>
       Não coloque no recado dados pessoais de outras pessoas, em especial de crianças e
@@ -99,6 +104,10 @@
       [columns]="['Serviço', 'O que recebe e para quê', 'Onde e por quanto tempo']"
       [rows]="serviceRows"
     />
+    <p>
+      Se John &amp; Laila encomendarem o quadro da casa a uma gráfica, ela recebe só os nomes que
+      vão nele, sem valores nem contatos.
+    </p>
 
     <div class="highlight" id="transferencia">
       <h3>Transferência para fora do Brasil</h3>
@@ -155,8 +164,9 @@
       <li>
         <strong>Também apagamos</strong> nome, e-mail, telefone (e o registro no cadastro de
         compradores), lista de convidados e acompanhantes (famílias, confirmações e restrições
-        alimentares), apelido, código de cliente no Asaas, assinatura do envio, credencial de
-        acompanhamento, fila de e-mails e motivo e comentário da devolução de cada pedido.
+        alimentares), apelido, nome para o quadro, código de cliente no Asaas, assinatura do envio,
+        credencial de acompanhamento, fila de e-mails e motivo e comentário da devolução de cada
+        pedido.
       </li>
       <li>
         <strong>Uma exceção, no Pix Automático:</strong> se o pedido está pago, a autorização está
@@ -176,6 +186,11 @@
 
     <h3>Fora do banco de dados do site</h3>
     <ul>
+      <li>
+        <strong>Quadro da casa:</strong> os nomes continuam nele, na casa de John &amp; Laila,
+        depois que o site apaga os dados. A lista usada para montá-lo é apagada quando ele fica
+        pronto. Se não quiser aparecer, escreva para o canal da seção 1 a qualquer momento.
+      </li>
       <li>
         <strong>Cópias de segurança:</strong> são automáticas e duram {{ backupDays }} dias, mais
         até 3 para a Microsoft Azure apagar os arquivos. Um dado apagado do site pode continuar
@@ -234,8 +249,9 @@
         em desacordo com a lei;
       </li>
       <li>
-        <strong>retirar o consentimento</strong> do recado, que sai do mural e é apagado, ou não dar
-        consentimento nenhum: sem recado, o presente vale do mesmo jeito;
+        <strong>retirar o consentimento</strong> do recado, que sai do mural e é apagado, ou do nome
+        para o quadro, que é apagado do site, ou não dar consentimento nenhum: sem recado e sem
+        nome, o presente vale do mesmo jeito;
       </li>
       <li><strong>saber com quem</strong> os dados foram compartilhados;</li>
       <li><strong>levar os dados</strong> para outro serviço (portabilidade);</li>

@@ -28,6 +28,10 @@ export class SilentAudio extends AudioService {
     this.preference.toggleMusic();
   }
 
+  override setQuiet(quiet: boolean): void {
+    this.preference.setQuiet(quiet);
+  }
+
   override play(): void {
     // Sem som.
   }

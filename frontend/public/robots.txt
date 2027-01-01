@@ -1,2 +1,10 @@
+# Só o Quadro dos Apoiadores aparece em buscadores. O resto do site é dos convidados.
 User-agent: *
+Allow: /quadro
+# O que a página do quadro precisa para ser desenhada.
+Allow: /assets/
+Allow: /favicon.svg
+Allow: /*.js$
+Allow: /*.css$
+Allow: /*.woff2$
 Disallow: /

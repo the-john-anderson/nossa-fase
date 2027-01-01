@@ -1,0 +1,254 @@
+<section
+  class="payment-surface payment"
+  aria-labelledby="quadro-payment-title"
+  data-testid="payment-section"
+>
+  <header>
+    <button pmButton type="button" variant="outlined" class="change" (click)="back.emit()">
+      Voltar e alterar valor/nome
+    </button>
+    <h2 id="quadro-payment-title" tabindex="-1">Pagamento e Dados do Pagador</h2>
+    <dl class="resume" data-testid="quadro-resume">
+      <div>
+        <dt>Valor</dt>
+        <dd>{{ amount() | brl }}</dd>
+      </div>
+      <div>
+        <dt>Nome no quadro</dt>
+        <dd>{{ frameName() ?? 'Sem nome personalizado' }}</dd>
+      </div>
+    </dl>
+    <p class="secure" data-testid="secure-note">
+      <app-pay-icon name="lock" />
+      <span
+        >Ambiente seguro com criptografia TLS • Processado via Asaas • Os dados do cartão não são
+        armazenados neste site</span
+      >
+    </p>
+    <div class="notices">
+      <p>
+        <strong>Presente em dinheiro.</strong> O valor vai para John e Laila. Não há venda nem
+        entrega de mercadorias.
+      </p>
+      <p>
+        <strong>Uso dos seus dados.</strong> Nome completo, CPF, e-mail e telefone (WhatsApp) são
+        usados para processar o pagamento no Asaas, enviar o recibo e os avisos do pedido, e
+        permitir o contato e envio de convites pelos noivos. Nunca aparecem em uma página pública.
+        @if (frameName() === null) {
+          Como este pedido está sem nome personalizado, John e Laila também podem usar o nome do
+          pagador no quadro da casa deles.
+        }
+      </p>
+    </div>
+  </header>
+
+  <form id="quadro-checkout" method="post" novalidate (submit)="pay($event)">
+    <div class="fields">
+      @if (unresolved()) {
+        <div class="alert notice" data-testid="unresolved">
+          <app-pay-icon name="alert" />
+          <div>
+            <h3>Há uma tentativa de pagamento sem confirmação</h3>
+            <p>
+              Ela pode ter sido cobrada. Confira o aplicativo do seu banco e o seu e-mail antes de
+              pagar novamente.
+            </p>
+            <p>
+              Se você enviar os mesmos dados, valor, nome para o quadro e forma de pagamento, o
+              pedido anterior será reconhecido, e o sistema não cobra duas vezes.
+            </p>
+          </div>
+        </div>
+      }
+      @if (failure() || summary().length > 0) {
+        <div #problems class="alert error" role="alert" tabindex="-1" data-testid="problems">
+          <app-pay-icon name="alert" />
+          <div>
+            @if (failure(); as problem) {
+              <h3>{{ problem.title }}</h3>
+              @for (message of problem.messages; track message) {
+                <p>{{ message }}</p>
+              }
+              @if (problem.offerPix) {
+                <button pmButton type="button" variant="outlined" (click)="switchToPix()">
+                  Trocar para Pix
+                </button>
+              }
+              @if (problem.offerReload) {
+                <button
+                  pmButton
+                  type="button"
+                  variant="outlined"
+                  data-testid="reload"
+                  (click)="reload()"
+                >
+                  Recarregar a página
+                </button>
+              }
+              @if (problem.conflict; as attempt) {
+                <p>
+                  Faça um novo pagamento somente se tiver certeza de que a tentativa anterior não
+                  foi cobrada.
+                </p>
+                <button
+                  pmButton
+                  type="button"
+                  variant="outlined"
+                  data-testid="pay-anyway"
+                  (click)="pay($event, attempt)"
+                >
+                  Fazer novo pagamento mesmo assim
+                </button>
+              }
+            }
+            @if (summary().length > 0) {
+              <h3>Revise os campos antes de continuar</h3>
+              <ul>
+                @for (entry of summary(); track $index) {
+                  <li>
+                    @if (entry.field) {
+                      <button type="button" (click)="goTo(entry)">{{ entry.message }}</button>
+                    } @else {
+                      {{ entry.message }}
+                    }
+                  </li>
+                }
+              </ul>
+            }
+          </div>
+        </div>
+      }
+
+      <fieldset>
+        <legend>Forma de pagamento</legend>
+        <div class="methods">
+          @for (option of options(); track option.method) {
+            <label class="method">
+              <input
+                type="radio"
+                name="quadro-method"
+                [value]="option.method"
+                [checked]="method() === option.method"
+                (change)="choose(option.method)"
+              />
+              <span>
+                <strong>{{ option.title }}</strong>
+                <small>{{ option.hint }}</small>
+              </span>
+              <app-pay-icon [name]="option.icon" />
+            </label>
+          }
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Dados do pagador</legend>
+        <p class="note">Todos os campos são obrigatórios.</p>
+        <app-payment-field
+          label="Nome completo do pagador"
+          autocomplete="name"
+          data-testid="full-name"
+          [formField]="form.full_name"
+        />
+        <div class="pair">
+          <app-payment-field
+            label="CPF"
+            hint="Somente números"
+            inputMode="numeric"
+            data-testid="cpf"
+            [pmInputMask]="maskCpf"
+            [formField]="form.cpf"
+          />
+          <app-payment-field
+            label="Telefone / WhatsApp com DDD"
+            hint="Formato: (11) 99999-9999"
+            inputMode="tel"
+            autocomplete="tel-national"
+            data-testid="phone"
+            [pmInputMask]="maskPhone"
+            [formField]="form.phone"
+          />
+        </div>
+        <app-payment-field
+          label="E-mail para o recibo"
+          hint="Formato: nome@exemplo.com"
+          inputMode="email"
+          autocomplete="email"
+          data-testid="email"
+          [last]="!isCard()"
+          [formField]="form.email"
+        />
+      </fieldset>
+
+      @if (isCard()) {
+        <app-card-fields
+          legend="Dados do cartão"
+          data-testid="first-card"
+          [card]="form.first"
+          [choices]="choices()"
+        />
+        <fieldset>
+          <legend>Dados da fatura</legend>
+          <div class="pair even">
+            <app-payment-field
+              label="CEP da fatura"
+              hint="Formato: 00000-000"
+              inputMode="numeric"
+              autocomplete="billing postal-code"
+              data-testid="postal-code"
+              [pmInputMask]="maskPostalCode"
+              [formField]="form.billing.postal_code"
+            />
+            <app-payment-field
+              label="Número do endereço"
+              hint="O mesmo da fatura"
+              data-testid="address-number"
+              last
+              [formField]="form.billing.address_number"
+            />
+          </div>
+        </fieldset>
+      }
+    </div>
+
+    <div class="confirm">
+      <p class="due">
+        Total a pagar <strong>{{ amount() | brl }}</strong>
+      </p>
+      <p class="plan" role="status">{{ planLabel() }}</p>
+      <div class="consent">
+        <input
+          id="quadro-accept-terms"
+          type="checkbox"
+          data-testid="accept-terms"
+          [formField]="form.accept_terms"
+          [attr.aria-invalid]="termsProblem() !== null"
+          [attr.aria-describedby]="termsProblem() ? 'quadro-accept-terms-erro' : null"
+        />
+        <label for="quadro-accept-terms">
+          Li e aceito os
+          <a routerLink="/termos" target="_blank" rel="noopener"
+            >Termos de Uso<span class="sr-only"> (abre em outra aba)</span></a
+          >
+          e a
+          <a routerLink="/privacidade" target="_blank" rel="noopener"
+            >Política de Privacidade<span class="sr-only"> (abre em outra aba)</span></a
+          >.
+        </label>
+        @if (termsProblem(); as message) {
+          <p id="quadro-accept-terms-erro" class="field-error">{{ message }}</p>
+        }
+      </div>
+      <button pmButton type="submit" size="lg" data-testid="pay" [loading]="sending()">
+        {{ payLabel() }}
+      </button>
+      <p class="note" role="status">
+        {{
+          sending()
+            ? 'Processando. Não feche esta página.'
+            : 'O recibo é enviado por e-mail depois da confirmação do pagamento.'
+        }}
+      </p>
+    </div>
+  </form>
+</section>

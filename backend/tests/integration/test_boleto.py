@@ -42,7 +42,7 @@ if TYPE_CHECKING:
     import httpx
     from pydantic import SecretStr
 
-    from app.domain.models import Catalog, Charge, Order, OrderId, PaymentCapabilities, PlaceOrder
+    from app.domain.models import Catalog, Charge, Order, OrderCommand, OrderId, PaymentCapabilities
     from app.infra.db.database import Database
 
 pytestmark = pytest.mark.anyio
@@ -61,7 +61,7 @@ class BoletoGateway(ScriptedGateway):
     """Gateway mock com uma linha reconhecível: a do mock só tem zeros e não daria para procurar no banco."""
 
     @override
-    async def create_charge(self, order: Order, command: PlaceOrder, *, client_ip: str) -> Charge:
+    async def create_charge(self, order: Order, command: OrderCommand, *, client_ip: str) -> Charge:
         charge = await super().create_charge(order, command, client_ip=client_ip)
         if order.method is not PaymentMethod.BOLETO:
             return charge

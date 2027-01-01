@@ -11,10 +11,10 @@ from starlette.datastructures import Headers
 
 from app.api.order_events import OrderEventsResponse
 from app.domain.models import OrderStatus, PaymentEventKind
-from tests.factories import PaymentEventFactory, PlaceOrderFactory
+from tests.factories import PaymentEventFactory, PlaceOrderFactory, quadro_order_with
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator
+    from collections.abc import AsyncGenerator, Awaitable, Callable
 
     from starlette.types import ASGIApp, Message
 
@@ -96,8 +96,15 @@ async def _place(world: World) -> PlacedOrder:
     return await world.checkout.place_order(PlaceOrderFactory.build(), idempotency_key=uuid4(), client_ip="::1")
 
 
-async def test_stream_follows_the_order_until_paid(world: World) -> None:
-    placed = await _place(world)
+async def _place_quadro(world: World) -> PlacedOrder:
+    return await world.checkout.place_quadro_order(quadro_order_with(), idempotency_key=uuid4(), client_ip="::1")
+
+
+@pytest.mark.parametrize("place_order", [_place, _place_quadro])
+async def test_stream_follows_the_order_until_paid(
+    world: World, place_order: Callable[[World], Awaitable[PlacedOrder]]
+) -> None:
+    placed = await place_order(world)
     async with _open(world.app, placed) as stream:
         assert await stream.next() == PENDING
         assert stream.start["status"] == 200
@@ -107,7 +114,7 @@ async def test_stream_follows_the_order_until_paid(world: World) -> None:
         assert stream.headers["x-request-id"]
         ignored = PaymentEventFactory.build(order_id=placed.order.id, kind=PaymentEventKind.IGNORED)
         assert await world.payment_events.handle(ignored) is None
-        paid = PaymentEventFactory.build(order_id=placed.order.id)
+        paid = PaymentEventFactory.build(order_id=placed.order.id, value=placed.order.total)
         assert await world.payment_events.handle(paid) is OrderStatus.PAID
         assert await stream.next() == PAID
         await stream.ended()

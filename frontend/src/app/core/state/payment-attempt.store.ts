@@ -2,7 +2,7 @@ import { DOCUMENT, isPlatformBrowser } from '@angular/common';
 import { computed, inject, PLATFORM_ID, Service, signal } from '@angular/core';
 
 import { type Decoded, matching, object, oneOf } from '../api/decode';
-import { type OrderRequest } from '../api/models';
+import { type OrderRequest, type QuadroOrderRequest } from '../api/models';
 import { BrowserStorage } from '../platform/browser-storage';
 import { randomUuid } from '../platform/uuid';
 
@@ -13,7 +13,7 @@ const storedDecoder = object({
   key: matching(/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/, 'UUID'),
 });
 
-/** Um envio de `POST /api/orders`. Devolva-o ao store junto com o desfecho. */
+/** Um envio que cria um pedido. Devolva-o ao store junto com o desfecho. */
 export interface PaymentAttempt {
   readonly key: string;
   /** Chave criada para este envio: nenhum outro pode ter cobrado com ela. */
@@ -26,9 +26,10 @@ export interface PaymentAttempt {
  * mude o que mudar no pedido, até o servidor dizer como a tentativa terminou. Assim um pedido
  * cuja resposta se perdeu é reconhecido (mesmos dados) ou barrado com 409 (outros dados).
  * Só a chave aleatória vai para o localStorage, nunca algo derivado do pedido.
+ *
+ * Cada tela que cobra tem a sua gaveta: a dúvida de uma não pode virar a chave da outra.
  */
-@Service()
-export class PaymentAttemptStore {
+export abstract class PaymentAttempts {
   private readonly storage = inject(BrowserStorage);
   /** Chave sem desfecho enviada por esta aba. Continua valendo se o localStorage falhar. */
   private readonly ownKey = signal<string | null>(null);
@@ -42,11 +43,11 @@ export class PaymentAttemptStore {
     () => this.ownKey() !== null && this.storedKey() !== this.ownKey(),
   );
 
-  constructor() {
+  constructor(private readonly storageKey: string) {
     this.readStored();
     if (isPlatformBrowser(inject(PLATFORM_ID))) {
       inject(DOCUMENT).defaultView?.addEventListener('storage', (event) => {
-        if (event.key === ATTEMPT_STORAGE_KEY || event.key === null) {
+        if (event.key === storageKey || event.key === null) {
           this.readStored();
         }
       });
@@ -54,7 +55,7 @@ export class PaymentAttemptStore {
   }
 
   /** Chame logo antes do envio. */
-  begin(order: OrderRequest): PaymentAttempt {
+  begin(order: OrderRequest | QuadroOrderRequest): PaymentAttempt {
     this.readStored();
     const fingerprint = digest(JSON.stringify(order));
     const known =
@@ -110,7 +111,7 @@ export class PaymentAttemptStore {
   private hold(key: string): void {
     const stored: Decoded<typeof storedDecoder> = { version: '1', key };
     this.ownKey.set(key);
-    this.storage.write(ATTEMPT_STORAGE_KEY, JSON.stringify(stored));
+    this.storage.write(this.storageKey, JSON.stringify(stored));
     this.readStored();
   }
 
@@ -121,13 +122,21 @@ export class PaymentAttemptStore {
     }
     this.readStored();
     if (this.storedKey() === key) {
-      this.storage.write(ATTEMPT_STORAGE_KEY, '');
+      this.storage.write(this.storageKey, '');
       this.readStored();
     }
   }
 
   private readStored(): void {
-    this.storedKey.set(parseStored(this.storage.read(ATTEMPT_STORAGE_KEY)));
+    this.storedKey.set(parseStored(this.storage.read(this.storageKey)));
+  }
+}
+
+/** A tentativa em aberto do checkout da Mochila. */
+@Service()
+export class PaymentAttemptStore extends PaymentAttempts {
+  constructor() {
+    super(ATTEMPT_STORAGE_KEY);
   }
 }
 

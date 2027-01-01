@@ -610,16 +610,18 @@ async def _insert_order(connection: Connection, new_order: NewOrder) -> bool:
     """Grava o pedido, ou devolve `False` se a chave de idempotência já tem um."""
     order = new_order.order
     cursor = await connection.execute(
-        "INSERT INTO orders (id, status, charge_state, nickname, message, immortal_tier, gifts_cents, immortal_cents, "
-        "method, installments, payer_name, payer_email, idempotency_key, fingerprint, created_at, privacy_version, "
-        "privacy_accepted_at) VALUES (%(id)s, %(status)s, %(charge_state)s, %(nickname)s, %(message)s, "
-        "%(immortal_tier)s, %(gifts_cents)s, %(immortal_cents)s, %(method)s, %(installments)s, %(payer_name)s, "
-        "%(payer_email)s, %(idempotency_key)s, %(fingerprint)s, %(created_at)s, %(privacy_version)s, "
-        "%(privacy_accepted_at)s) ON CONFLICT (idempotency_key) DO NOTHING",
+        "INSERT INTO orders (id, status, charge_state, origin, frame_name, nickname, message, immortal_tier, "
+        "gifts_cents, immortal_cents, method, installments, payer_name, payer_email, idempotency_key, fingerprint, "
+        "created_at, privacy_version, privacy_accepted_at) VALUES (%(id)s, %(status)s, %(charge_state)s, %(origin)s, "
+        "%(frame_name)s, %(nickname)s, %(message)s, %(immortal_tier)s, %(gifts_cents)s, %(immortal_cents)s, "
+        "%(method)s, %(installments)s, %(payer_name)s, %(payer_email)s, %(idempotency_key)s, %(fingerprint)s, "
+        "%(created_at)s, %(privacy_version)s, %(privacy_accepted_at)s) ON CONFLICT (idempotency_key) DO NOTHING",
         {
             "id": order.id,
             "status": order.status.value,
             "charge_state": order.charge_state.value,
+            "origin": order.origin.value,
+            "frame_name": order.frame_name,
             "nickname": order.nickname,
             "message": order.message,
             "immortal_tier": order.immortal_tier.value,

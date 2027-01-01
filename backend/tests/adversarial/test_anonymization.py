@@ -9,10 +9,18 @@ import pytest
 import time_machine
 
 from app.domain.errors import EmailDeliveryError
-from app.domain.models import PAYMENT_EMAILS, EmailKind, EmailMessage, OrderStatus, OutboxEmail, PaymentEventKind
+from app.domain.models import (
+    PAYMENT_EMAILS,
+    EmailKind,
+    EmailMessage,
+    OrderOrigin,
+    OrderStatus,
+    OutboxEmail,
+    PaymentEventKind,
+)
 from app.infra.db.mural import PostgresMuralRepository
 from app.infra.db.outbox import PostgresEmailOutbox
-from tests.adversarial.support import MailRecorder, ScriptedGateway, as_object, mail_worker, place
+from tests.adversarial.support import MailRecorder, ScriptedGateway, as_object, mail_worker, place, place_quadro
 from tests.conftest import ADMIN_COOKIE, World, build_world
 from tests.factories import (
     VALID_CPF,
@@ -21,6 +29,7 @@ from tests.factories import (
     card_payment,
     order_with,
     pix_automatic_payment,
+    quadro_order_with,
     two_cards_payment,
 )
 from tests.postgres import dump, query
@@ -42,23 +51,30 @@ EMAIL: Final = "canario@pagador-secreto.example"
 PHONE: Final = "21977665544"
 NICKNAME: Final = "Apelido Canario"
 MESSAGE: Final = "Recado que so este convidado escreveu"
+FRAME_NAME: Final = "Nome que iria para a parede"
 COMMENT: Final = "Motivo que so este convidado contou"
-PERSONAL: Final = (NAME, EMAIL, PHONE, NICKNAME, MESSAGE, COMMENT)
+PERSONAL: Final = (NAME, EMAIL, PHONE, NICKNAME, MESSAGE, FRAME_NAME, COMMENT)
 
 PIX: Final[Json] = {"method": "pix"}
 
+# Os dados de cada um são outros: a lojinha guarda apelido e recado, e o quadro, o nome para a parede.
+both_origins: Final = pytest.mark.parametrize("origin", OrderOrigin)
 
-async def _place(world: World, payment: Json = PIX) -> Order:
+
+async def _place(world: World, origin: OrderOrigin = OrderOrigin.SHOP, payment: Json = PIX) -> Order:
     payer = {"full_name": NAME, "cpf": VALID_CPF, "email": EMAIL, "phone": PHONE}
+    if origin is OrderOrigin.QUADRO:
+        return await place_quadro(world, quadro_order_with(payer=payer, frame_name=FRAME_NAME, payment=payment))
     return await place(world, order_with(payment, payer=payer, nickname=NICKNAME, message=MESSAGE))
 
 
 async def _deliver(world: World, order: Order, kind: PaymentEventKind) -> OrderStatus | None:
-    return await world.payment_events.handle(PaymentEventFactory.build(order_id=order.id, kind=kind))
+    event = PaymentEventFactory.build(order_id=order.id, kind=kind, value=order.total)
+    return await world.payment_events.handle(event)
 
 
-async def _paid(world: World) -> Order:
-    order = await _place(world)
+async def _paid(world: World, origin: OrderOrigin = OrderOrigin.SHOP) -> Order:
+    order = await _place(world, origin)
     assert await _deliver(world, order, PaymentEventKind.PAID) is OrderStatus.PAID
     return order
 
@@ -95,8 +111,11 @@ class _PausedAfterReading(PostgresEmailOutbox):
         return emails
 
 
-async def test_an_email_read_from_the_queue_before_the_erasure_never_leaves(world: World) -> None:
-    order = await _paid(world)
+@both_origins
+async def test_an_email_read_from_the_queue_before_the_erasure_never_leaves(
+    world: World, database_url: SecretStr, origin: OrderOrigin
+) -> None:
+    order = await _paid(world, origin)
     mail, outbox = MailRecorder(), _PausedAfterReading(world.database)
     sending = asyncio.create_task(mail_worker(world, mail, outbox=outbox).process_due())
     _ = await outbox.has_read.wait()
@@ -104,14 +123,16 @@ async def test_an_email_read_from_the_queue_before_the_erasure_never_leaves(worl
     outbox.proceed.set()
     assert await sending == len(PAYMENT_EMAILS)
     assert mail.sent == []
+    assert _leftovers(database_url) == []
 
 
+@both_origins
 @pytest.mark.parametrize("failure", [None, EmailDeliveryError("http_503", retryable=True)])
 async def test_the_erasure_waits_for_the_email_that_is_already_leaving(
-    world: World, failure: EmailDeliveryError | None
+    world: World, origin: OrderOrigin, failure: EmailDeliveryError | None
 ) -> None:
     """O envio em andamento termina antes. Depois da resposta nada mais sai, nem a repetição de uma falha."""
-    order = await _paid(world)
+    order = await _paid(world, origin)
     leaving, proceed = asyncio.Event(), asyncio.Event()
 
     async def linger(_message: EmailMessage) -> None:
@@ -137,12 +158,13 @@ async def test_the_erasure_waits_for_the_email_that_is_already_leaving(
     assert len(mail.sent) == already_out
 
 
+@both_origins
 @pytest.mark.parametrize("kind", [PaymentEventKind.PAID, PaymentEventKind.REFUNDED])
 async def test_a_payment_event_racing_the_erasure_brings_nothing_back(
-    world: World, database_url: SecretStr, kind: PaymentEventKind
+    world: World, database_url: SecretStr, origin: OrderOrigin, kind: PaymentEventKind
 ) -> None:
     for index in range(BURST):
-        order = await _place(world)
+        order = await _place(world, origin)
         assert await _deliver(world, order, PaymentEventKind.EXPIRED) is OrderStatus.EXPIRED
         if index % 2:
             _ = await asyncio.gather(world.admin.anonymize(order.id), _deliver(world, order, kind))
@@ -153,6 +175,7 @@ async def test_a_payment_event_racing_the_erasure_brings_nothing_back(
         assert stored.status.value == kind.value
         assert stored.anonymized_at is not None
         assert (stored.payer_name, stored.payer_email, stored.nickname, stored.message) == (None,) * 4
+        assert stored.frame_name is None
         assert await world.orders.token_hashes(order.id) == ()
     assert _leftovers(database_url) == []
     assert await PostgresMuralRepository(world.database).admin_entries(before=None, limit=50) == ()
@@ -191,8 +214,8 @@ async def test_the_site_keeps_working_during_the_erasure(
     client: httpx.AsyncClient, world: World, database_url: SecretStr
 ) -> None:
     """Visitas, compras e anonimizações correm juntas, e nenhuma falha por causa das outras."""
-    orders = [await _paid(world) for _ in range(4)]
-    assert _leftovers(database_url)
+    orders = [await _paid(world, origin) for origin in OrderOrigin for _ in range(4)]
+    assert {needle for _, needle in _leftovers(database_url)} == {*PERSONAL} - {COMMENT}
 
     async def visit() -> None:
         for _ in range(30):
@@ -208,8 +231,9 @@ async def test_the_site_keeps_working_during_the_erasure(
     assert (await client.get("/api/mural")).text.count("Tia do Pavê") == 4
 
 
+@both_origins
 async def test_a_gateway_answer_after_the_erasure_restores_nothing(
-    database: Database, catalog: Catalog, capabilities: PaymentCapabilities
+    database: Database, catalog: Catalog, capabilities: PaymentCapabilities, origin: OrderOrigin
 ) -> None:
     """O webhook pode chegar, e o pedido ser anonimizado, antes de o gateway responder à própria cobrança."""
     gateway = ScriptedGateway(capabilities)
@@ -220,29 +244,39 @@ async def test_a_gateway_answer_after_the_erasure_restores_nothing(
         _ = await world.admin.anonymize(order.id)
 
     gateway.before_charge = pay_and_erase
-    order = await _place(world)
+    order = await _place(world, origin)
     assert order.status is OrderStatus.PAID
     assert order.gateway_payment_id == gateway.charges[order.id].payment_id
     assert gateway.charges[order.id].pix is not None
-    assert (order.pix, order.payer_name, order.message) == (None, None, None)
+    assert (order.pix, order.payer_name, order.message, order.frame_name) == (None,) * 4
     assert await world.orders.token_hashes(order.id) == ()
 
 
 @pytest.mark.parametrize(
-    "payment", [PIX, {"method": "boleto"}, card_payment(), two_cards_payment(), pix_automatic_payment()]
+    ("origin", "payment"),
+    [
+        (OrderOrigin.SHOP, PIX),
+        (OrderOrigin.SHOP, {"method": "boleto"}),
+        (OrderOrigin.SHOP, card_payment()),
+        (OrderOrigin.SHOP, two_cards_payment()),
+        (OrderOrigin.SHOP, pix_automatic_payment()),
+        (OrderOrigin.QUADRO, PIX),
+        (OrderOrigin.QUADRO, card_payment()),
+    ],
 )
 async def test_the_personal_data_lives_only_where_the_erasure_reaches(
-    client: httpx.AsyncClient, world: World, database_url: SecretStr, payment: Json
+    client: httpx.AsyncClient, world: World, database_url: SecretStr, origin: OrderOrigin, payment: Json
 ) -> None:
     """Uma cópia em qualquer outra tabela, como a dos avisos do Asaas, ficaria para trás sem ninguém ver."""
-    order = await _place(world, payment)
+    order = await _place(world, origin, payment)
     await world.card_capture.process_due()
     await world.payment_events.simulate_confirmation(order.id)
     assert (await _ask_refund(client, order.id)).status_code == 200
     assert await mail_worker(world, MailRecorder()).process_due() > 0
+    written = (FRAME_NAME,) if origin is OrderOrigin.QUADRO else (NICKNAME, MESSAGE)
     assert set(_leftovers(database_url)) == {
         *(("buyers", needle) for needle in (NAME, EMAIL, PHONE)),
-        *(("orders", needle) for needle in (NAME, EMAIL, NICKNAME, MESSAGE)),
+        *(("orders", needle) for needle in (NAME, EMAIL, *written)),
         ("refund_requests", COMMENT),
     }
     _ = await _erase(client, order.id)
@@ -253,8 +287,8 @@ async def test_the_planner_statistics_never_hold_personal_data(
     client: httpx.AsyncClient, world: World, database_url: SecretStr
 ) -> None:
     """O ANALYZE do autovacuum copia amostras de cada coluna para um catálogo que a anonimização não alcança."""
-    for _ in range(3):
-        order = await _place(world, pix_automatic_payment())
+    for origin, payment in [(OrderOrigin.SHOP, pix_automatic_payment()), (OrderOrigin.QUADRO, PIX)] * 3:
+        order = await _place(world, origin, payment)
         await world.payment_events.simulate_confirmation(order.id)
         assert (await _ask_refund(client, order.id)).status_code == 200
     _ = query(database_url, "ANALYZE")
