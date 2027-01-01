@@ -41,9 +41,11 @@ services:
       NOSSAFASE_IDEMPOTENCY_SECRET: ${NOSSAFASE_IDEMPOTENCY_SECRET:?defina NOSSAFASE_IDEMPOTENCY_SECRET no .env}
       # Dados privados do local da festa e da cerimonialista, montados somente leitura fora da imagem.
       NOSSAFASE_EVENT_INFO_PATH: /srv/data/event_info.json
-      # Vazio = padrão do app: 10 pedidos, 10 devoluções e 20 logins a cada 10 minutos e 240 chamadas por minuto, por IP.
+      # Vazio = padrão do app: por IP, 10 pedidos, 10 devoluções, 20 logins e 60 aberturas de convite a cada 10 minutos
+      # e 240 chamadas por minuto.
       NOSSAFASE_RATE_LIMIT_ORDERS: ""
       NOSSAFASE_RATE_LIMIT_REFUNDS: ""
+      NOSSAFASE_RATE_LIMIT_INVITE: ""
       NOSSAFASE_RATE_LIMIT_REQUESTS: ""
     volumes:
       - type: bind

@@ -542,11 +542,13 @@ permissão na rota: `403 forbidden`.
 
 Os dados privados do evento (`backend/data/event_info.json`, carregado via `NOSSAFASE_EVENT_INFO_PATH`) só são entregues
 após validação do `invite_code` de uma família com `list_status = 'invited'`. A sessão usa cookie `nossafase_guest_session`
-(`HttpOnly`, `Secure` em produção, `SameSite=Lax`, `Path=/api/invite`, válido até `2027-05-30T23:59:59Z`).
+(`HttpOnly`, `Secure` em produção, `SameSite=Lax`, `Path=/api/invite`, válido até `2027-05-31T02:59:59Z`,
+o fim de 30/05/2027 em Brasília).
 
 - `POST /api/invite/enter` `{ "invite_code": "K7M2P9Q4" }` → `200` `InviteSession` (`family`, `active_round`,
-  `age_labels`, `event_info`) + cookie `nossafase_guest_session`. Rate limit próprio (`NOSSAFASE_RATE_LIMIT_LOGIN`);
-  código inexistente ou família em `waitlist`/`archived` responde `404 not-found`
+  `age_labels`, `event_info`) + cookie `nossafase_guest_session`. Rate limit próprio, separado do
+  login do painel (`NOSSAFASE_RATE_LIMIT_INVITE`, padrão de 60 a cada 10 minutos por IP); código inexistente ou família em
+  `waitlist`/`archived` responde `404 not-found`
 - `POST /api/invite/logout` → `204 No Content` (limpa o cookie `nossafase_guest_session`)
 - `GET /api/invite/session` → `200` `InviteSession` (exige cookie válido; caso contrário `401 unauthorized`)
 - `PUT /api/invite/rsvp` `{ "actor_member_id": uuid | null, "responses": [{ "member_id", "rsvp_status": "confirmed" | "declined", "dietary_restrictions" }], "new_companions": [{ "full_name", "age_bracket", "phone", "dietary_restrictions" }] }`

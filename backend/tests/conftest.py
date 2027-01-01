@@ -251,6 +251,7 @@ def build_world(
         orders=ClientLimiter(limit=1_000, window_seconds=60),
         refunds=ClientLimiter(limit=1_000, window_seconds=60),
         login=ClientLimiter(limit=1_000, window_seconds=60),
+        invite=ClientLimiter(limit=1_000, window_seconds=60),
     )
     admin = AdminService(
         PostgresAdminRepository(database),

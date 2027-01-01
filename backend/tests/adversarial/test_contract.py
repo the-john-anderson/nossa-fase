@@ -134,6 +134,7 @@ def _app(database_url: SecretStr) -> FastAPI:
         rate_limit_orders=10**6,
         rate_limit_refunds=10**6,
         rate_limit_login=10**6,
+        rate_limit_invite=10**6,
         rate_limit_requests=10**6,
         sse_max_seconds=0.05,
     )

@@ -43,12 +43,13 @@ class ApiOptions:
 
 @dataclass(frozen=True, slots=True)
 class RateLimits:
-    """Por cliente: um limite geral e três estritos, para pedidos, devoluções e login do painel."""
+    """Por cliente: um limite geral e quatro estritos, para pedidos, devoluções, login do painel e convite."""
 
     requests: ClientLimiter
     orders: ClientLimiter
     refunds: ClientLimiter
     login: ClientLimiter
+    invite: ClientLimiter
 
 
 @dataclass(frozen=True, slots=True)

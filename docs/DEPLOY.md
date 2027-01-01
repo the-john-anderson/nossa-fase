@@ -697,7 +697,7 @@ sudo reboot
 | `remaining connection slots are reserved` ou `too many clients` | As 35 conexões acabaram. Feche os `banco` abertos, deixe `NOSSAFASE_DB_POOL_MAX_SIZE` vazia ou abaixo de 25 e reinicie a API: `docker compose up --detach --force-recreate backend` |
 | `migração` e um número no log, e a API não sobe | O PostgreSQL recusou essa mudança e a desfez por inteiro. Volte à versão anterior (seção 9). Se o motivo for `LockNotAvailable`, algo está usando a tabela: feche os `banco` abertos, que o site tenta de novo sozinho |
 | O servidor de banco foi apagado por engano | A Azure guarda os backups dele por 5 dias, sem garantia: corra para [restaurar o servidor apagado](https://learn.microsoft.com/azure/postgresql/backup-restore/how-to-restore-deleted-server) |
-| Convidados na mesma rede veem "muitas tentativas" | Na festa, todos saem pelo mesmo IP do Wi-Fi. Aumente `NOSSAFASE_RATE_LIMIT_ORDERS` (e `NOSSAFASE_RATE_LIMIT_REFUNDS`, se for na devolução) no `backend` em `docker-compose.prod.yml` antes do evento |
+| Convidados na mesma rede veem "muitas tentativas" | Na festa, todos saem pelo mesmo IP do Wi-Fi. Aumente `NOSSAFASE_RATE_LIMIT_ORDERS` (`NOSSAFASE_RATE_LIMIT_REFUNDS`, se for na devolução, ou `NOSSAFASE_RATE_LIMIT_INVITE`, se for ao abrir o convite) no `backend` em `docker-compose.prod.yml` antes do evento |
 
 O log tem linhas longas. Para ver só o motivo de uma falha do banco:
 

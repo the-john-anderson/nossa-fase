@@ -215,6 +215,9 @@ def build_services(settings: Settings) -> Services:
             login=ClientLimiter(
                 limit=settings.rate_limit_login, window_seconds=settings.rate_limit_login_window_seconds
             ),
+            invite=ClientLimiter(
+                limit=settings.rate_limit_invite, window_seconds=settings.rate_limit_invite_window_seconds
+            ),
         ),
         is_ready=database.is_ready,
         lifespan=lifespan,

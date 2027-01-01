@@ -121,7 +121,7 @@ class RateLimitMiddleware:
             _REFUNDS_PATH: self._limits.refunds,
             _LOGIN_REQUEST_PATH: self._limits.login,
             _LOGIN_VERIFY_PATH: self._limits.login,
-            _INVITE_ENTER_PATH: self._limits.login,
+            _INVITE_ENTER_PATH: self._limits.invite,
         }.get(context.path)
         if scope["method"] != "POST" or strict is None or (wait := strict.hit(context.client_ip)) is None:
             return None

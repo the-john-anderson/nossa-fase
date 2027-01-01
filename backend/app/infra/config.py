@@ -209,6 +209,9 @@ class Settings(BaseSettings):
     rate_limit_refunds_window_seconds: Annotated[int, Field(ge=1)] = 600
     rate_limit_login: Annotated[int, Field(ge=1)] = 20
     rate_limit_login_window_seconds: Annotated[int, Field(ge=1)] = 600
+    # Maior que o do login: várias famílias abrem o convite na mesma rede, e cada abertura pode contar.
+    rate_limit_invite: Annotated[int, Field(ge=1)] = 60
+    rate_limit_invite_window_seconds: Annotated[int, Field(ge=1)] = 600
     rate_limit_requests: Annotated[int, Field(ge=1)] = 240
     rate_limit_requests_window_seconds: Annotated[int, Field(ge=1)] = 60
     max_body_bytes: Annotated[int, Field(ge=1024)] = 32 * 1024

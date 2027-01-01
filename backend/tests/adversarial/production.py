@@ -63,6 +63,7 @@ def production_settings(database_url: SecretStr, **changes: object) -> Settings:
         "rate_limit_orders": 1000,
         "rate_limit_refunds": 1000,
         "rate_limit_login": 1000,
+        "rate_limit_invite": 1000,
         "rate_limit_requests": 10_000,
     }
     # Validada com o endereço de produção, a configuração troca só o banco: o dos testes não fala TLS.

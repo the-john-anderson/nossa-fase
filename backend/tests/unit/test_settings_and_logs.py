@@ -127,6 +127,7 @@ def test_production_accepts_a_complete_configuration() -> None:
         {"max_body_bytes": 0},
         {"rate_limit_orders": 0},
         {"rate_limit_login": 0},
+        {"rate_limit_invite": 0},
         {"boleto_emails_per_day": 0},
         {"desconhecido": 1},
     ],
