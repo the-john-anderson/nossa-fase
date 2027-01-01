@@ -527,7 +527,9 @@ permissão na rota: `403 forbidden`.
 - `DELETE /api/admin/guests/families/{family_id}` → `204 No Content`
 - `POST /api/admin/guests/families/{family_id}/members` → `201 Created` `AdminGuestMember` (`409 slots-exceeded` ou
   `409 head-already-exists`; adultos exigem telefone BR de 10–11 dígitos)
-- `PATCH /api/admin/guests/members/{member_id}` → `200` `AdminGuestMember` (permite reativar membro `declined`)
+- `PATCH /api/admin/guests/members/{member_id}` → `200` `AdminGuestMember` (permite reativar membro `declined`).
+  Só mudar o `rsvp_status` conta como resposta: com o mesmo valor, `last_confirmed_round_id` e `last_responded_at` ficam
+  como estavam
 - `DELETE /api/admin/guests/members/{member_id}` → `204 No Content`
 - `GET /api/admin/guests/template.xlsx` → planilha modelo pronta (`.xlsx`)
 - `POST /api/admin/guests/import/preview?filename=` → corpo bruto `.xlsx` ou `.csv` (até 5 MB no Nginx e no backend);

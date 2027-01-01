@@ -191,6 +191,44 @@ async def test_rsvp_rounds_track_reconfirmation_and_activation(client: httpx.Asy
     )
 
 
+async def test_editing_a_guest_in_the_panel_is_not_an_answer(client: httpx.AsyncClient) -> None:
+    _, members = await _seed_silva_family(client)
+    statuses = dict(zip(("confirmed", "declined"), members, strict=False))
+
+    async def save(member: dict[str, object], status: str, *, name: str) -> dict[str, object]:
+        response = await client.patch(
+            f"/api/admin/guests/members/{member['id']}",
+            headers=PLANNER_COOKIE,
+            json={
+                "full_name": name,
+                "phone": "21999990009",
+                "age_bracket": member["age_bracket"],
+                "is_head": member["is_head"],
+                "rsvp_status": status,
+            },
+        )
+        assert response.status_code == 200
+        return _as_dict(response)
+
+    answered = {status: await save(member, status, name="Antes") for status, member in statuses.items()}
+    second = await client.post(
+        "/api/admin/rsvp-rounds", headers=PLANNER_COOKIE, json={"name": "Rodada 2", "activate": True}
+    )
+    assert second.status_code == 201
+
+    for status, member in statuses.items():
+        edited = await save(member, status, name="Depois")
+        assert edited["full_name"] == "Depois"
+        assert edited["last_confirmed_round_id"] == answered[status]["last_confirmed_round_id"]
+        assert edited["last_responded_at"] == answered[status]["last_responded_at"]
+    summary = _as_dict(await client.get("/api/admin/guests/summary", headers=PLANNER_COOKIE))
+    assert summary["awaiting_reconfirmation"] == 1
+
+    # Mudar a resposta pelo painel continua valendo na rodada atual.
+    changed = await save(statuses["declined"], "confirmed", name="Depois")
+    assert changed["last_confirmed_round_id"] == _as_dict(second)["id"]
+
+
 async def test_family_member_crud_constraints_and_admin_reactivation(client: httpx.AsyncClient) -> None:
     created = _as_dict(
         await client.post(

@@ -533,6 +533,12 @@ class PostgresGuestRepository:
         self, member_id: GuestMemberId, changes: UpdateGuestMember, *, at: datetime
     ) -> GuestMember | None:
         async with self._database.transaction() as connection:
+            # Família antes do membro, a mesma ordem do RSVP e da importação: na ordem inversa, as duas se travariam.
+            _ = await connection.execute(
+                "SELECT 1 FROM guest_families WHERE id = (SELECT family_id FROM guest_members WHERE id = %(id)s) "
+                "FOR UPDATE",
+                {"id": member_id},
+            )
             found = await fetch_all(
                 connection,
                 SQL("SELECT ") + _MEMBER_COLUMNS + SQL(" FROM guest_members WHERE id = %(id)s FOR UPDATE"),
@@ -541,9 +547,6 @@ class PostgresGuestRepository:
             if not found:
                 return None
             current = _member_rows.validate_python(found)[0].to_member()
-            _ = await connection.execute(
-                "SELECT 1 FROM guest_families WHERE id = %(id)s FOR UPDATE", {"id": current.family_id}
-            )
             if changes.is_head and not current.is_head:
                 _ = await connection.execute(
                     "UPDATE guest_members SET is_head = FALSE, updated_at = %(at)s "
@@ -877,6 +880,9 @@ async def _insert_member_row(connection: Connection, new: _NewMemberRow) -> Gues
 async def _resolve_admin_rsvp_update(
     connection: Connection, current: GuestMember, next_status: RsvpStatus, *, at: datetime
 ) -> tuple[RsvpRoundId | None, datetime | None]:
+    if next_status is current.rsvp_status:
+        # Corrigir nome ou telefone não é uma resposta: a rodada e a data continuam as da própria pessoa.
+        return current.last_confirmed_round_id, current.last_responded_at
     if next_status is RsvpStatus.CONFIRMED:
         active = await fetch_all(
             connection, "SELECT id FROM rsvp_rounds ORDER BY is_active DESC, sort_order DESC LIMIT 1", {}
