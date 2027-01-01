@@ -120,7 +120,8 @@ def verify_meta_signature(body: bytes, signature_header: str | None, *, app_secr
         return False
     given = signature_header.removeprefix(_SIGNATURE_PREFIX)
     expected = hmac.new(app_secret, body, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(given, expected)
+    # Em bytes: com texto fora do ASCII, `compare_digest` levanta TypeError.
+    return hmac.compare_digest(given.encode(), expected.encode())
 
 
 def parse_meta_webhook(body: bytes) -> WhatsAppWebhookPayload:

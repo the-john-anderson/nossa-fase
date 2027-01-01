@@ -213,9 +213,9 @@ async def test_webhook_refuses_before_reading_the_event(
     assert world.signals.notified == []
 
 
-@pytest.mark.parametrize("signature", [None, "", "sha256=0000", "md5=abcd"])
+@pytest.mark.parametrize("signature", [None, "", "sha256=0000", "md5=abcd", "sha256=\xe9"])
 async def test_whatsapp_webhook_refuses_before_reading_body(client: httpx.AsyncClient, signature: str | None) -> None:
-    headers = {} if signature is None else {"X-Hub-Signature-256": signature}
+    headers = {} if signature is None else {b"X-Hub-Signature-256": signature.encode("latin-1")}
     for body in ('{"object":"whatsapp_business_account"}', "lixo"):
         response = await client.post("/api/webhooks/whatsapp", content=body, headers=headers)
         _ = assert_problem(response, 401, "unauthorized")
