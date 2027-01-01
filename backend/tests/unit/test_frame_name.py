@@ -53,6 +53,28 @@ def test_a_blank_name_counts_as_absent(raw: str) -> None:
     assert clean_frame_name(raw) is None
 
 
+@pytest.mark.parametrize("blank", ["\u2800", "\u3164"])
+def test_a_blank_that_is_not_a_space_still_separates_words(blank: str) -> None:
+    """O Unicode os chama de símbolo e de letra. Apagados, grudariam o nome do casal."""
+    assert clean_frame_name(f"Ana{blank}Bia") == "Ana Bia"
+    assert clean_frame_name(f"{blank}Ana{blank}{blank}Bia{blank}") == "Ana Bia"
+
+
+@pytest.mark.parametrize(
+    ("raw", "cleaned"),
+    [
+        # Só depois de sair o invisível do meio é que a letra e o acento se juntam.
+        ("Jose\u200b\u0301", "José"),
+        ("A\u00ad\u0302ngela", "Ângela"),
+        ("\u1112\u200b\u1161\u11ab", "\ud55c"),
+        ("Jose\u200d\u0301", "José"),
+    ],
+)
+def test_cleaning_twice_changes_nothing(raw: str, cleaned: str) -> None:
+    assert clean_frame_name(raw) == cleaned
+    assert clean_frame_name(cleaned) == cleaned
+
+
 def test_accents_are_composed() -> None:
     assert clean_frame_name("Jose\u0301 e A\u0302ngela") == "José e Ângela"
 
