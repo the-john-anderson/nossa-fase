@@ -511,15 +511,18 @@ class ImportRowError(DomainModel):
 
 
 class SpreadsheetGuestRow(DomainModel):
+    """`None` é coluna ausente ou célula vazia: não muda quem já existe, e quem é novo recebe o padrão."""
+
     row_number: int
+    invite_code: InviteCode | None = None
     family_label: GuestLabel
-    group_name: ShortLabel
-    priority: Annotated[int, Field(ge=1, le=4)]
-    list_status: GuestListStatus
+    group_name: ShortLabel | None
+    priority: Annotated[int, Field(ge=1, le=4)] | None
+    list_status: GuestListStatus | None
     max_slots: Annotated[int, Field(ge=1, le=MAX_FAMILY_SLOTS)]
     full_name: GuestLabel
     is_head: bool
-    age_bracket: AgeBracket
+    age_bracket: AgeBracket | None
     phone: Phone | None
     internal_notes: InternalNotes
 

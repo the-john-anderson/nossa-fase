@@ -18,6 +18,7 @@ from app.domain.errors import (
     RsvpLockedError,
     SlotsExceededError,
 )
+from app.domain.guest_import import ImportGroup, group_import_rows, import_rejection, plan_import_members
 from app.domain.guests import (
     MAX_FAMILY_SLOTS,
     AddedBy,
@@ -55,6 +56,8 @@ if TYPE_CHECKING:
     from app.infra.db.database import Database
     from app.infra.db.rows import Connection, Param
 
+_DEFAULT_PRIORITY: Final = 2
+_DEFAULT_GROUP: Final = "Geral"
 _SETTINGS_COLUMNS: Final = SQL(
     "target_capacity, weight_adult, weight_child, weight_baby, "
     "age_label_baby, age_label_child, age_label_adult, updated_at"
@@ -698,58 +701,21 @@ class PostgresGuestRepository:
     async def upsert_imported_rows(
         self, rows: Sequence[SpreadsheetGuestRow], *, at: datetime
     ) -> tuple[int, int, int, int]:
-        grouped: dict[str, list[SpreadsheetGuestRow]] = defaultdict(list)
-        for row in rows:
-            grouped[_fold_key(row.family_label)].append(row)
-
         new_families = 0
         updated_families = 0
         new_members = 0
         updated_members = 0
         async with self._database.transaction() as connection:
-            existing_families = await _load_all_families_for_import(connection)
-            for key, group_rows in grouped.items():
-                first = group_rows[0]
-                family = existing_families.get(key)
-                if family is None:
-                    slots = min(MAX_FAMILY_SLOTS, max(first.max_slots, len(group_rows)))
-                    family_row = await _insert_family_row(
-                        connection,
-                        _NewFamilyRow(
-                            family_id=GuestFamilyId(uuid7()),
-                            invite_code=generate_invite_code(),
-                            qr_token=generate_qr_token(),
-                            label=first.family_label,
-                            list_status=first.list_status,
-                            priority=first.priority,
-                            group_name=first.group_name,
-                            max_slots=slots,
-                            internal_notes=first.internal_notes,
-                            at=at,
-                        ),
-                    )
-                    family = family_row.to_family(())
-                    existing_families[key] = family
+            groups, errors = group_import_rows(await _load_all_families_for_import(connection), rows)
+            if errors:
+                raise import_rejection(errors)
+            for group in groups:
+                family_id = await _save_imported_family(connection, group, at=at)
+                if group.family is None:
                     new_families += 1
                 else:
-                    existing_count = len(family.members)
-                    slots = min(MAX_FAMILY_SLOTS, max(first.max_slots, existing_count, len(group_rows)))
-                    _ = await connection.execute(
-                        "UPDATE guest_families SET group_name = %(group_name)s, priority = %(priority)s, "
-                        "list_status = %(list_status)s, max_slots = GREATEST(max_slots, %(slots)s), "
-                        "internal_notes = COALESCE(%(notes)s, internal_notes), updated_at = %(at)s WHERE id = %(id)s",
-                        {
-                            "id": family.id,
-                            "group_name": first.group_name,
-                            "priority": first.priority,
-                            "list_status": first.list_status.value,
-                            "slots": slots,
-                            "notes": first.internal_notes,
-                            "at": at,
-                        },
-                    )
                     updated_families += 1
-                added, changed = await _upsert_family_members(connection, family, group_rows, at=at)
+                added, changed = await _save_imported_members(connection, family_id, group, at=at)
                 new_members += added
                 updated_members += changed
         return new_families, updated_families, new_members, updated_members
@@ -964,80 +930,111 @@ def _collect_decline_notices(
     )
 
 
-async def _load_all_families_for_import(connection: Connection) -> dict[str, GuestFamily]:
+async def _load_all_families_for_import(connection: Connection) -> tuple[GuestFamily, ...]:
     families = _family_rows.validate_python(
         await fetch_all(connection, SQL("SELECT ") + _FAMILY_COLUMNS + SQL(" FROM guest_families FOR UPDATE"), {})
     )
-    attached = await _attach_members(connection, families)
-    return {_fold_key(family.label): family for family in attached}
+    return await _attach_members(connection, families)
 
 
-async def _upsert_family_members(
-    connection: Connection,
-    family: GuestFamily,
-    rows: Sequence[SpreadsheetGuestRow],
-    *,
-    at: datetime,
-) -> tuple[int, int]:
-    by_phone = {member.phone: member for member in family.members if member.phone is not None}
-    by_name = {_fold_key(member.full_name): member for member in family.members}
-    has_head = any(member.is_head for member in family.members)
-    added = 0
-    updated = 0
-    total_members = len(family.members)
-
-    for row in rows:
-        match = (by_phone.get(row.phone) if row.phone else None) or by_name.get(_fold_key(row.full_name))
-        make_head = row.is_head and (not has_head or (match is not None and match.is_head))
-        if match is not None:
-            _ = await connection.execute(
-                "UPDATE guest_members SET full_name = %(full_name)s, phone = %(phone)s, "
-                "age_bracket = %(age_bracket)s, is_head = %(is_head)s, updated_at = %(at)s WHERE id = %(id)s",
-                {
-                    "id": match.id,
-                    "full_name": row.full_name,
-                    "phone": row.phone,
-                    "age_bracket": row.age_bracket.value,
-                    "is_head": make_head,
-                    "at": at,
-                },
-            )
-            has_head = has_head or make_head
-            updated += 1
-            continue
-        if total_members >= MAX_FAMILY_SLOTS:
-            continue
-        created = await _insert_member_row(
+async def _save_imported_family(connection: Connection, group: ImportGroup, *, at: datetime) -> GuestFamilyId:
+    """Em família que já existe, célula vazia não muda nada; o padrão só vale para a nova."""
+    first = group.rows[0]
+    group_name = next((row.group_name for row in group.rows if row.group_name is not None), None)
+    priority = next((row.priority for row in group.rows if row.priority is not None), None)
+    list_status = next((row.list_status for row in group.rows if row.list_status is not None), None)
+    notes = next((row.internal_notes for row in group.rows if row.internal_notes is not None), None)
+    slots = min(MAX_FAMILY_SLOTS, max(first.max_slots, len(group.rows)))
+    if group.family is None:
+        created = await _insert_family_row(
             connection,
-            _NewMemberRow(
-                member_id=GuestMemberId(uuid7()),
-                family_id=family.id,
-                command=CreateGuestMember(
-                    full_name=row.full_name, phone=row.phone, age_bracket=row.age_bracket, is_head=make_head
-                ),
-                added_by=AddedBy.ADMIN,
-                rsvp_status=RsvpStatus.PENDING,
-                round_id=None,
-                responded_at=None,
+            _NewFamilyRow(
+                family_id=GuestFamilyId(uuid7()),
+                invite_code=generate_invite_code(),
+                qr_token=generate_qr_token(),
+                label=first.family_label,
+                list_status=list_status or GuestListStatus.INVITED,
+                priority=priority or _DEFAULT_PRIORITY,
+                group_name=group_name or _DEFAULT_GROUP,
+                max_slots=slots,
+                internal_notes=notes,
                 at=at,
             ),
         )
-        has_head = has_head or make_head
-        if created.phone:
-            by_phone[created.phone] = created
-        by_name[_fold_key(created.full_name)] = created
-        total_members += 1
-        added += 1
+        return GuestFamilyId(created.id)
+    _ = await connection.execute(
+        "UPDATE guest_families SET group_name = COALESCE(%(group_name)s, group_name), "
+        "priority = COALESCE(%(priority)s, priority), "
+        "promoted_at = CASE WHEN list_status = 'waitlist' AND %(list_status)s = 'invited' "
+        "THEN COALESCE(promoted_at, %(at)s) ELSE promoted_at END, "
+        "list_status = COALESCE(%(list_status)s, list_status), max_slots = GREATEST(max_slots, %(slots)s), "
+        "internal_notes = COALESCE(%(notes)s, internal_notes), updated_at = %(at)s WHERE id = %(id)s",
+        {
+            "id": group.family.id,
+            "group_name": group_name,
+            "priority": priority,
+            "list_status": list_status.value if list_status else None,
+            "slots": slots,
+            "notes": notes,
+            "at": at,
+        },
+    )
+    return group.family.id
+
+
+async def _save_imported_members(
+    connection: Connection, family_id: GuestFamilyId, group: ImportGroup, *, at: datetime
+) -> tuple[int, int]:
+    added = 0
+    updated = 0
+    for row, member_id, is_new, becomes_head in plan_import_members(group.family, group.rows):
+        if becomes_head:
+            # Antes de promover: o índice aceita um chefe por família.
+            _ = await connection.execute(
+                "UPDATE guest_members SET is_head = FALSE, updated_at = %(at)s "
+                "WHERE family_id = %(family_id)s AND is_head = TRUE",
+                {"family_id": family_id, "at": at},
+            )
+        if is_new:
+            _ = await _insert_member_row(
+                connection,
+                _NewMemberRow(
+                    member_id=member_id,
+                    family_id=family_id,
+                    command=CreateGuestMember(
+                        full_name=row.full_name,
+                        phone=row.phone,
+                        age_bracket=row.age_bracket or AgeBracket.ADULT,
+                        is_head=becomes_head,
+                    ),
+                    added_by=AddedBy.ADMIN,
+                    rsvp_status=RsvpStatus.PENDING,
+                    round_id=None,
+                    responded_at=None,
+                    at=at,
+                ),
+            )
+            added += 1
+            continue
+        _ = await connection.execute(
+            "UPDATE guest_members SET full_name = %(full_name)s, phone = COALESCE(%(phone)s, phone), "
+            "age_bracket = COALESCE(%(age_bracket)s, age_bracket), is_head = is_head OR %(becomes_head)s, "
+            "updated_at = %(at)s WHERE id = %(id)s",
+            {
+                "id": member_id,
+                "full_name": row.full_name,
+                "phone": row.phone,
+                "age_bracket": row.age_bracket.value if row.age_bracket else None,
+                "becomes_head": becomes_head,
+                "at": at,
+            },
+        )
+        updated += 1
     _ = await connection.execute(
         "UPDATE guest_families SET max_slots = GREATEST(max_slots, %(count)s) WHERE id = %(id)s",
-        {"id": family.id, "count": max(1, total_members)},
+        {"id": family_id, "count": max(1, added + (len(group.family.members) if group.family else 0))},
     )
     return added, updated
-
-
-def _fold_key(value: str) -> str:
-    table = str.maketrans("áàâãäåéèêëíìîïóòôõöúùûüçñý", "aaaaaaeeeeiiiiooooouuuucny")
-    return " ".join(value.lower().translate(table).split())
 
 
 def _escape_like(value: str) -> str:

@@ -1,12 +1,13 @@
 """Casos de uso da gestão de convidados, lista de espera, rodadas e planilhas."""
 
+import asyncio
 import logging
-from collections import defaultdict
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from uuid import uuid7
 
 from app.domain.errors import FieldError, InvalidInputError, NotFoundError
+from app.domain.guest_import import ImportGroup, group_import_rows, import_rejection, plan_import_members
 from app.domain.guests import (
     CreateGuestFamily,
     CreateGuestMember,
@@ -21,6 +22,7 @@ from app.domain.guests import (
     GuestSummary,
     ImportCommitResult,
     ImportPreview,
+    ImportRowError,
     NewFamilyCredentials,
     PromoteBuyer,
     RsvpRound,
@@ -48,6 +50,8 @@ class GuestService:
     def __init__(self, guests: GuestRepository, spreadsheets: SpreadsheetCodec) -> None:
         self._guests: GuestRepository = guests
         self._spreadsheets: SpreadsheetCodec = spreadsheets
+        # Planilha ocupa CPU e memória: uma por vez, e fora do event loop, que também atende os pagamentos.
+        self._spreadsheet_turn: asyncio.Lock = asyncio.Lock()
 
     async def get_settings(self) -> EventSettings:
         return await self._guests.get_settings()
@@ -185,23 +189,22 @@ class GuestService:
         return self._spreadsheets.build_template()
 
     async def preview_import(self, payload: bytes, *, filename: str | None = None) -> ImportPreview:
-        rows, errors = self._spreadsheets.parse(payload, filename=filename)
-        existing = await self._guests.list_families()
-        new_families, updated_families, new_members, updated_members = _simulate_import(existing, rows)
+        rows, errors = await self._parse(payload, filename)
+        groups, family_errors = group_import_rows(await self._guests.list_families(), rows)
+        new_families, updated_families, new_members, updated_members = _simulate_import(groups)
         return ImportPreview(
             rows_checked=len(rows) + len({err.row for err in errors}),
             new_families=new_families,
             updated_families=updated_families,
             new_members=new_members,
             updated_members=updated_members,
-            errors=errors,
+            errors=(*errors, *family_errors),
         )
 
     async def commit_import(self, payload: bytes, *, filename: str | None = None) -> ImportCommitResult:
-        rows, errors = self._spreadsheets.parse(payload, filename=filename)
+        rows, errors = await self._parse(payload, filename)
         if errors:
-            field_errors = tuple(FieldError(f"linha {err.row}.{err.field}", err.message) for err in errors[:20])
-            raise InvalidInputError(errors=field_errors)
+            raise import_rejection(errors)
         if not rows:
             raise InvalidInputError(errors=(FieldError("arquivo", "A planilha não possui convidados para importar."),))
         new_f, upd_f, new_m, upd_m = await self._guests.upsert_imported_rows(rows, at=datetime.now(UTC))
@@ -230,7 +233,14 @@ class GuestService:
         group_name: str | None = None,
     ) -> bytes:
         families = await self._guests.list_families(list_status=list_status, group_name=group_name)
-        return self._spreadsheets.export(families, fmt=fmt)
+        async with self._spreadsheet_turn:
+            return await asyncio.to_thread(self._spreadsheets.export, families, fmt=fmt)
+
+    async def _parse(
+        self, payload: bytes, filename: str | None
+    ) -> tuple[tuple[SpreadsheetGuestRow, ...], tuple[ImportRowError, ...]]:
+        async with self._spreadsheet_turn:
+            return await asyncio.to_thread(self._spreadsheets.parse, payload, filename=filename)
 
 
 def _family_matches_rsvp(
@@ -250,45 +260,8 @@ def _family_matches_rsvp(
     return False
 
 
-def _simulate_import(existing: Sequence[GuestFamily], rows: Sequence[SpreadsheetGuestRow]) -> tuple[int, int, int, int]:
-    by_label = {_fold_key(family.label): family for family in existing}
-    grouped: dict[str, list[SpreadsheetGuestRow]] = defaultdict(list)
-    for row in rows:
-        grouped[_fold_key(row.family_label)].append(row)
-
-    new_families = 0
-    updated_families = 0
-    new_members = 0
-    updated_members = 0
-    for key, group_rows in grouped.items():
-        family = by_label.get(key)
-        if family is None:
-            new_families += 1
-        else:
-            updated_families += 1
-        added, updated = _count_family_import(family, group_rows)
-        new_members += added
-        updated_members += updated
-    return new_families, updated_families, new_members, updated_members
-
-
-def _count_family_import(family: GuestFamily | None, rows: Sequence[SpreadsheetGuestRow]) -> tuple[int, int]:
-    seen_phones: set[str] = {m.phone for m in family.members if m.phone is not None} if family else set()
-    seen_names: set[str] = {_fold_key(m.full_name) for m in family.members} if family else set()
-    added = 0
-    updated = 0
-    for row in rows:
-        name_key = _fold_key(row.full_name)
-        if (row.phone and row.phone in seen_phones) or name_key in seen_names:
-            updated += 1
-        else:
-            added += 1
-            seen_names.add(name_key)
-            if row.phone:
-                seen_phones.add(row.phone)
-    return added, updated
-
-
-def _fold_key(value: str) -> str:
-    table = str.maketrans("áàâãäåéèêëíìîïóòôõöúùûüçñý", "aaaaaaeeeeiiiiooooouuuucny")
-    return " ".join(value.lower().translate(table).split())
+def _simulate_import(groups: Sequence[ImportGroup]) -> tuple[int, int, int, int]:
+    new_families = sum(1 for group in groups if group.family is None)
+    planned = [member for group in groups for member in plan_import_members(group.family, group.rows)]
+    new_members = sum(1 for member in planned if member.is_new)
+    return new_families, len(groups) - new_families, new_members, len(planned) - new_members
