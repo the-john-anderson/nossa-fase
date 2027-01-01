@@ -46,7 +46,13 @@ services:
       NOSSAFASE_RATE_LIMIT_REFUNDS: ""
       NOSSAFASE_RATE_LIMIT_REQUESTS: ""
     volumes:
-      - ./backend/data/event_info.json:/srv/data/event_info.json:ro
+      - type: bind
+        source: ./backend/data/event_info.json
+        target: /srv/data/event_info.json
+        read_only: true
+        # Sem o arquivo, o Compose para com um erro claro, em vez de o Docker criar uma pasta com esse nome.
+        bind:
+          create_host_path: false
     # "egress" dá saída para o banco, o Asaas e o Resend.
     networks: [internal, egress]
 

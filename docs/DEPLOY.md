@@ -92,13 +92,14 @@ Renomeou um job do CI? Troque o nome aqui e na proteção: uma checagem que não
    ```bash
    cd nossa-fase
    cp .env.example .env && chmod 600 .env
-   cp backend/data/event_info.example.json backend/data/event_info.json && chmod 600 backend/data/event_info.json
+   cp backend/data/event_info.example.json backend/data/event_info.json && chmod 644 backend/data/event_info.json
    ```
 
    Edite `backend/data/event_info.json` no servidor com o endereço real do espaço, links de mapa, handle do Instagram,
    hotéis, regras e WhatsApp da cerimonialista. O arquivo fica fora do Git (`.gitignore`) e montado em modo somente
    leitura (`:ro`) no `docker-compose.prod.yml` (via `NOSSAFASE_EVENT_INFO_PATH`), para que dados privados da festa não
-   fiquem expostos no repositório público.
+   fiquem expostos no repositório público. Mantenha a permissão `644`: o backend roda com outro usuário (UID 10001) e,
+   com `600`, não consegue ler o arquivo, e o site não sobe.
 
 O `.env` é preenchido ao longo dos próximos passos. **Mantenha as aspas simples**: a chave do Asaas começa com `$` e, sem
 elas, chega errada ao site. Já gere os dois segredos aleatórios, um para cada variável:
@@ -604,6 +605,14 @@ Daqui em diante, `SEU-SERVIDOR` é o nome novo. Marque nele também o dia da man
 
 Só atualize com o CI verde, e evite a semana do casamento. Se o `/admin` ainda passa pelo Cloudflare Access, leia antes
 [o que muda no login](#se-o-site-já-usava-o-cloudflare-access).
+
+Se o site já estava no ar antes de existir a tela `/convite`, falta no servidor o arquivo com os dados da festa. Crie-o
+uma vez, depois do `git pull` e antes do `docker compose up`, e preencha como no passo 7 da seção 1:
+
+```bash
+cp --no-clobber backend/data/event_info.example.json backend/data/event_info.json
+chmod 644 backend/data/event_info.json
+```
 
 ```bash
 cd nossa-fase
