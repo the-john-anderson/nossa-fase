@@ -114,3 +114,66 @@ test('recepção em /checkin: PIN 24h, busca offline, fila IndexedDB e sincroniz
   await request.delete(`/api/admin/checkin/pins/${issued.record.id}`);
   await request.delete(`/api/admin/guests/families/${family.id}`);
 });
+
+test('/checkin recarrega sem internet pelo service worker, com a fila salva e a câmera liberada', async ({
+  context,
+  page,
+  request,
+}) => {
+  const suffix = crypto.randomUUID().slice(0, 6);
+  const pinRes = await request.post('/api/admin/checkin/pins', {
+    data: { label: `Equipe Offline ${suffix}` },
+  });
+  expect(pinRes.status()).toBe(201);
+  const issued = (await pinRes.json()) as IssuedPinResponse;
+
+  await page.goto('/checkin');
+  await expect(page.locator('link[rel="manifest"]')).toHaveAttribute(
+    'href',
+    '/manifest.webmanifest',
+  );
+  await page.getByTestId('checkin-pin-input').fill(issued.pin);
+  await page.getByTestId('checkin-pin-submit').click();
+  await expect(page.getByTestId('checkin-operator')).toContainText(`Equipe Offline ${suffix}`);
+
+  // Espera o service worker assumir a página e guardar tudo de que /checkin precisa para abrir.
+  const manifest = (await (await request.get('/ngsw.json')).json()) as {
+    readonly assetGroups: readonly { readonly name: string; readonly urls: readonly string[] }[];
+  };
+  const shell = manifest.assetGroups.find(({ name }) => name === 'app')?.urls ?? [];
+  expect(shell).toContain('/index.csr.html');
+  await expect
+    .poll(
+      () =>
+        page.evaluate(async (urls) => {
+          if (navigator.serviceWorker.controller === null) {
+            return ['sem service worker'];
+          }
+          const found = await Promise.all(urls.map((url) => caches.match(url)));
+          return urls.filter((_, index) => found[index] === undefined);
+        }, shell),
+      { timeout: 20_000 },
+    )
+    .toEqual([]);
+
+  await context.setOffline(true);
+  await expect(page.getByTestId('checkin-connection-status')).toContainText('Offline');
+  await page.getByTestId('checkin-open-exceptional').click();
+  await page.getByTestId('exceptional-name-input').fill(`Visitante Offline ${suffix}`);
+  await page.getByTestId('exceptional-submit').click();
+  await expect(page.getByTestId('checkin-pending-count')).toHaveText('1');
+
+  const reloaded = await page.reload();
+  expect(reloaded?.fromServiceWorker()).toBe(true);
+  expect(reloaded?.headers()['permissions-policy']).toContain('camera=(self)');
+  await expect(page.getByTestId('checkin-operator')).toContainText(`Equipe Offline ${suffix}`);
+  await expect(page.getByTestId('checkin-pending-count')).toHaveText('1');
+  await expect(page.getByTestId('checkin-exceptional-list')).toContainText(
+    `Visitante Offline ${suffix}`,
+  );
+
+  await context.setOffline(false);
+  await expect(page.getByTestId('checkin-pending-count')).toHaveText('0');
+
+  await request.delete(`/api/admin/checkin/pins/${issued.record.id}`);
+});

@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import { type APIResponse, expect, test } from '@playwright/test';
 
 import { PRIVACY_VERSION } from '../src/app/core/legal/legal';
@@ -202,6 +204,25 @@ test('/checkin libera camera=(self) apenas nessa rota mantendo CSP estrita', asy
   expect(csp.get('worker-src')).toEqual(["'self'"]);
   expect(csp.get('manifest-src')).toEqual(["'self'"]);
 
+  // O service worker responde /checkin com este arquivo e com os cabeçalhos que vieram nele.
+  const shell = await request.get('/index.csr.html');
+  for (const name of ['permissions-policy', 'content-security-policy', 'cache-control']) {
+    expect(shell.headers()[name]).toBe(checkin.headers()[name]);
+  }
+
   const home = await request.get('/');
   expect(home.headers()['permissions-policy']).toContain('camera=()');
+  // O atalho "Recepção" só é anunciado pela própria tela de /checkin.
+  expect(await home.text()).not.toContain('rel="manifest"');
+});
+
+test('cada arquivo publicado bate com o hash que o service worker confere', async ({ request }) => {
+  const manifest = (await (await request.get('/ngsw.json')).json()) as {
+    readonly hashTable: Readonly<Record<string, string>>;
+  };
+  expect(Object.keys(manifest.hashTable)).toContain('/index.csr.html');
+  for (const [url, hash] of Object.entries(manifest.hashTable)) {
+    const body = await (await request.get(url)).body();
+    expect(createHash('sha1').update(body).digest('hex'), url).toBe(hash);
+  }
 });
