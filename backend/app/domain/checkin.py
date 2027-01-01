@@ -211,7 +211,15 @@ class CheckinSnapshot(DomainModel):
 class CheckinSyncResult(DomainModel):
     accepted_ids: tuple[CheckinEventId, ...]
     delta_events: tuple[CheckinEvent, ...]
+    delta_truncated: bool
     server_time: datetime
+
+
+class CheckinSyncOutcome(DomainModel):
+    accepted_ids: tuple[CheckinEventId, ...]
+    delta_events: tuple[CheckinEvent, ...]
+    delta_truncated: bool
+    unknown_members: tuple[GuestMemberId, ...]
 
 
 class CheckinSummary(DomainModel):

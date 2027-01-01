@@ -74,6 +74,7 @@ export const checkinSnapshotDecoder = object({
 export const checkinSyncResultDecoder = object({
   accepted_ids: array(string),
   delta_events: array(checkinEventDecoder),
+  delta_truncated: boolean,
   server_time: string,
 });
 

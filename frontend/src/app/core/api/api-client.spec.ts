@@ -571,6 +571,7 @@ describe('ApiClient', () => {
     http.expectOne({ method: 'POST', url: '/api/checkin/sync' }).flush({
       accepted_ids: [],
       delta_events: [],
+      delta_truncated: false,
       server_time: '2027-05-29T18:01:00Z',
     });
     expect((await ckSync).accepted_ids).toEqual([]);

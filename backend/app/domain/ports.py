@@ -9,12 +9,11 @@ if TYPE_CHECKING:
     from uuid import UUID
 
     from app.domain.checkin import (
-        CheckinEvent,
-        CheckinEventId,
         CheckinPin,
         CheckinPinId,
         CheckinSnapshot,
         CheckinSummary,
+        CheckinSyncOutcome,
         StoredCheckinPin,
         SyncCheckinEventInput,
     )
@@ -595,6 +594,6 @@ class CheckinRepository(Protocol):
         operator_label: str,
         since: datetime | None,
         now: datetime,
-    ) -> tuple[tuple[CheckinEventId, ...], tuple[CheckinEvent, ...], tuple[GuestMemberId, ...]]: ...
+    ) -> CheckinSyncOutcome: ...
 
     async def summary(self, *, recent_limit: int = 50) -> CheckinSummary: ...

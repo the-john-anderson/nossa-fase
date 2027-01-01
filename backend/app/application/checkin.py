@@ -106,27 +106,32 @@ class CheckinService:
     async def sync(self, cookie_value: str | None, batch: SyncCheckinBatch) -> CheckinSyncResult:
         session = await self.verify_session(cookie_value)
         now = datetime.now(UTC)
-        accepted, delta, unknown_members = await self._repository.sync_events(
+        outcome = await self._repository.sync_events(
             batch.events,
             operator_label=session.operator_label,
             since=batch.since,
             now=now,
         )
-        if unknown_members:
+        if outcome.unknown_members:
             logger.warning(
                 "checkin_sync_unknown_members",
-                extra={"pin_id": str(session.pin_id), "count": len(unknown_members)},
+                extra={"pin_id": str(session.pin_id), "count": len(outcome.unknown_members)},
             )
         logger.info(
             "checkin_synced",
             extra={
                 "pin_id": str(session.pin_id),
                 "received": len(batch.events),
-                "accepted": len(accepted),
-                "delta": len(delta),
+                "accepted": len(outcome.accepted_ids),
+                "delta": len(outcome.delta_events),
             },
         )
-        return CheckinSyncResult(accepted_ids=accepted, delta_events=delta, server_time=now)
+        return CheckinSyncResult(
+            accepted_ids=outcome.accepted_ids,
+            delta_events=outcome.delta_events,
+            delta_truncated=outcome.delta_truncated,
+            server_time=now,
+        )
 
     def _hash_pin(self, raw_pin: str) -> str:
         return hmac.new(self._secret, f"checkin-pin:{raw_pin}".encode(), hashlib.sha256).hexdigest()

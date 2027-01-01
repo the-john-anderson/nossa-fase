@@ -582,9 +582,12 @@ produção, `SameSite=Lax`, `Path=/api/checkin`, validade até `expires_at` do P
   `invite_code`, `qr_code_hash = sha256("NF1:" + qr_token)`, `list_status`, `members` e último estado de check-in, além
   de `exceptional_entries`). Salvo em IndexedDB (`nossafase.checkin`) para operação 100% offline na tela `/checkin`
 - `POST /api/checkin/sync` `{ "events": [SyncCheckinEventInput], "since": timestamptz | null }` → `200`
-  `CheckinSyncResult` (`accepted_ids`, `delta_events`, `server_time`). Recebe lotes de até 25 eventos idempotentes por
+  `CheckinSyncResult` (`accepted_ids`, `delta_events`, `delta_truncated`, `server_time`). Recebe lotes de até 25 eventos idempotentes por
   `event_id` (UUID v4 gerado no aparelho) com `action` em `check_in` | `undo_check_in` | `exceptional_entry` e
-  `occurred_at` em UTC; conflitos multi-aparelho se resolvem pelo maior `(occurred_at, event_id)` por `member_id`
+  `occurred_at` em UTC; conflitos multi-aparelho se resolvem pelo maior `(occurred_at, event_id)` por `member_id`.
+  `delta_events` traz até 500 eventos recebidos desde 60 segundos antes de `since`: a folga cobre envios simultâneos, e o
+  aparelho elimina os repetidos por `event_id`. Com `delta_truncated: true` havia mais que isso, e o aparelho deve baixar
+  `GET /api/checkin/snapshot` de novo
 
 ## Webhook WhatsApp (Meta Cloud API)
 

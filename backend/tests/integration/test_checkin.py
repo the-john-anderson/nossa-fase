@@ -310,3 +310,64 @@ async def test_sync_validation_rejects_contradictory_events(client: httpx.AsyncC
     for event in invalid_events:
         res = await client.post("/api/checkin/sync", headers=cookie, json={"events": [event]})
         assert res.status_code == 422, event
+
+
+def _arrival(name: str, occurred_at: datetime) -> dict[str, object]:
+    return {
+        "event_id": str(uuid4()),
+        "action": CheckinAction.EXCEPTIONAL_ENTRY.value,
+        "exceptional_name": name,
+        "device_id": "tablet-a",
+        "occurred_at": occurred_at.isoformat(),
+    }
+
+
+async def _sync(
+    client: httpx.AsyncClient, cookie: dict[str, str], events: list[dict[str, object]], since: datetime | None
+) -> CheckinSyncResult:
+    response = await client.post(
+        "/api/checkin/sync",
+        headers=cookie,
+        json={"events": events, "since": None if since is None else since.isoformat()},
+    )
+    assert response.status_code == 200
+    return CheckinSyncResult.model_validate_json(response.content)
+
+
+async def test_sync_redelivers_an_event_committed_after_another_device_synced(client: httpx.AsyncClient) -> None:
+    start = datetime(2027, 5, 29, 18, 0, tzinfo=UTC)
+    with time_machine.travel(start, tick=False) as traveller:
+        _, cookie = await _open_checkin_session(client)
+        # O aparelho B sincroniza às 18:00:02 sem ver o evento de A, marcado 18:00:01 e confirmado no banco depois.
+        traveller.move_to(start + timedelta(seconds=2))
+        device_b = await _sync(client, cookie, [], None)
+        assert device_b.delta_events == ()
+        traveller.move_to(start + timedelta(seconds=1))
+        late = await _sync(client, cookie, [_arrival("Tia Atrasada", start)], None)
+
+        traveller.move_to(start + timedelta(seconds=30))
+        caught_up = await _sync(client, cookie, [], device_b.server_time)
+        assert [event.event_id for event in caught_up.delta_events] == list(late.accepted_ids)
+        assert caught_up.delta_truncated is False
+
+        # Passada a folga, o evento antigo não é mais reenviado.
+        traveller.move_to(start + timedelta(minutes=5))
+        later = await _sync(client, cookie, [], start + timedelta(minutes=4))
+        assert later.delta_events == ()
+
+
+async def test_sync_tells_the_device_when_the_delta_does_not_fit(client: httpx.AsyncClient) -> None:
+    start = datetime(2027, 5, 29, 18, 0, tzinfo=UTC)
+    with time_machine.travel(start, tick=False) as traveller:
+        _, cookie = await _open_checkin_session(client)
+        for batch in range(19):
+            traveller.move_to(start + timedelta(seconds=batch))
+            _ = await _sync(client, cookie, [_arrival(f"Visita {batch}-{n}", start) for n in range(25)], start)
+        full = await _sync(client, cookie, [_arrival(f"Visita 19-{n}", start) for n in range(25)], start)
+        assert len(full.delta_events) == 500
+        assert full.delta_truncated is False
+
+        for since in (start, None):
+            over = await _sync(client, cookie, [_arrival("Mais uma", start)], since)
+            assert len(over.delta_events) == 500
+            assert over.delta_truncated is True

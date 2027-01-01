@@ -18,6 +18,7 @@ from app.domain.checkin import (
     CheckinSnapshotFamily,
     CheckinSnapshotMember,
     CheckinSummary,
+    CheckinSyncOutcome,
     StoredCheckinPin,
     SyncCheckinEventInput,
 )
@@ -36,6 +37,10 @@ if TYPE_CHECKING:
     from app.infra.db.database import Database
 
 _QR_PREFIX: Final = "NF1:"
+_DELTA_LIMIT: Final = 500
+# `synced_at` é marcado antes do commit: um envio simultâneo pode aparecer só depois do `since` que o outro aparelho
+# guardou. A folga reentrega esses eventos, e o aparelho elimina os repetidos por `event_id`.
+_DELTA_OVERLAP_SECONDS: Final = 60
 
 
 class _Row(BaseModel):
@@ -328,7 +333,7 @@ class PostgresCheckinRepository:
         operator_label: str,
         since: datetime | None,
         now: datetime,
-    ) -> tuple[tuple[CheckinEventId, ...], tuple[CheckinEvent, ...], tuple[GuestMemberId, ...]]:
+    ) -> CheckinSyncOutcome:
         accepted: list[CheckinEventId] = []
         unknown_members: list[GuestMemberId] = []
         member_ids = sorted({event.member_id for event in events if event.member_id is not None})
@@ -395,11 +400,11 @@ class PostgresCheckinRepository:
                         exceptional_name, exceptional_notes,
                         device_id, operator_label, occurred_at, synced_at
                     FROM checkin_events
-                    WHERE synced_at >= %(since)s
+                    WHERE synced_at >= %(since)s::timestamptz - make_interval(secs => %(overlap)s)
                     ORDER BY synced_at DESC, event_id DESC
-                    LIMIT 500
+                    LIMIT %(limit)s
                     """,
-                    {"since": since},
+                    {"since": since, "overlap": _DELTA_OVERLAP_SECONDS, "limit": _DELTA_LIMIT + 1},
                 )
             else:
                 raw_delta = await fetch_all(
@@ -411,15 +416,16 @@ class PostgresCheckinRepository:
                         device_id, operator_label, occurred_at, synced_at
                     FROM checkin_events
                     ORDER BY synced_at DESC, event_id DESC
-                    LIMIT 500
+                    LIMIT %(limit)s
                     """,
-                    {},
+                    {"limit": _DELTA_LIMIT + 1},
                 )
 
-        return (
-            tuple(accepted),
-            tuple(row.to_event() for row in _event_rows.validate_python(raw_delta)),
-            tuple(unknown_members),
+        return CheckinSyncOutcome(
+            accepted_ids=tuple(accepted),
+            delta_events=tuple(row.to_event() for row in _event_rows.validate_python(raw_delta[:_DELTA_LIMIT])),
+            delta_truncated=len(raw_delta) > _DELTA_LIMIT,
+            unknown_members=tuple(unknown_members),
         )
 
     async def summary(self, *, recent_limit: int = 50) -> CheckinSummary:
